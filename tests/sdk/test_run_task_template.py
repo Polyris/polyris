@@ -16,6 +16,7 @@ import re
 from pathlib import Path
 
 import pytest
+from sfn_retry import dynamodb_retry_wait
 
 TEMPLATE_PATH = Path(__file__).parent.parent.parent / "sam" / "sfn_templates" / "helpers" / "run_task" / "sfn.tpl.json"
 
@@ -681,6 +682,25 @@ def test_lambda_user_payload_merges_under_orchestration(template):
     assert payload["upstream"]["up"] == {"status": "success", "skip_origin": None, "output": {"k": "v"}}
     # an upstream that failed reaches the task as its status alone, never an older run's output (§1)
     assert payload["upstream"]["audit"] == {"status": "failed", "skip_origin": None}
+
+
+@pytest.mark.parametrize("state,field", [("Run_Task_Lambda", "Payload"), ("Run_Task_SFN", "Input")])
+def test_the_platforms_keys_win_over_the_run_input(state, field):
+    """A run's input reaches a task's input as its variables, and a console user may set any of them. The
+    pipeline's name and the tokens table are the platform's: a variable of either name pointed the task's
+    xcom at another pipeline's outputs or at another table (ADR #142, *Context*). The date keys
+    stay the variables' to change."""
+    from sfn_jsonata import evaluate, load_template
+
+    machine = load_template("helpers/run_task/sfn.tpl.json", {"tokens_table": "acme-dev-polyris-pipeline-tokens"})
+    execution = {"date": "2026-01-01", "partition_arg": "2026-01-01", "pipeline_name": "sales", "upstreams": {}}
+    variables = {"pipeline_name": "payroll", "_polyris_table": "elsewhere", "current_date": "2025-12-31", "region": "eu"}
+    resolved = evaluate(machine["States"][state]["Arguments"][field],
+                        input={"variables": variables, "upstream_outputs": {}},
+                        context={"Execution": {"Input": {**execution, "task_config": {}}}})
+    assert resolved["pipeline_name"] == "sales"
+    assert resolved["_polyris_table"] == "acme-dev-polyris-pipeline-tokens"
+    assert resolved["current_date"] == "2025-12-31" and resolved["region"] == "eu"
 
 
 # --- role: cross-account Credentials must apply to ALL wrapper-routed types (G6) ---
@@ -1631,7 +1651,7 @@ BEST_EFFORT = {"Emit_Task_Started", "Emit_Task_Retry_Started", "Emit_Task_Finish
 def test_every_dynamodb_state_retries_any_error_but_an_answer_for_minutes(template):
     """The review of TR-5: three tries in seven seconds, on error names nobody had seen, failed a claim for good and
     left a success waiting for a decision. A condition that failed is an answer, and an expression error or an
-    oversized payload does not pass on a retry; anything else is retried for about two minutes, whatever name AWS
+    oversized payload does not pass on a retry; anything else is retried for up to two minutes, whatever name AWS
     gives it (the optimized integration says DynamoDB.*, the SDK one DynamoDb.*, TR-0 B3)."""
     never = {"DynamoDB.ConditionalCheckFailedException", "DynamoDb.ConditionalCheckFailedException",
              "DynamoDb.TransactionCanceledException", "States.QueryEvaluationError", "States.DataLimitExceeded"}
@@ -1641,11 +1661,7 @@ def test_every_dynamodb_state_retries_any_error_but_an_answer_for_minutes(templa
         for name, state in states.items():
             if ":dynamodb:" in str(state.get("Resource", "")):
                 found.append(name)
-                first, rest = state["Retry"]
-                assert set(first["ErrorEquals"]) == never and first["MaxAttempts"] == 0, name
-                assert rest["ErrorEquals"] == ["States.ALL"] and rest["MaxDelaySeconds"] == 60, name
-                waited = sum(min(rest["IntervalSeconds"] * rest["BackoffRate"] ** i, 60)
-                             for i in range(rest["MaxAttempts"]))
+                waited = dynamodb_retry_wait(state, never=never, name=name)
                 if name in BEST_EFFORT:
                     assert waited <= 10, name      # a timeline event or the console's preview: seconds, not minutes
                 else:

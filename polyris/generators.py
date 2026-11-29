@@ -6,7 +6,6 @@ This module contains all the generate_* functions:
 - generate_dag_json: Generate DAG structure JSON
 - generate_dag_hash: Deterministic hash for DAG change detection
 - generate_mermaid: Generate Mermaid diagram
-- generate_eventbridge_schedule: Generate EventBridge schedule
 - generate_assets_json: Generate asset information JSON
 - validate_asl: Validate Amazon States Language JSON
 - generate_debug_info: Generate debug information for troubleshooting
@@ -97,20 +96,29 @@ WRAPPER_STEP_TYPES = frozenset({'lambda', 'glue', 'ecs', 'athena'})
 # Step types tracked in DAG visualization (business logic, not infrastructure)
 TRACKED_STEP_TYPES = frozenset({'glue', 'ecs', 'athena'})
 
-# Standard retry for AWS SDK integration states (DynamoDB throttling / transient errors).
-# Used by all DynamoDB write states in _build_registration_chain.
-_STANDARD_DYNAMODB_RETRY: Dict[str, Any] = {
-    "ErrorEquals": [
-        "DynamoDB.ProvisionedThroughputExceededException",
-        "DynamoDB.ThrottlingException",
-        "DynamoDB.InternalServerError",
-        "States.Timeout"
-    ],
-    "IntervalSeconds": 1,
-    "MaxAttempts": 3,
-    "BackoffRate": 2,
-    "JitterStrategy": "FULL"
-}
+# The Retry of every DynamoDB state the platform writes in a pipeline's state machine, as run_task's
+# (CLAUDE.md, *SFN Templates — Common Pitfalls*, 8): a failed condition is an answer, and an expression
+# error or an oversized payload does not pass on a retry; any other error is retried for up to two
+# minutes, whatever name AWS gives it. Four named errors for seven seconds sent a 5xx with another
+# name straight to the warning, and the registration went on without its write.
+_STANDARD_DYNAMODB_RETRY: List[Dict[str, Any]] = [
+    {
+        "ErrorEquals": [
+            "DynamoDB.ConditionalCheckFailedException",
+            "States.QueryEvaluationError",
+            "States.DataLimitExceeded",
+        ],
+        "MaxAttempts": 0,
+    },
+    {
+        "ErrorEquals": ["States.ALL"],
+        "IntervalSeconds": 2,
+        "MaxAttempts": 6,
+        "BackoffRate": 2,
+        "MaxDelaySeconds": 60,
+        "JitterStrategy": "FULL",
+    },
+]
 
 
 def _warning_item(subject: str, task_name: str, dag_id: str, error: str, *,
@@ -965,7 +973,7 @@ def _build_step_config_and_arn(step: Step) -> Tuple[Dict[TaskConfigKey, Any], st
 
 def _resolved_role(task: Task) -> str:
     """The task's cross_account_role: a config.roles key resolved to its ARN, anything else as written."""
-    if task.role and task.role != 'same' and task.role in config.roles:  # pragma: no cover -- cross-account role->ARN resolution depends on a populated config.roles, exercised by deploy e2e
+    if task.role and task.role != 'same' and task.role in config.roles:
         return config.roles[task.role]
     return task.role
 
@@ -1094,7 +1102,7 @@ def _start_run_branch(dag: DAG, specs: task_spec.Version, start_run_function_arn
                     f"& ': ' & $states.input.{BRANCH_ERROR}.cause", task_date=_BRANCH_ERROR_DATE),
             },
             "Output": _KEEP_INPUT,
-            "Retry": [_STANDARD_DYNAMODB_RETRY],
+            "Retry": _STANDARD_DYNAMODB_RETRY,
             "Catch": [{"ErrorEquals": ["States.ALL"], "Output": _KEEP_INPUT, "Next": "Run_Ended_Failed"}],
             "Next": "Run_Ended_Failed",
         },
@@ -1136,9 +1144,9 @@ def _mark_state(step: Step, tokens_table: str, next_state: str) -> Dict[str, Any
             },
         },
         "Output": _KEEP_INPUT,
-        # A transaction of the dispatcher checks the run row, and may conflict with this write (§7).
-        "Retry": [{**_STANDARD_DYNAMODB_RETRY,
-                   "ErrorEquals": _STANDARD_DYNAMODB_RETRY["ErrorEquals"] + ["DynamoDB.TransactionConflictException"]}],
+        # A transaction of the dispatcher checks the run row, and may conflict with this write (§7): the
+        # conflict is retried with any other error; a failed condition is the run row's answer.
+        "Retry": _STANDARD_DYNAMODB_RETRY,
         "Catch": [{"ErrorEquals": ["States.ALL"], "Output": _KEEP_INPUT, "Next": next_state}],
         "Next": next_state,
     }
@@ -1173,7 +1181,7 @@ def _direct_step_branch(step: Step, number: int, dag: DAG, tokens_table: str, *,
                 kind=WarningKind.STEP, task_date=_BRANCH_ERROR_DATE),
         },
         "Output": _KEEP_INPUT,
-        "Retry": [_STANDARD_DYNAMODB_RETRY],
+        "Retry": _STANDARD_DYNAMODB_RETRY,
         "Catch": [{"ErrorEquals": ["States.ALL"], "Output": _KEEP_INPUT, "Next": mark if marks_run else failed}],
         "Next": mark if marks_run else failed,
     }
@@ -1327,8 +1335,9 @@ def _build_registration_chain(
     Check_Register_Only / Registration_Complete
 
     Each DynamoDB write carries _STANDARD_DYNAMODB_RETRY and a Catch that routes
-    to a Warn_* state writing a _notify_warn_ record before continuing, so a
-    ThrottlingException degrades to a UI notification rather than killing the run.
+    to a Warn_* state writing a _notify_warn_ record before continuing, so an
+    error that outlasts the retries degrades to a UI notification rather than
+    killing the run.
     
     Args:
         dag: DAG for metadata (dag_id, description, variables, schedule)
@@ -1428,7 +1437,7 @@ def _build_registration_chain(
             },
         },
         "Output": JSONATA_PASS_INPUT,
-        "Retry": [_STANDARD_DYNAMODB_RETRY],
+        "Retry": _STANDARD_DYNAMODB_RETRY,
         # States.ALL does not match States.DataLimitExceeded (AWS documents it outside it), so the
         # Catch names it too: an input over 256 KB must reach the bell, not kill the run (ADR #137 §8).
         "Catch": [{
@@ -1454,7 +1463,7 @@ def _build_registration_chain(
                                   dag.dag_id, "'Register_Pipeline failed: ' & $string($states.input._registration_error)")
         },
         "Output": "{% $sift($states.input, function($v, $k) { $k != '_registration_error' }) %}",
-        "Retry": [_STANDARD_DYNAMODB_RETRY],
+        "Retry": _STANDARD_DYNAMODB_RETRY,
         "Catch": [{
             "ErrorEquals": ["States.ALL"],
             "Output": "{% $sift($states.input, function($v, $k) { $k != '_registration_error' }) %}",
@@ -1495,7 +1504,7 @@ def _build_registration_chain(
                             },
                         },
                         "Output": "{% null %}",
-                        "Retry": [_STANDARD_DYNAMODB_RETRY],
+                        "Retry": _STANDARD_DYNAMODB_RETRY,
                         "Catch": [{
                             "ErrorEquals": ["States.ALL"],
                             "Output": "{% {'_asset_name': $states.input, '_subscription_error': $states.errorOutput.Cause} %}",
@@ -1516,7 +1525,7 @@ def _build_registration_chain(
                                 "& $string($states.input._subscription_error)")
                         },
                         "Output": "{% null %}",
-                        "Retry": [_STANDARD_DYNAMODB_RETRY],
+                        "Retry": _STANDARD_DYNAMODB_RETRY,
                         "Catch": [{
                             "ErrorEquals": ["States.ALL"],
                             "Output": "{% null %}",
@@ -1694,26 +1703,6 @@ def generate_mermaid(dag: DAG) -> str:
                 lines.append(f"    {step.step_id}")
     
     return "\n".join(lines)
-
-
-def generate_eventbridge_schedule(dag: DAG) -> Optional[Dict]:
-    """Generate EventBridge Scheduler configuration."""
-    if not dag._eventbridge_schedule:
-        return None
-    
-    return {
-        "Name": f"{dag.dag_id}-schedule",
-        "ScheduleExpression": dag._eventbridge_schedule,
-        "State": "DISABLED" if dag.is_paused_upon_creation else "ENABLED",
-        "Target": {
-            "Arn": "${sfn_arn}",
-            "RoleArn": "${scheduler_role_arn}",
-            "Input": json.dumps({
-                "triggered_by": "schedule",
-                "schedule": dag.schedule
-            })
-        }
-    }
 
 
 # ============================================

@@ -198,30 +198,6 @@ def test_bulk_backfill_uses_inline_map():
 
 
 # ───────────────────────────────────────────────────────────────────────────
-# sfn_arn / arn fallback parity — backward compat with legacy registry rows
-# ───────────────────────────────────────────────────────────────────────────
-
-
-def test_sfn_template_has_arn_fallback_parity_with_python():
-    """7 places in Python read pipeline_registry with the fallback
-    `item.get('sfn_arn') or item.get('arn')` for backward compatibility
-    with pre-rename registry rows. The bulk-backfill SFN template reads
-    the same row at runtime — it must use the same fallback, otherwise
-    legacy rows produce empty ARN → StartExecution fails."""
-    text = BULK_BACKFILL_TPL.read_text()
-    # Find the Output expression for target_pipeline_sfn_arn
-    m = re.search(r"target_pipeline_sfn_arn'?\s*:\s*([^,}]+)", text)
-    assert m, "Could not locate target_pipeline_sfn_arn extraction"
-    expr = m.group(1)
-    assert "sfn_arn" in expr
-    assert "arn.S" in expr or "Item.arn" in expr, (
-        f"SFN template missing `arn` fallback for legacy rows: {expr}. "
-        f"Python code has it in 7 places (dal/pipelines_repo.py + 6 routes). "
-        f"Without parity, legacy registry rows yield empty ARN at runtime."
-    )
-
-
-# ───────────────────────────────────────────────────────────────────────────
 # Lambda packaging: SDK core dependency
 #
 # History — live smoke (Mike, 2026-05-22) showed that:

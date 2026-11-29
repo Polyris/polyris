@@ -1,7 +1,7 @@
 """
 dal.backfills_repo.BackfillsRepo against the tokens table of sam/template.yaml, in moto.
 
-Covers single-item ops (get/put/put_if_new/update_status/increment_counter),
+Covers single-item ops (get/put/put_if_new/update_status); the counters are bulk_backfill's (ADR #82),
 the search (list_recent/list_active/list_active_for_pipeline/list_retries_of)
 on ``pipeline-date-index`` with the records read in full by BatchGetItem
 (ADR #137 §5), child executions on ``backfill-id-index``, and the lifetimes:
@@ -165,24 +165,6 @@ class TestUpdateStatus:
         _record(repo, 'bf-abc', status='pending')
         assert repo.update_status('bf-abc', 'canceled', condition_status_in=['pending', 'running'])['status'] == \
             'canceled'
-
-
-class TestIncrementCounter:
-    @pytest.mark.parametrize('counter', ['completed_partitions', 'failed_partitions', 'skipped_partitions'])
-    def test_counters_add_up(self, repo, tokens, counter):
-        _record(repo, 'bf-abc')
-        repo.increment_counter('bf-abc', counter)
-        repo.increment_counter('bf-abc', counter, by=2)
-        assert tokens.get_item(Key={'execution_name': 'bf-abc'})['Item'][counter] == 3
-
-    def test_invalid_counter_name_rejected(self, repo):
-        with pytest.raises(ValueError, match="Invalid counter name"):
-            repo.increment_counter('bf-abc', 'arbitrary_field')
-
-    def test_invalid_injection_attempt_rejected(self, repo):
-        """Defense against UpdateExpression injection via counter_name."""
-        with pytest.raises(ValueError):
-            repo.increment_counter('bf-abc', 'completed_partitions, status = :evil')
 
 
 # ──────────────────────────────────────────────────────────────────────────────

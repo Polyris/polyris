@@ -25,6 +25,24 @@
         }
       },
       "Output": "{% $states.input %}",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "DynamoDB.ConditionalCheckFailedException",
+            "States.QueryEvaluationError",
+            "States.DataLimitExceeded"
+          ],
+          "MaxAttempts": 0
+        },
+        {
+          "ErrorEquals": ["States.ALL"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 6,
+          "BackoffRate": 2,
+          "MaxDelaySeconds": 60,
+          "JitterStrategy": "FULL"
+        }
+      ],
       "Next": "LoadPipelineDagHash"
     },
 
@@ -39,7 +57,25 @@
         },
         "ConsistentRead": true
       },
-      "Output": "{% $states.input ~> |$| { 'pipeline_dag_hash': $exists($states.result.Item.dag_hash) ? $states.result.Item.dag_hash.S : 'unknown', 'target_pipeline_sfn_arn': $exists($states.result.Item.sfn_arn) ? $states.result.Item.sfn_arn.S : ($exists($states.result.Item.arn) ? $states.result.Item.arn.S : '') } | %}",
+      "Output": "{% $states.input ~> |$| { 'pipeline_dag_hash': $exists($states.result.Item.dag_hash) ? $states.result.Item.dag_hash.S : 'unknown' } | %}",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "DynamoDB.ConditionalCheckFailedException",
+            "States.QueryEvaluationError",
+            "States.DataLimitExceeded"
+          ],
+          "MaxAttempts": 0
+        },
+        {
+          "ErrorEquals": ["States.ALL"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 6,
+          "BackoffRate": 2,
+          "MaxDelaySeconds": 60,
+          "JitterStrategy": "FULL"
+        }
+      ],
       "Next": "UpdateBackfillWithHash"
     },
 
@@ -57,6 +93,24 @@
         }
       },
       "Output": "{% $states.input %}",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "DynamoDB.ConditionalCheckFailedException",
+            "States.QueryEvaluationError",
+            "States.DataLimitExceeded"
+          ],
+          "MaxAttempts": 0
+        },
+        {
+          "ErrorEquals": ["States.ALL"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 6,
+          "BackoffRate": 2,
+          "MaxDelaySeconds": 60,
+          "JitterStrategy": "FULL"
+        }
+      ],
       "Next": "TierMap"
     },
 
@@ -87,9 +141,29 @@
               "Key": {
                 "execution_name": { "S": "{% $states.input.backfill_id %}" }
               },
-              "ConsistentRead": true
+              "ConsistentRead": true,
+              "ProjectionExpression": "#status, failed_partitions",
+              "ExpressionAttributeNames": { "#status": "status" }
             },
             "Output": "{% $states.input ~> |$| { 'current_backfill_status': $exists($states.result.Item.status) ? $states.result.Item.status.S : 'unknown', 'failed_so_far': $exists($states.result.Item.failed_partitions) ? $number($states.result.Item.failed_partitions.N) : 0 } | %}",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "DynamoDB.ConditionalCheckFailedException",
+                  "States.QueryEvaluationError",
+                  "States.DataLimitExceeded"
+                ],
+                "MaxAttempts": 0
+              },
+              {
+                "ErrorEquals": ["States.ALL"],
+                "IntervalSeconds": 2,
+                "MaxAttempts": 6,
+                "BackoffRate": 2,
+                "MaxDelaySeconds": 60,
+                "JitterStrategy": "FULL"
+              }
+            ],
             "Next": "TierGateChoice"
           },
           "TierGateChoice": {
@@ -120,6 +194,7 @@
               "target_pipeline_sfn_arn": "{% $states.context.Map.Item.Value.sfn_arn %}",
               "target_pipeline": "{% $states.context.Map.Item.Value.pipeline %}",
               "reused": "{% $exists($states.context.Map.Item.Value.reused) ? $states.context.Map.Item.Value.reused : false %}",
+              "count_key": "{% $string($states.input.tier_index) & '#' & $string($states.context.Map.Item.Index) %}",
               "skip_task_ids": "{% $states.input.skip_task_ids %}",
               "options": "{% $states.input.options %}",
               "variables": "{% $states.input.variables %}",
@@ -138,9 +213,29 @@
                     "Key": {
                       "execution_name": { "S": "{% $states.input.backfill_id %}" }
                     },
-                    "ConsistentRead": true
+                    "ConsistentRead": true,
+                    "ProjectionExpression": "#status",
+                    "ExpressionAttributeNames": { "#status": "status" }
                   },
                   "Output": "{% $states.input ~> |$| { 'current_backfill_status': $exists($states.result.Item.status) ? $states.result.Item.status.S : 'unknown' } | %}",
+                  "Retry": [
+                    {
+                      "ErrorEquals": [
+                        "DynamoDB.ConditionalCheckFailedException",
+                        "States.QueryEvaluationError",
+                        "States.DataLimitExceeded"
+                      ],
+                      "MaxAttempts": 0
+                    },
+                    {
+                      "ErrorEquals": ["States.ALL"],
+                      "IntervalSeconds": 2,
+                      "MaxAttempts": 6,
+                      "BackoffRate": 2,
+                      "MaxDelaySeconds": 60,
+                      "JitterStrategy": "FULL"
+                    }
+                  ],
                   "Next": "IsCanceledChoice"
                 },
                 "IsCanceledChoice": {
@@ -223,33 +318,98 @@
                 "IncrementCompleted": {
                   "Type": "Task",
                   "Resource": "arn:aws:states:::dynamodb:updateItem",
+                  "Comment": "Count this iteration once (ADR #82): its key joins counted_partitions in the same write, which a key already there refuses, so a retry of a write that had applied counts nothing.",
                   "Arguments": {
                     "TableName": "${tokens_table}",
                     "Key": {
                       "execution_name": { "S": "{% $states.input.backfill_id %}" }
                     },
-                    "UpdateExpression": "ADD completed_partitions :one",
+                    "UpdateExpression": "ADD completed_partitions :one, counted_partitions :counted",
+                    "ConditionExpression": "NOT contains(counted_partitions, :key)",
                     "ExpressionAttributeValues": {
-                      ":one": { "N": "1" }
+                      ":one": { "N": "1" },
+                      ":counted": { "SS": ["{% $states.input.count_key %}"] },
+                      ":key": { "S": "{% $states.input.count_key %}" }
                     }
                   },
+                  "Retry": [
+                    {
+                      "ErrorEquals": [
+                        "DynamoDB.ConditionalCheckFailedException",
+                        "States.QueryEvaluationError",
+                        "States.DataLimitExceeded"
+                      ],
+                      "MaxAttempts": 0
+                    },
+                    {
+                      "ErrorEquals": ["States.ALL"],
+                      "IntervalSeconds": 2,
+                      "MaxAttempts": 6,
+                      "BackoffRate": 2,
+                      "MaxDelaySeconds": 60,
+                      "JitterStrategy": "FULL"
+                    }
+                  ],
+                  "Catch": [
+                    {
+                      "ErrorEquals": ["DynamoDB.ConditionalCheckFailedException"],
+                      "Comment": "Counted already: the write this retry repeats had applied.",
+                      "Output": "{% { 'partition_key': $states.input.partition_key, 'result': 'completed' } %}",
+                      "Next": "PartitionCountedAlready"
+                    }
+                  ],
                   "Output": "{% { 'partition_key': $states.input.partition_key, 'result': 'completed' } %}",
                   "End": true
                 },
                 "IncrementFailed": {
                   "Type": "Task",
                   "Resource": "arn:aws:states:::dynamodb:updateItem",
+                  "Comment": "Count this iteration once, as IncrementCompleted does (ADR #82).",
                   "Arguments": {
                     "TableName": "${tokens_table}",
                     "Key": {
                       "execution_name": { "S": "{% $states.input.backfill_id %}" }
                     },
-                    "UpdateExpression": "ADD failed_partitions :one",
+                    "UpdateExpression": "ADD failed_partitions :one, counted_partitions :counted",
+                    "ConditionExpression": "NOT contains(counted_partitions, :key)",
                     "ExpressionAttributeValues": {
-                      ":one": { "N": "1" }
+                      ":one": { "N": "1" },
+                      ":counted": { "SS": ["{% $states.input.count_key %}"] },
+                      ":key": { "S": "{% $states.input.count_key %}" }
                     }
                   },
+                  "Retry": [
+                    {
+                      "ErrorEquals": [
+                        "DynamoDB.ConditionalCheckFailedException",
+                        "States.QueryEvaluationError",
+                        "States.DataLimitExceeded"
+                      ],
+                      "MaxAttempts": 0
+                    },
+                    {
+                      "ErrorEquals": ["States.ALL"],
+                      "IntervalSeconds": 2,
+                      "MaxAttempts": 6,
+                      "BackoffRate": 2,
+                      "MaxDelaySeconds": 60,
+                      "JitterStrategy": "FULL"
+                    }
+                  ],
+                  "Catch": [
+                    {
+                      "ErrorEquals": ["DynamoDB.ConditionalCheckFailedException"],
+                      "Comment": "Counted already: the write this retry repeats had applied.",
+                      "Output": "{% { 'partition_key': $states.input.partition_key, 'result': 'failed' } %}",
+                      "Next": "PartitionCountedAlready"
+                    }
+                  ],
                   "Output": "{% { 'partition_key': $states.input.partition_key, 'result': 'failed' } %}",
+                  "End": true
+                },
+                "PartitionCountedAlready": {
+                  "Type": "Pass",
+                  "Comment": "The iteration was counted by the write its retry repeated; its result is the catcher's output.",
                   "End": true
                 }
               }
@@ -270,9 +430,29 @@
         "Key": {
           "execution_name": { "S": "{% $states.input.backfill_id %}" }
         },
-        "ConsistentRead": true
+        "ConsistentRead": true,
+        "ProjectionExpression": "#status, completed_partitions, failed_partitions",
+        "ExpressionAttributeNames": { "#status": "status" }
       },
       "Output": "{% ( $completed := $exists($states.result.Item.completed_partitions) ? $number($states.result.Item.completed_partitions.N) : 0; $failed := $exists($states.result.Item.failed_partitions) ? $number($states.result.Item.failed_partitions.N) : 0; $currentStatus := $exists($states.result.Item.status) ? $states.result.Item.status.S : 'unknown'; $finalStatus := $currentStatus = 'canceled' ? 'canceled' : ($failed = 0 ? 'completed' : ($completed = 0 ? 'failed' : 'partial')); { 'backfill_id': $states.input.backfill_id, 'final_status': $finalStatus, 'completed': $completed, 'failed': $failed } ) %}",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "DynamoDB.ConditionalCheckFailedException",
+            "States.QueryEvaluationError",
+            "States.DataLimitExceeded"
+          ],
+          "MaxAttempts": 0
+        },
+        {
+          "ErrorEquals": ["States.ALL"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 6,
+          "BackoffRate": 2,
+          "MaxDelaySeconds": 60,
+          "JitterStrategy": "FULL"
+        }
+      ],
       "Next": "UpdateFinalStatus"
     },
 
@@ -297,6 +477,24 @@
           ":ttl": { "N": "{% $string($floor($toMillis($now()) / 1000) + 7776000) %}" }
         }
       },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "DynamoDB.ConditionalCheckFailedException",
+            "States.QueryEvaluationError",
+            "States.DataLimitExceeded"
+          ],
+          "MaxAttempts": 0
+        },
+        {
+          "ErrorEquals": ["States.ALL"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 6,
+          "BackoffRate": 2,
+          "MaxDelaySeconds": 60,
+          "JitterStrategy": "FULL"
+        }
+      ],
       "End": true
     }
   }

@@ -20,15 +20,19 @@ Two checks run before CloudFormation deploy:
    still exist and the override check will surface a fresh unverified entry if it
    also can't reach the service.
 
+Refused without an AWS call:
+  - A reference that holds ${...}: since 1.3 a task's spec carries its ARN or name as written, and
+    nothing substitutes it (``unresolved_refs``; polyris-validate refuses it first). The same holds
+    for an EMR task's cluster and for a step's resource (``unresolved_step_refs``).
+
 Skipped silently (no output):
-  - CloudFormation substitution variables (${...}) — resolved at CFN deploy time
   - emr tasks — emr_cluster_id is a runtime resource ID, not a static name
 
 Skipped with warning:
   - Tasks using a different IAM role (task.role != "same") — the deploy session
     cannot assume that role; shown so the operator knows what was not checked.
 
-NOTE: dag.steps are not covered in V1 — only dag.tasks are checked.
+NOTE: dag.steps are not checked against AWS — only dag.tasks are; a step's ${...} is refused.
 NOTE: Bulk deploy deduplicates per-DAG; the same resource in 10 DAGs = 10 checks.
       For large bulk deployments against services with low TPS quotas (Glue ~10 TPS,
       Batch ~2 TPS), throttle warnings are expected and non-blocking.
@@ -116,6 +120,61 @@ class ResourceCheckResult:
 
 # ---- Collection --------------------------------------------------------------
 
+
+def is_unresolved(ref: str) -> bool:
+    """Whether a task's ARN or name holds a ``${...}`` placeholder, which nothing substitutes since 1.3."""
+    return "${" in ref
+
+
+def unresolved_refs(dag: "DAG") -> List[ResourceRef]:
+    """Every resource reference of ``dag``'s tasks that holds a ``${...}`` placeholder, of any role."""
+    return [rr for rr in _collect_resource_refs(dag) if is_unresolved(rr.ref)]
+
+
+def unresolved_message(rr: ResourceRef) -> str:
+    """Why a reference that holds ``${...}`` is refused, and what to write instead."""
+    return (f"Task '{rr.task_id}': {rr.ref!r} holds a ${{...}} placeholder, which nothing substitutes. "
+            f"Write the resource's real ARN or name.")
+
+
+#: The fields of each step class that name a resource. A step's value reaches its state as written, and
+#: polyris-deploy refuses a ``${...}`` it finds in the definition: a ${...} in one of these is a resource
+#: the author meant to substitute (the review of 1.4.0). A new step class joins this map
+#: (``test_every_step_class_names_its_resource_fields``).
+STEP_RESOURCE_FIELDS: Dict[str, Tuple[str, ...]] = {
+    "AthenaTask": ("database", "output_location", "workgroup"),
+    "BedrockTask": ("model_id",),
+    "DynamoDBTask": ("table_name", "index_name"),
+    "ECSTask": ("cluster", "task_definition"),
+    "EventBridgeTask": ("event_bus",),
+    "GlueTask": ("job_name",),
+    "HttpTask": ("url", "connection_arn"),
+    "LambdaTask": ("function_arn",),
+    "S3Task": ("bucket",),
+    "SNSTask": ("topic_arn",),
+    "SQSTask": ("queue_url",),
+    "Pass": (), "Succeed": (), "Wait": (),
+}
+
+
+def unresolved_step_refs(dag: "DAG") -> List[Tuple[str, str, str]]:
+    """(id, field, value) of every EMR task's cluster and every step's resource that holds ``${...}``."""
+    found = [(t.task_id, "emr_cluster_id", t.emr_cluster_id) for t in dag.tasks
+             if t.task_type == "emr" and is_unresolved(t.emr_cluster_id or "")]
+    for step in dag.steps:
+        for name in STEP_RESOURCE_FIELDS.get(type(step).__name__, ()):
+            value = getattr(step, name, None)
+            if isinstance(value, str) and is_unresolved(value):
+                found.append((step.step_id, name, value))
+    return found
+
+
+def unresolved_step_message(step_id: str, name: str, value: str) -> str:
+    """Why a step's (or an EMR task's) resource that holds ``${...}`` is refused."""
+    return (f"'{step_id}': {name}={value!r} holds a ${{...}} placeholder, which nothing substitutes. "
+            f"Write the resource's real ARN or name.")
+
+
 # task_types that are skipped entirely — no refs collected, no warnings.
 _RESOURCE_SKIP_TYPES: frozenset[str] = frozenset(
     {
@@ -141,7 +200,7 @@ _TASK_TYPE_TO_KINDS: Dict[str, List[str]] = {
 def _collect_resource_refs(dag: "DAG") -> List[ResourceRef]:
     """Extract all checkable resource refs from dag.tasks.
 
-    Does not filter cross-account or ${...} refs — caller does that.
+    Does not filter cross-account or unresolved (``${...}``) refs — caller does that.
     """
     refs: List[ResourceRef] = []
     for task in dag.tasks:
@@ -376,12 +435,13 @@ def check_resource_references(
     _region_warned = False
 
     for rr in refs:
+        if is_unresolved(rr.ref):
+            result.errors.append(rr)    # nothing substitutes it: refused without an AWS call
+            continue
+
         if rr.role != "same":
             result.skipped.append(rr)
             continue
-
-        if "${" in rr.ref:
-            continue  # CloudFormation substitution — resolved at CFN deploy time
 
         dedup = (rr.kind, rr.ref)
         if dedup in seen:
@@ -450,6 +510,8 @@ def print_resource_check_result(result: ResourceCheckResult) -> None:
     for rr in result.errors:
         kind = _KIND_DISPLAY.get(rr.kind, rr.kind)
         not_found_msg = "does not exist or is deregistered" if rr.kind in _LIFECYCLE_KINDS else "does not exist"
+        if is_unresolved(rr.ref):
+            not_found_msg = "holds a ${...} placeholder, which nothing substitutes"
         print(
             _c(
                 f"  ✗ {kind:<{_DISPLAY_COL_WIDTH}} (task: {_sanitize(rr.task_id)})"
@@ -891,8 +953,8 @@ def check_resource_overrides(
 
         kind, service, ref_attr, fetcher, checker = _OVERRIDE_INFO[task_type]
         ref: str = getattr(task, ref_attr, "") or ""
-        if not ref or "${" in ref:
-            continue
+        if not ref or is_unresolved(ref):
+            continue  # the existence check refused it
 
         if (kind, ref) in _fr:
             if (kind, ref) not in skipped_seen:

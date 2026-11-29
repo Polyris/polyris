@@ -274,18 +274,26 @@ dataclass default.
 
 `Register_Pipeline` and `WriteSubscription` (inside
 `Register_Asset_Subscriptions` Map) are DynamoDB write states.
-A `ThrottlingException` on any of them aborts the entire registration flow
-before tasks start and, without a `_notify_warn_` Catch path, the failure is
-invisible in the UI.
+An error on any of them that outlasts its retries aborts the entire
+registration flow before tasks start and, without a `_notify_warn_` Catch
+path, the failure is invisible in the UI.
 
 Every DynamoDB SDK integration state in `_build_registration_chain` must:
-1. Carry `_STANDARD_DYNAMODB_RETRY` in its `Retry` block.
+1. Carry `_STANDARD_DYNAMODB_RETRY` as its `Retry`: no retry of a failed
+   condition, an expression error or an oversized payload, then `States.ALL`
+   for up to two minutes (root `CLAUDE.md`, *SFN Templates — Common
+   Pitfalls*, 8). Until 1.4.0 it named four errors and retried them for seven
+   seconds, so a 5xx with another name skipped the write.
 2. Carry a `Catch` that routes to its corresponding `Warn_*` state, which
    writes a `_notify_warn_` record to `tokens_table` and then continues
    to the next registration step rather than failing the execution.
 
 `_STANDARD_DYNAMODB_RETRY` (a module-level constant in `generators.py`) is the
-single shared definition — don't inline a one-off retry dict.
+single shared definition for every DynamoDB state the platform writes in a
+pipeline's state machine — the warnings and the marks of a failed direct step
+too; don't inline a one-off retry.
+`test_every_platform_dynamodb_state_retries_any_error_but_an_answer_for_minutes`
+checks each of them.
 
 ## Wrapper step retry policy lives in `_add_retry_config`, not duplicated inline
 
@@ -603,7 +611,7 @@ Never write raw `\033[...m` escape codes outside `_ansi.py`.
 
 CLI output is plain terminal text, not Markdown: never wrap a command in backticks — a terminal
 prints them literally. Highlight it instead: `f"Run {c('polyris-destroy', CYAN)} first"`.
-`tests/sdk/test_cli_output_no_markdown.py` enforces this for `up.py`, `upgrade.py`, `cfn_changeset.py`
+`tests/sdk/test_cli_output_no_markdown.py` enforces this for `up.py`, `cfn_changeset.py`
 and `platform.py`; extend its `MODULES` list when you add a CLI module.
 
 ---

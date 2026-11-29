@@ -236,7 +236,7 @@ CloudFormation delete_stack ◄── until the stack is gone: stop the pipeline
 | `wait_for` task not woken | asset_fanout and reconcile logs (`execution_name`) | `asset-events` — a fact for the run's partition? `dep-subscriptions` — `asset:{name}` pointer? |
 | Asset trigger didn't fire | `/aws/lambda/{namespace}-{stage}-polyris-asset-fanout` logs | `asset-events` + `asset-subscriptions` |
 | Pipeline not in UI after deploy | Check `polyris-deploy` output for registration step | `pipeline-registry` — is a row present for the pipeline name? |
-| Wrong DAG in UI for old execution | Check `dag_source` in API response | `run`: the run row's `spec_id` in `pipeline-specs`; `snapshot` (a run started before 1.3): `dag_snapshot::{execution}` in `pipeline-tokens` |
+| Wrong DAG in UI for old execution | Check `dag_source` in API response | `run`: the run row's `spec_id` in `pipeline-specs`; `registry` (a run started before 1.3): the version deployed now |
 | Wrong trigger_rule result | The task's timeline: the dispatcher's decision and its reasons | reconcile logs for the run |
 
 ---
@@ -284,7 +284,7 @@ A rule reads the final outcomes of its task's direct upstreams: a failed task is
 | `upstream_failed` | Blocked: a final failure of an upstream means its rule can never hold |
 | `stopped` | Stopped by an operator or with its run |
 
-Rows of runs started before 1.3 may also show `aborted` and `pending`, and `stale` for one that no engine finishes.
+Rows of runs started before 1.3 may also show `aborted` and `pending`. One that no engine finishes keeps the status 1.2 left, and its run shows `running`, until its rows expire.
 
 ---
 
@@ -407,7 +407,7 @@ Component details, accessibility and testing patterns: [DEVELOPMENT.md](../tools
 ### Task fails immediately
 
 1. Check the task's **ARN or name** — is it right?
-2. Check **IAM** — may the orchestration role, which runs `run_task`, start it? See [TROUBLESHOOTING.md](../operations/TROUBLESHOOTING.md).
+2. Check **IAM** — may the role the task's work starts as (the default task role, or the task's `role=`) start it? See [TROUBLESHOOTING.md](../operations/TROUBLESHOOTING.md#task-fails-immediately).
 3. Check the task's own **logs** — what is the error?
 
 ---
