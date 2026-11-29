@@ -154,6 +154,8 @@ def test_change_set_that_never_settles_times_out(monkeypatch):
 @pytest.mark.parametrize("status,message", [
     ("ROLLBACK_COMPLETE", "ROLLBACK_COMPLETE"),
     ("UPDATE_IN_PROGRESS", "busy"),
+    # A failed rollback is no change set's to fix: it says how to finish it (the review of 1.4.0).
+    ("UPDATE_ROLLBACK_FAILED", "continue-update-rollback --stack-name"),
 ])
 def test_unusable_stack_states(status, message):
     with pytest.raises(C.ChangeSetError, match=message):

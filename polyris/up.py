@@ -10,12 +10,12 @@
    ``polyris-artifacts-<account>-<region>``;
 5. deploy through a CloudFormation change set and print the console URL.
 
-Before step 4, while nothing has changed, it checks the account and the
-platform (``preflight``, ADR #142 §8): it refuses a platform below 1.3,
-a rollback below 1.4, a task of a deployed pipeline whose role is a role of
-this account outside ``/polyris-tasks/``, and a role named like a pipeline's
-scheduler role that polyris-deploy did not make. The template it deploys is
-checked against what it uploaded (ADR #142 §8).
+Before step 4, while nothing has changed, it checks the platform
+(``preflight``, ADR #142 §8): it refuses a platform below 1.3, a rollback
+below 1.4, a deployed pipeline whose ``dag_id`` the platform reserves, and a
+task of a deployed pipeline whose role is a role of this account outside
+``/polyris-tasks/``. The template it deploys is checked against what it
+uploaded (ADR #142 §8).
 
 It runs from any directory and writes nothing there. The pure logic lives in
 ``polyris/platform.py``; this module is the AWS and terminal side.
@@ -733,10 +733,10 @@ def _crosses_into_1_4(deployed: Optional[str], installing: str) -> bool:
 
 #: The migration line of the notice (ADR #142 §7): a scheduled pipeline's first redeploy on 1.4 deletes its own
 #: scheduler role, which the deploy permissions of 1.3 may do and the deploy policy may not.
-REDEPLOY_SCHEDULED = ("   Running pipelines keep running. Redeploy each scheduled pipeline once with polyris 1.4 while "
-                      "its author still holds the old deploy permissions: the redeploy moves its schedule to the "
-                      "shared schedule role and deletes its own scheduler role, which only the old permissions may "
-                      "do. The roles still to go: ")
+REDEPLOY_SCHEDULED = ("   Running pipelines keep running. Redeploy each scheduled pipeline once with polyris 1.4, while "
+                      "its author still holds the old deploy permissions or under your own credentials: the redeploy "
+                      "moves its schedule to the shared schedule role and deletes its own scheduler role, which the "
+                      "deploy policy may not do. List the roles still to go with: ")
 
 
 def _print_deploy_policy_notice(stack: Dict[str, Any]) -> None:
@@ -745,10 +745,11 @@ def _print_deploy_policy_notice(stack: Dict[str, Any]) -> None:
     name = arn.rsplit("/", 1)[-1] if arn else "the platform's deploy policy"
     print(_c(f"\n⚠ Pipeline authors need the new deploy policy: attach {name} ({arn or 'see the stack outputs'}) to "
              "their role or CI role, next to the permissions they hold now.", YELLOW))
-    print(REDEPLOY_SCHEDULED + _c("aws iam list-roles --query \"Roles[?ends_with(RoleName, '-scheduler-role')]"
-                                  ".RoleName\" --output text", CYAN))
+    print(REDEPLOY_SCHEDULED + _c("aws iam list-roles --query \"Roles[?contains(RoleName, '-polyris-') && "
+                                  "ends_with(RoleName, '-scheduler-role')].[Path,RoleName]\" --output text", CYAN))
     print("   Order: platform (done) → attach the new policy → authors' CLI 1.4 → redeploy each scheduled pipeline "
-          "→ detach the old permissions.")
+          "→ detach the old permissions → review the roles they could make (docs/how-to/manage-the-platform.md, "
+          "Upgrade to 1.4.0).")
 
 
 # ── The checks before any change (ADR #142 §8) ───────────────────────

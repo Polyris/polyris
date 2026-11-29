@@ -227,7 +227,17 @@ aws iam simulate-principal-policy --policy-source-arn "arn:aws:iam::123456789012
 
 **Symptoms:** the first deploy on 1.4 of a pipeline scheduled before 1.4 failed, and its rollback stopped on `PipelineSchedule` with `not authorized to perform: iam:PassRole` on `…-scheduler-role`.
 
-**Cause:** the deploy ran under the deploy policy alone, after the old deploy permissions were detached. Only those may pass the pipeline's own scheduler role back to its schedule ([Upgrade to 1.4.0](../how-to/manage-the-platform.md#upgrade-to-140)). **Fix:** with the old permissions attached again, or with the infrastructure engineer's credentials, run `aws cloudformation continue-update-rollback --stack-name <pipeline stack>`, then deploy the pipeline again under the same credentials.
+**Cause:** the deploy ran under the deploy policy alone, after the old deploy permissions were detached. Only those, or the infrastructure engineer's credentials, may pass the pipeline's own scheduler role back to its schedule ([Upgrade to 1.4.0](../how-to/manage-the-platform.md#upgrade-to-140)).
+
+**Fix:** finish the rollback without that step, as the author: `aws cloudformation continue-update-rollback --stack-name <pipeline stack> --resources-to-skip PipelineSchedule`. The schedule keeps the platform's schedule role, which works. Fix the first failure the stack's events name, before the rollback, and deploy again. The old scheduler role is then left behind: the infrastructure engineer deletes it as in step 5 of the upgrade. Don't attach the old permissions again to recover: they let an author make any role.
+
+---
+
+### A scheduled pipeline's destroy is `DELETE_FAILED` on its scheduler role
+
+**Symptoms:** `polyris-destroy` of a pipeline scheduled before 1.4 fails, and the stack's event for `PipelineSchedulerRole` says the caller is not authorized to perform `iam:DeleteRolePolicy` or `iam:DeleteRole`.
+
+**Cause:** the pipeline was never redeployed on 1.4, so its stack still holds its own scheduler role, which the deploy policy may not delete. **Fix:** the infrastructure engineer runs `polyris-destroy` of it again under their credentials, or deletes the stack and keeps the role (`aws cloudformation delete-stack --stack-name <pipeline stack> --retain-resources PipelineSchedulerRole`) and then deletes the role.
 
 ---
 

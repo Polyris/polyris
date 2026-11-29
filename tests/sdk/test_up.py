@@ -130,8 +130,6 @@ class FakeCfn:
         self.calls: List[tuple] = []
         #: The stacks that import an export, by its name (ListImports).
         self.imports: Dict[str, List[str]] = {}
-        #: What DescribeStackResources answers for a physical id; no entry: no stack holds it.
-        self.resources: Dict[str, List[Dict[str, Any]]] = {}
         #: Called between a change set's creation and the read of its template (a writer of the bucket).
         self.on_create = None
 
@@ -180,13 +178,6 @@ class FakeCfn:
         bucket, key = _s3_location(self.last_change_set["TemplateURL"])
         body = boto3.client("s3", region_name=REGION).get_object(Bucket=bucket, Key=key)["Body"].read().decode()
         return {"TemplateBody": json.loads(body)}
-
-    def describe_stack_resources(self, PhysicalResourceId):
-        if PhysicalResourceId not in self.resources:
-            raise ClientError({"Error": {"Code": "ValidationError",
-                                         "Message": f"Stack for {PhysicalResourceId} does not exist"}},
-                              "DescribeStackResources")
-        return {"StackResources": self.resources[PhysicalResourceId]}
 
     def describe_change_set(self, StackName, ChangeSetName):
         return {"Status": self.change_status, "StatusReason": self.status_reason,
@@ -1390,9 +1381,10 @@ def test_the_update_to_1_4_tells_the_authors_to_take_the_new_deploy_policy(fake_
             "their role or CI role, next to the permissions they hold now.") in out
     # A scheduled pipeline's first redeploy deletes its own scheduler role, which only the old permissions may do
     # (ADR #142 §7): they go once every scheduled pipeline is redeployed.
-    assert "Redeploy each scheduled pipeline once with polyris 1.4 while its author still holds the old deploy" in out
+    assert ("Redeploy each scheduled pipeline once with polyris 1.4, while its author still holds the old deploy "
+            "permissions or under your own credentials") in out
     assert ("Order: platform (done) → attach the new policy → authors' CLI 1.4 → redeploy each scheduled pipeline "
-            "→ detach the old permissions.") in out
+            "→ detach the old permissions → review the roles they could make") in out
     assert "polyris-up once more" not in out and "1.5" not in out
     assert f"Deploy policy for pipeline authors:  {POLICY}" in out
 

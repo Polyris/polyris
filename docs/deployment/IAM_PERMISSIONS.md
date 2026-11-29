@@ -75,7 +75,7 @@ Scope all `Resource` fields to your polyris stack's namespace where the service 
 
 ### The checks before any change
 
-`polyris-up` updates a platform from 1.3 or newer; a platform on 1.2 upgrades to 1.3 first with the `polyris-up` of 1.3 (the guide of polyris 1.3, `docs/how-to/upgrade-1.2-to-1.3.md` at tag `v1.3.2`). Before it uploads or changes anything, it checks the account ([what the checks may refuse](../how-to/manage-the-platform.md#what-the-checks-may-refuse)). It reads the roles that the deployed pipelines' tasks name in `role=`. The two managed policies above cover these reads; a least-privilege installer role needs these actions beside the ones listed above:
+`polyris-up` updates a platform from 1.3 or newer; a platform on 1.2 upgrades to 1.3 first with the `polyris-up` of 1.3 (the guide of polyris 1.3, `docs/how-to/upgrade-1.2-to-1.3.md` at tag `v1.3.2`). Before it uploads or changes anything, it checks the account ([what the checks may refuse](../how-to/manage-the-platform.md#what-the-checks-may-refuse)). It reads each deployed pipeline's current task specs, for the roles its tasks name in `role=`, and calls no IAM action. The two managed policies above cover these reads; a least-privilege installer role needs these actions beside the ones listed above:
 
 | AWS service | Actions | Resource | Why |
 |-------------|---------|----------|-----|
@@ -267,7 +267,7 @@ The deploy policy keeps a pipeline author away from IAM and from the platform it
 - the CloudWatch Logs resource policies of the platform's region, which the log delivery of a pipeline's state machine needs the deploy policy to write;
 - any role in **another** account that trusts this one (for example `OrganizationAccountAccessRole` if the platform runs in an Organization's management account, or the roles of `cdk bootstrap --trust`), and any role of this account under `/polyris-tasks/`.
 
-One platform is one trust domain: its authors can disturb each other's pipelines and the platform's run rows, registry and facts (denial of service or confusion, never IAM escalation). polyris keeps no list of the accounts that `role=` may name.
+One platform is one trust domain: its authors can disturb each other's pipelines and the platform's run rows, registry and facts (denial of service or confusion, never IAM escalation, once the deploy permissions of earlier releases are detached: [Upgrade to 1.4.0](../how-to/manage-the-platform.md#upgrade-to-140)). polyris keeps no list of the accounts that `role=` may name.
 
 ## Isolation is an account
 

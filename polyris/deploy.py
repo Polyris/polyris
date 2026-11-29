@@ -355,23 +355,25 @@ def denies_pass_role(text: str) -> bool:
     return "iam:PassRole" in text and ("not authorized" in text or "AccessDenied" in text)
 
 
-def _pass_role_denied(cfn, stack_name: str, error: Exception) -> bool:
-    """Whether a failed deploy failed on ``iam:PassRole``: in its error, or in a stack event of its last
-    operation. A role that lacks the platform's deploy policy fails there (ADR #142 §2)."""
+def _pass_role_denied(cfn, stack_name: str, error: Exception) -> str:
+    """The refused ``iam:PassRole`` a failed deploy failed on, in its error or in a stack event of its last
+    operation, or "". A role that lacks the platform's deploy policy fails there (ADR #142 §2), and so does
+    the rollback of a pipeline's first redeploy on 1.4 to its own scheduler role (§7)."""
     if denies_pass_role(str(error)):
-        return True
+        return str(error)
     try:
         events = cfn.describe_stack_events(StackName=stack_name).get("StackEvents", [])
     except (ClientError, BotoCoreError) as e:
         print(f"   (could not read the stack's events: {e})")
-        return False
+        return ""
     for event in events:  # newest first, back to the start of the last operation
-        if denies_pass_role(event.get("ResourceStatusReason") or ""):
-            return True
+        reason = event.get("ResourceStatusReason") or ""
+        if denies_pass_role(reason):
+            return reason
         if (event.get("ResourceType") == "AWS::CloudFormation::Stack"
                 and event.get("ResourceStatusReason") == "User Initiated"):
             break
-    return False
+    return ""
 
 
 # =============================================================================
@@ -1001,7 +1003,14 @@ def deploy_pipeline(
             execute_change_set(cfn, stack_name=stack_name, change_set=change_set)
     except (ChangeSetError, ClientError, BotoCoreError) as e:
         print(f"\n❌ CloudFormation deploy failed: {e}")
-        if _pass_role_denied(cfn, stack_name, e):
+        denied = _pass_role_denied(cfn, stack_name, e)
+        if "-scheduler-role" in denied:
+            # The pipeline's own scheduler role from before 1.4: only the deploy permissions of 1.3, or the
+            # infrastructure engineer's, may pass it back to its schedule (ADR #142 §7).
+            print("   The rollback could not give the schedule back the pipeline's own scheduler role from before "
+                  f"1.4. Finish it with {_c(f'aws cloudformation continue-update-rollback --stack-name {stack_name} --resources-to-skip PipelineSchedule', CYAN)}, "
+                  "fix the first failure its events name, and deploy again (docs/operations/TROUBLESHOOTING.md).")
+        elif denied:
             policy = outputs.get(OUTPUT_DEPLOY_POLICY)
             print(f"   The role that runs polyris-deploy may not pass the platform's roles. Attach the platform's "
                   f"deploy policy to it: {_c(policy, CYAN) if policy else 'polyris-up prints its name'}.")

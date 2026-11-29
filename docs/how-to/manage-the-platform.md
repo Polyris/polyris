@@ -43,15 +43,21 @@ From 1.2: upgrade to 1.3 first, with the `polyris-up` of 1.3: follow the guide o
    ```
 
 3. **Move the authors to polyris 1.4.0:** each author installs it as in step 1, and each CI job pins it.
-4. **Redeploy each scheduled pipeline** with polyris 1.4.0, while its author still holds the old policy. The redeploy moves its schedule to the platform's schedule role and deletes the pipeline's own scheduler role, which only the old policy may do. These roles show which pipelines are left:
+4. **Redeploy each scheduled pipeline** with polyris 1.4.0, while its author still holds the old policy, or under your own credentials. The redeploy moves its schedule to the platform's schedule role and deletes the pipeline's own scheduler role, which the deploy policy may not do. A `polyris-destroy` of such a pipeline deletes that role too, and needs the same permissions. If you redeploy them all yourself, detach the old policy right after step 3.
+5. **Detach the old policy**, the one written for earlier releases. Until then, an author can still create any role named `*-polyris-*-scheduler-role`, at any path, with any trust and policy. Then review what it could have made. Each role this lists must have the path `/` and be held by a pipeline stack:
 
    ```bash
-   aws iam list-roles --query "Roles[?ends_with(RoleName, '-scheduler-role')].RoleName" --output text
+   aws iam list-roles --query "Roles[?contains(RoleName, '-polyris-') && ends_with(RoleName, '-scheduler-role')].[Path,RoleName]" --output text
+   aws cloudformation describe-stack-resources --physical-resource-id <role name>
    ```
 
-5. **Detach the old policy**, the one written for earlier releases, once that list is empty.
+   The list covers every platform of the account. Delete a role that no stack holds: a redeploy under the deploy policy alone left it behind, or somebody planted it. Its CloudTrail events (`CreateRole`, `PutRolePolicy`, `AttachRolePolicy`, `UpdateAssumeRolePolicy`) say who made it; detach its managed policies first. Roles under `/polyris-tasks/` are yours alone, so delete any you did not create:
 
-The pipelines keep running all along. A scheduled pipeline redeployed after the old policy is gone leaves its scheduler role behind, and if that redeploy fails, CloudFormation cannot roll its schedule back. Make the move with `polyris-up`: a `sam deploy` from a checkout skips its checks. A task whose `role=` names a role of the platform's account outside the path `/polyris-tasks/` stops the update until it is fixed ([below](#what-the-checks-may-refuse)).
+   ```bash
+   aws iam list-roles --path-prefix /polyris-tasks/ --query "Roles[].RoleName" --output text
+   ```
+
+The pipelines keep running all along. A scheduled pipeline redeployed after the old policy is gone leaves its scheduler role behind for the review above. If that redeploy fails, CloudFormation cannot roll its schedule back, and a `polyris-destroy` of it stops in `DELETE_FAILED` ([TROUBLESHOOTING.md](../operations/TROUBLESHOOTING.md)). Make the move with `polyris-up`: a `sam deploy` from a checkout skips its checks. A task whose `role=` names a role of the platform's account outside the path `/polyris-tasks/` stops the update until it is fixed ([below](#what-the-checks-may-refuse)).
 
 ### What the checks may refuse
 
