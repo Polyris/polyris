@@ -23,7 +23,9 @@ Counter semantics (the part that caused ADR #82):
     AFTER the skip_completed pre-flight filter, so it EXCLUDES pre-skipped
     partitions.
   - The Map increments only ``completed_partitions`` and
-    ``failed_partitions`` (one per iteration).
+    ``failed_partitions``, once per iteration: each write adds the
+    iteration to ``counted_partitions``, which refuses a repeat, so a
+    retry never counts an iteration twice (ADR #82).
   - ``skipped_partitions`` is the pre-flight count; the SFN never touches
     it and it is NOT part of ``total``. It must not feed the done-check.
 

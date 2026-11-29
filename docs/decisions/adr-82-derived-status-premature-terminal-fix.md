@@ -1,6 +1,7 @@
 ---
 area: engine
 accepted: 2026-05-28
+revised: 2026-11-29
 ---
 # ADR #82 — Derived-status premature-terminal fix + backfill audit
 
@@ -56,6 +57,22 @@ failed/partial would be rejected as `not_eligible`, even though the UI
 eligibility check through `_reconcile_backfill_status(parent)` so the
 backend agrees with what the user sees; reconcile also self-heals the
 parent in passing.
+
+#### Each iteration counts once
+
+The done-check holds only while each Map iteration adds to
+`completed_partitions` or `failed_partitions` once. A retry of an `ADD`
+whose write had applied (DynamoDB answered a 5xx after the write) would
+count the partition twice, and the guard would see a running backfill as
+done. So `IncrementCompleted` and `IncrementFailed` add the iteration's key
+(`{tier}#{pipeline}#{partition}`, the item's `count_key`) to the record's
+string set `counted_partitions` in the same write, under
+`NOT contains(counted_partitions, :key)`: DynamoDB refuses the repeat, and
+the catcher ends the iteration with the result of the first write. The set
+takes about 60 bytes a partition, some 60 KB at the limit of 1,000. Every
+DynamoDB state of the template retries any other error for about two
+minutes (`test_each_iteration_counts_once`,
+`test_every_backfill_dynamodb_state_retries_any_error_but_an_answer_for_minutes`).
 
 #### Lesson
 

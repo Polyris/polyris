@@ -280,3 +280,89 @@ def test_the_tier_index_reaches_the_partition_items():
     states = load_template("bulk_backfill/sfn.tpl.json")["States"]
     assert states["TierMap"]["ItemSelector"]["tier_index"] == "{% $states.context.Map.Item.Index %}"
     assert find_state(states, "PartitionMap")["ItemSelector"]["tier_index"] == "{% $states.input.tier_index %}"
+
+
+def _dynamodb_states(states, path=""):
+    """(name, state) of every DynamoDB state, through the Map processors."""
+    for name, state in states.items():
+        if ":dynamodb:" in str(state.get("Resource", "")):
+            yield path + name, state
+        if "ItemProcessor" in state:
+            yield from _dynamodb_states(state["ItemProcessor"]["States"], f"{path}{name}/")
+
+
+def test_every_backfill_dynamodb_state_retries_any_error_but_an_answer_for_minutes(template):
+    """The review of 1.4.0: no DynamoDB state of the template had a Retry, so one throttled read or write
+    failed the backfill and left its record running. As in run_task (CLAUDE.md, *SFN Templates — Common
+    Pitfalls*, 8): a failed condition is an answer, and an expression error or an oversized payload does not
+    pass on a retry; anything else is retried for about two minutes."""
+    never = {"DynamoDB.ConditionalCheckFailedException", "States.QueryEvaluationError", "States.DataLimitExceeded"}
+    found = []
+    for name, state in _dynamodb_states(template["States"]):
+        found.append(name.rsplit("/", 1)[-1])
+        first, rest = state["Retry"]
+        assert set(first["ErrorEquals"]) == never and first["MaxAttempts"] == 0, name
+        assert rest["ErrorEquals"] == ["States.ALL"] and rest["MaxDelaySeconds"] == 60, name
+        waited = sum(min(rest["IntervalSeconds"] * rest["BackoffRate"] ** i, rest["MaxDelaySeconds"])
+                     for i in range(rest["MaxAttempts"]))
+        assert waited >= 120, name
+    assert set(found) == {"Initialize", "LoadPipelineDagHash", "UpdateBackfillWithHash", "CheckTierGate",
+                          "CheckBackfillCanceled", "IncrementCompleted", "IncrementFailed", "Finalize",
+                          "UpdateFinalStatus"}
+
+
+def test_each_iteration_counts_once():
+    """ADR #82: the console calls a backfill done once completed + failed reaches total, so a retry of an ADD
+    whose write had applied (a 5xx after the write) would show a running backfill as done. Each counter write
+    adds the iteration's key to counted_partitions under the condition that it is not there yet: DynamoDB
+    refuses the repeat, and the catcher ends the iteration with the result its first write had."""
+    import sys
+    from pathlib import Path
+
+    import boto3
+    from botocore.exceptions import ClientError
+    from moto import mock_aws
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from sfn_jsonata import evaluate, find_state, load_template
+
+    states = load_template("bulk_backfill/sfn.tpl.json", {"tokens_table": "tokens"})["States"]
+    selector = find_state(states, "PartitionMap")["ItemSelector"]
+
+    def item(tier, pipeline, partition):
+        value = {"pipeline": pipeline, "partition_key": partition, "sfn_arn": "arn", "reused": False}
+        return evaluate(selector, input={"tier_index": tier, "backfill_id": "bf-1", "options": {},
+                                         "skip_task_ids": [], "variables": {}, "cascade": "auto"},
+                        context={"Map": {"Item": {"Value": value, "Index": 0}}})
+
+    def count(state_name, iteration):
+        state = find_state(states, state_name)
+        try:
+            client.update_item(**evaluate(state["Arguments"], input=iteration))
+        except ClientError as e:
+            assert e.response["Error"]["Code"] == "ConditionalCheckFailedException"
+            catcher, = state["Catch"]
+            assert catcher["ErrorEquals"] == ["DynamoDB.ConditionalCheckFailedException"]
+            ended = find_state(states, catcher["Next"])     # a Pass with no Output ends on the catcher's output
+            assert ended["Type"] == "Pass" and ended["End"] is True and "Output" not in ended
+            assert evaluate(catcher["Output"], input=iteration) == evaluate(state["Output"], input=iteration)
+            return False
+        return True
+
+    with mock_aws():
+        client = boto3.client("dynamodb", region_name="us-east-1")
+        client.create_table(TableName="tokens", BillingMode="PAY_PER_REQUEST",
+                            KeySchema=[{"AttributeName": "execution_name", "KeyType": "HASH"}],
+                            AttributeDefinitions=[{"AttributeName": "execution_name", "AttributeType": "S"}])
+        client.put_item(TableName="tokens", Item={"execution_name": {"S": "bf-1"},
+                                                  "completed_partitions": {"N": "0"}, "failed_partitions": {"N": "0"}})
+        first = item(0, "acme-orders", "2026-11-18")
+        assert count("IncrementCompleted", first)
+        assert not count("IncrementCompleted", first)                       # the retry of an applied write
+        assert not count("IncrementFailed", first)                          # one key, one outcome
+        assert count("IncrementFailed", item(0, "acme-orders", "2026-11-19"))
+        assert count("IncrementCompleted", item(1, "acme-orders", "2026-11-18"))   # its own tier's run
+        row = client.get_item(TableName="tokens", Key={"execution_name": {"S": "bf-1"}})["Item"]
+    assert (row["completed_partitions"]["N"], row["failed_partitions"]["N"]) == ("2", "1")
+    assert sorted(row["counted_partitions"]["SS"]) == ["0#acme-orders#2026-11-18", "0#acme-orders#2026-11-19",
+                                                       "1#acme-orders#2026-11-18"]
