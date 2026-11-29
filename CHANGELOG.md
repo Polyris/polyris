@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Fixed
+
+- A test of `polyris-up` took a fixed version for one newer than the installed polyris, and failed on `main` once the release raised the version to 1.4.0; it now derives that version from the installed one.
+
 ## v1.4.0 - 2026-11-29
 
 1.4.0 separates who installs the platform from who deploys pipelines, closes the IAM holes of 1.3.2 (ADR #142), and ends support for 1.2.
