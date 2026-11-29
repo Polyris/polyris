@@ -1,6 +1,7 @@
 ---
 area: engine
 accepted: by 2026-05-29
+revised: 2026-11-29
 ---
 # ADR #90 — Upstream smart-fill Phase 3 — tiered SFN execution (nested Map + tier gate)
 
@@ -36,7 +37,9 @@ failure mode this whole effort guards against).
 
 **Unified input (no dual path) — CLAUDE.md #2.** The SFN input becomes
 `tiers: [[item, ...], ...]` where each item is
-`{sfn_arn, pipeline, partition_key, reused}`. The single-pipeline case
+`{sfn_arn, pipeline, partition_key, reused}`, one per pipeline and
+partition of a tier: one run makes every asset its pipeline produces, and
+two items would start one child execution name twice (ADR #82). The single-pipeline case
 (`upstream=off`) is simply a one-tier plan, so there is no separate legacy
 code path. `start_backfill` and `retry_failed` both build tiers via one
 helper. The DDB record keeps `partition_keys` (the target partitions, for

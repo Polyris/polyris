@@ -582,7 +582,7 @@ def validate_asl_from_dag(dag, verbose: bool = False) -> tuple:
                 f"'{reserved}' (<namespace>-<stage>-polyris-{reserved}), which no pipeline may start. "
                 f"Pick another dag_id."
             )
-        export = reserved_export(dag.dag_id)
+        export = None if reserved else reserved_export(dag.dag_id)
         if export:
             role_errors.append(
                 f"DAG '{dag.dag_id}': its stack would export its state machine as "

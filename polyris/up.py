@@ -573,7 +573,8 @@ def run_up(args: argparse.Namespace) -> None:
         if existing.get("StackStatus", "").endswith("_IN_PROGRESS"):
             held = ("If its cleanup does not end, an execution of 1.2 holds a state machine it deletes: run the "
                     "polyris-up of 1.3 once more, which stops what 1.2 left running."
-                    if existing["StackStatus"] == "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS" else None)
+                    if existing["StackStatus"] == "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS"
+                    and release_series(deployed) == (1, 3) else None)
             raise UpError(f"Stack {stack_name} is busy ({existing['StackStatus']}). Try again when it finishes.",
                           *([held] if held else []))
         if not is_platform_shaped(existing):
@@ -645,7 +646,7 @@ def run_up(args: argparse.Namespace) -> None:
         )
 
     _header("Checks")
-    preflight(session, existing, region=region, account=account)
+    preflight(session, existing, region=region, account=account, installing=manifest.version)
 
     bucket = artifacts_bucket_name(account, region)
     ensure_artifacts_bucket(s3, bucket, region=region, owner=account)
@@ -773,19 +774,23 @@ def _permission(action: str, resource: str) -> Iterator[None]:
                       "it again.") from e
 
 
-def preflight(session: boto3.Session, existing: Optional[Dict[str, Any]], *, region: str, account: str) -> None:
+def preflight(session: boto3.Session, existing: Optional[Dict[str, Any]], *, region: str, account: str,
+              installing: str) -> None:
     """Refuse, with the list to fix, what 1.4 must not take over (ADR #142 §8); changes nothing.
 
-    - On an existing platform, a task of a deployed pipeline whose ``role=`` is a role of this account
-      outside ``/polyris-tasks/`` (ADR #142 §6), read from each pipeline's current spec version.
+    - On an existing platform, a deployed pipeline whose ``dag_id`` the platform reserves, and a task of
+      a deployed pipeline whose ``role=`` is a role of this account outside ``/polyris-tasks/`` (ADR #142
+      §6), read from each pipeline's current spec version.
     - In the account, a role named like a pipeline's scheduler role that is not exactly what
       polyris-deploy made: the authors' deploy policy may pass and delete such roles for one release.
+
+    It lists the stacks of this platform's pipelines that still hold their own scheduler role.
     """
     problems: List[str] = []
     hints: List[str] = []
     deployed = version_from_description(existing.get("Description")) if existing else None
+    pipelines = _platform_pipelines(session, existing) if existing else []
     if existing:
-        pipelines = _platform_pipelines(session, existing)
         taken = [(pipeline.name, why) for pipeline in pipelines if (why := reserved_dag_id(pipeline.name))]
         if taken:
             problems.append(f"{len(taken)} deployed pipeline(s) have a dag_id that polyris {__version__} reserves for "
@@ -805,9 +810,10 @@ def preflight(session: boto3.Session, existing: Optional[Dict[str, Any]], *, reg
                 f"IAM cannot move a role to another path: create each one again under {TASK_ROLE_PATH} with the same "
                 f"trust and permissions (e.g. {_c(f'aws iam create-role --path {TASK_ROLE_PATH} --role-name {name} --assume-role-policy-document file://trust.json', CYAN)}), "
                 f"point the task's role= at the new ARN ({example.rsplit(':', 1)[0]}:role{TASK_ROLE_PATH}{name}) and "
-                f"redeploy the pipeline with polyris-deploy {deployed or '1.3'}, the platform's version: polyris-deploy "
-                f"{__version__} deploys a scheduled pipeline only to a platform of {__version__}.")
-    planted, to_redeploy = _foreign_scheduler_roles(session, region=region)
+                + (f"redeploy the pipeline with polyris-deploy {deployed or '1.3'}, the platform's version: "
+                   f"polyris-deploy {installing} deploys a scheduled pipeline only to a platform of 1.4 or newer."
+                   if _crosses_into_1_4(deployed, installing) else "redeploy the pipeline."))
+    planted, held = _foreign_scheduler_roles(session, region=region)
     if planted:
         problems.append(f"{len(planted)} role(s) named like a pipeline's scheduler role are not what polyris-deploy "
                         "made:")
@@ -820,6 +826,8 @@ def preflight(session: boto3.Session, existing: Optional[Dict[str, Any]], *, reg
         raise UpError("Nothing was changed: the checks before the update found what to fix first.",
                       *problems, *hints, "Then run polyris-up again.")
     print("   no task runs as a role it may not, and no scheduler role was planted")
+    registered = {pipeline.sfn_arn for pipeline in pipelines if pipeline.sfn_arn}
+    to_redeploy = [stack for stack, machine in held if machine in registered]
     if to_redeploy:
         print(_c(f"   {len(to_redeploy)} scheduled pipeline stack(s) still start with their own scheduler role; "
                  f"redeploy each before 1.5: {', '.join(to_redeploy)}", YELLOW))
@@ -874,12 +882,13 @@ def _document(value: Any) -> Any:
 
 
 def _foreign_scheduler_roles(session: boto3.Session, *,
-                             region: str) -> Tuple[List[Tuple[str, List[str]]], List[str]]:
+                             region: str) -> Tuple[List[Tuple[str, List[str]]], List[Tuple[str, str]]]:
     """(ARN, what is wrong) of every role named like a pipeline's scheduler role that polyris-deploy did not make,
-    and the pipeline stacks that hold one it made: those a redeploy has not moved to the schedule role yet."""
+    and (stack, state machine) of each pipeline stack that holds one it made: a redeploy has not moved those
+    to the schedule role yet. IAM is global, so both span the account."""
     iam = session.client("iam")
     found: List[Tuple[str, List[str]]] = []
-    held: List[str] = []
+    held: List[Tuple[str, str]] = []
     with _permission("iam:ListRoles", "*"):
         roles = [role for page in iam.get_paginator("list_roles").paginate() for role in page.get("Roles", [])
                  if is_scheduler_role(str(role.get("Arn", "")))]
@@ -899,8 +908,8 @@ def _foreign_scheduler_roles(session: boto3.Session, *,
             inline=inline, attached=attached, stack=stack, logical_id=logical_id, machine=machine))
         if problems:
             found.append((arn, problems))
-        elif stack:
-            held.append(stack)
+        elif stack and machine:
+            held.append((stack, machine))
     return found, sorted(held)
 
 

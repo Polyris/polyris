@@ -222,8 +222,8 @@ def test_the_deploy_policy_fits_iams_limit_with_the_longest_names():
     namespace = "n" * (NAMESPACE_STAGE_MAX_LEN - 1)
     names = {"Namespace": namespace, "Stage": "s", "AWS::Region": "ap-southeast-2", "AWS::AccountId": "123456789012",
              "AWS::Partition": "aws", "AWS::StackName": f"{namespace}-s",
-             "AWS::StackId": "arn:aws:cloudformation:ap-southeast-2:123456789012:stack/x/12345678-1234-1234-1234-"
-                             "123456789012"}
+             "AWS::StackId": f"arn:aws:cloudformation:ap-southeast-2:123456789012:stack/{namespace}-s/"
+                             "12345678-1234-1234-1234-123456789012"}
     document = _rendered(POLICY["Properties"]["PolicyDocument"], names=names, resources=TEMPLATE["Resources"])
     size = len(re.sub(r"\s", "", json.dumps(document, separators=(",", ":"))))
     assert size <= MANAGED_POLICY_LIMIT - ROOM, (

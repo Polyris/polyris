@@ -195,6 +195,23 @@ class TestSfnTierBuilders:
         raw = [i for i in flat if i['pipeline'] == 'p_raw'][0]
         assert raw['reused'] is True
 
+    def test_one_run_of_a_pipeline_that_makes_two_assets_is_one_item(self):
+        """Both assets of one (pipeline, partition) come from one run: two items started one child execution
+        name twice, and the second failed once the first had ended (the review of 1.4.0)."""
+        from polyris.upstream_resolver import AssetGraph, AssetNode, resolve_plan
+        from upstream_integration import count_executable, plan_to_sfn_tiers
+        g = AssetGraph()
+        for asset, pipeline in (('a', 'u'), ('b', 'u'), ('t', 't')):
+            g.add_node(AssetNode(asset, pipeline, 'daily'))
+        g.add_edge('t', 'a')
+        g.add_edge('t', 'b')
+        for reused_a, expected in ((False, False), (True, False)):
+            plan = resolve_plan('t', ['2026-05-20'], g, lambda a, p, k: reused_a and a == 'a', mode='smart')
+            tiers = plan_to_sfn_tiers(plan, lambda n: 'arn:' + n)
+            assert [(i['pipeline'], i['partition_key'], i['reused']) for i in tiers[0]] == [
+                ('u', '2026-05-20', expected)]
+            assert count_executable(tiers) == 2
+
     def test_single_tier(self):
         from upstream_integration import single_tier
         tiers = single_tier(['2026-05-19', '2026-05-20'], 'p1', 'arn:1')

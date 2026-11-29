@@ -313,8 +313,7 @@ def test_each_iteration_counts_once():
     whose write had applied (a 5xx after the write) would show a running backfill as done. Each counter write
     adds the Map item's key, its tier and its place in the tier, to counted_partitions under the condition that
     it is not there yet: DynamoDB refuses the repeat, and the catcher ends the iteration with the result its
-    first write had. Two items that start the same pipeline and partition (a pipeline that makes two assets the
-    target reads, the review of 1.4.0) are two iterations, and both count."""
+    first write had."""
     import sys
     from pathlib import Path
 
@@ -359,7 +358,7 @@ def test_each_iteration_counts_once():
         assert count("IncrementCompleted", first)
         assert not count("IncrementCompleted", first)                       # the retry of an applied write
         assert not count("IncrementFailed", first)                          # one item, one outcome
-        assert count("IncrementCompleted", item(0, 1))                      # the same run twice in the plan
+        assert count("IncrementCompleted", item(0, 1))                      # the tier's next item
         assert count("IncrementFailed", item(0, 2, partition="2026-11-19"))
         assert count("IncrementCompleted", item(1, 0))                      # the next tier's first item
         row = client.get_item(TableName="tokens", Key={"execution_name": {"S": "bf-1"}})["Item"]
@@ -379,18 +378,28 @@ def test_the_reads_of_the_record_take_only_what_they_decide_on(template):
     the counters only (the review of 1.4.0)."""
     reads = {name.rsplit("/", 1)[-1]: state["Arguments"] for name, state in _dynamodb_states(template["States"])
              if state["Resource"].endswith(":getItem") and state["Arguments"]["TableName"] == "${tokens_table}"}
-    assert {name: args["ProjectionExpression"] for name, args in reads.items()} == {
-        "CheckTierGate": "#status, failed_partitions",
-        "CheckBackfillCanceled": "#status",
-        "Finalize": "#status, completed_partitions, failed_partitions",
-    }
-    assert all(args["ExpressionAttributeNames"] == {"#status": "status"} for args in reads.values())
+    import re
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from sfn_jsonata import find_state
+
+    assert set(reads) == {"CheckTierGate", "CheckBackfillCanceled", "Finalize"}
+    for name, args in reads.items():
+        aliases = args.get("ExpressionAttributeNames", {})
+        projected = {aliases.get(f.strip(), f.strip()) for f in args["ProjectionExpression"].split(",")}
+        output = find_state(template["States"], name)["Output"]
+        # A field the Output reads and the read does not project is absent: failed_so_far would be 0, and the
+        # tier gate open (the review of 1.4.0).
+        assert projected == set(re.findall(r"\$states\.result\.Item\.(\w+)", output)), name
 
 
-def test_every_item_the_planner_makes_has_its_own_count_key():
-    """Principle #13: the key is checked against what the console's planner really makes. A pipeline that makes two
-    assets its target reads is two items of one tier, with the same pipeline and partition (the review of 1.4.0):
-    a key of pipeline and partition counted one of them, and the record's counts stayed below its total."""
+def test_every_item_the_planner_makes_has_its_own_count_key_and_child_name():
+    """Principle #13: the key and the child's name are checked against what the console's planner really makes.
+    A pipeline that makes two assets its target reads made two items of one tier, with one child name: the
+    second failed once the first had ended, and a key of pipeline and partition counted one of them (the
+    reviews of 1.4.0). The planner makes one item per run, and each item has its own key and name."""
     import importlib.util
     import sys
     from pathlib import Path
@@ -412,11 +421,15 @@ def test_every_item_the_planner_makes_has_its_own_count_key():
     graph = planner.build_asset_graph(pipelines, lambda p: tasks[p["pipeline_name"]])
     tiers = planner.plan_to_sfn_tiers(resolve_plan("T", ["2026-11-18"], graph, exists=lambda *_: False,
                                                    mode="force"), lambda name: f"arn:{name}")
-    assert [(i["pipeline"], i["partition_key"]) for i in tiers[0]] == [("u", "2026-11-18")] * 2
+    assert [(i["pipeline"], i["partition_key"]) for i in tiers[0]] == [("u", "2026-11-18")]
 
-    selector = find_state(load_template("bulk_backfill/sfn.tpl.json")["States"], "PartitionMap")["ItemSelector"]
-    keys = [evaluate(selector, input={"tier_index": tier, "backfill_id": "bf-1", "options": {}, "skip_task_ids": [],
-                                      "variables": {}, "cascade": "auto"},
-                     context={"Map": {"Item": {"Value": value, "Index": index}}})["count_key"]
-            for tier, items in enumerate(tiers) for index, value in enumerate(items)]
-    assert len(set(keys)) == len(keys) == planner.count_executable(tiers)
+    states = load_template("bulk_backfill/sfn.tpl.json")["States"]
+    selector = find_state(states, "PartitionMap")["ItemSelector"]
+    name = find_state(states, "StartChildSFN")["Arguments"]["Name"]
+    items = [evaluate(selector, input={"tier_index": tier, "backfill_id": "bf-1", "options": {}, "skip_task_ids": [],
+                                       "variables": {}, "cascade": "auto"},
+                      context={"Map": {"Item": {"Value": value, "Index": index}}})
+             for tier, values in enumerate(tiers) for index, value in enumerate(values)]
+    keys = [item["count_key"] for item in items]
+    names = [evaluate(name, input=item) for item in items]
+    assert len(set(keys)) == len(set(names)) == len(items) == planner.count_executable(tiers)

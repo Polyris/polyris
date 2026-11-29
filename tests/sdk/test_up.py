@@ -611,14 +611,17 @@ def test_up_refuses_busy_stack(fake_cfn, capsys):
     assert "busy" in err and "polyris-up of 1.3" not in err
 
 
-def test_up_says_how_a_cleanup_that_1_2_holds_ends(fake_cfn, capsys):
+@pytest.mark.parametrize("version, held_by_1_2", [("1.3.2", True), ("1.4.0", False), (None, False)])
+def test_up_says_how_a_cleanup_that_1_2_holds_ends(fake_cfn, capsys, version, held_by_1_2):
     """1.4 no longer stops what 1.2 left running, so a cleanup an execution of 1.2 holds does not end by
-    waiting (the review of 1.4.0)."""
-    fake_cfn["cfn"] = FakeCfn([_platform("acme-dev", StackStatus="UPDATE_COMPLETE_CLEANUP_IN_PROGRESS")])
+    waiting; only a platform on 1.3 can be held so, and on 1.4 the polyris-up of 1.3 would roll it back
+    (the reviews of 1.4.0)."""
+    described = {"Description": f"Polyris platform v{version}"} if version else {}
+    fake_cfn["cfn"] = FakeCfn([_platform("acme-dev", StackStatus="UPDATE_COMPLETE_CLEANUP_IN_PROGRESS", **described)])
     assert up._run(up.run_up, _up_args()) == 1
     err = capsys.readouterr().err
     assert "busy (UPDATE_COMPLETE_CLEANUP_IN_PROGRESS)" in err
-    assert "run the polyris-up of 1.3 once more, which stops what 1.2 left running" in err
+    assert ("run the polyris-up of 1.3 once more, which stops what 1.2 left running" in err) is held_by_1_2
 
 
 def test_up_data_replacement_needs_confirmation(fake_cfn, s3, tmp_path, capsys):
@@ -1286,7 +1289,7 @@ def test_up_refuses_a_task_that_runs_as_a_role_of_the_account_outside_the_tasks_
     _pipeline(platform_1_3, "warehouse", role="arn:aws:iam::222222222222:role/etl-role")
     _pipeline(platform_1_3, "basic")
 
-    assert up._run(up.run_up, _up_args(archive=str(_write_archive(tmp_path / "a.zip")))) == 1
+    assert up._run(up.run_up, _up_args(archive=str(_write_archive(tmp_path / "a.zip", version="1.4.0")))) == 1
 
     err = _err(capsys)
     assert "1 task(s) of deployed pipelines run as a role of this account outside /polyris-tasks/" in err
@@ -1294,8 +1297,8 @@ def test_up_refuses_a_task_that_runs_as_a_role_of_the_account_outside_the_tasks_
     assert "aws iam create-role --path /polyris-tasks/ --role-name etl-role" in err
     assert f"arn:aws:iam::{ACCOUNT}:role/polyris-tasks/etl-role" in err
     # polyris-deploy 1.4 deploys no scheduled pipeline to a 1.3 platform: the redeploy names the CLI that can.
-    assert ("redeploy the pipeline with polyris-deploy 1.3.2, the platform's version: polyris-deploy "
-            f"{up.__version__} deploys a scheduled pipeline only to a platform of {up.__version__}") in err
+    assert ("redeploy the pipeline with polyris-deploy 1.3.2, the platform's version: polyris-deploy 1.4.0 "
+            "deploys a scheduled pipeline only to a platform of 1.4 or newer") in err
     assert "reports" not in err and "warehouse" not in err
     assert "create_change_set" not in fake_cfn["cfn"].names()
 
@@ -1318,6 +1321,17 @@ def test_up_refuses_a_deployed_pipeline_whose_dag_id_the_platform_reserves(fake_
     assert "create_change_set" not in fake_cfn["cfn"].names()
 
 
+def test_up_names_the_cli_of_the_platform_only_on_the_move_into_1_4(fake_cfn, platform_1_3, s3, tmp_path, capsys):
+    """On 1.4.0 → 1.4.1 a redeploy with the CLI of either works: the hint says no version (the review of 1.4.0)."""
+    fake_cfn["cfn"] = FakeCfn([_deployed("1.4.0")])
+    _pipeline(platform_1_3, "orders", role=f"arn:aws:iam::{ACCOUNT}:role/etl-role")
+
+    assert up._run(up.run_up, _up_args(archive=str(_write_archive(tmp_path / "a.zip", version="1.4.1")))) == 1
+
+    err = _err(capsys)
+    assert "and redeploy the pipeline." in err and "the platform's version" not in err
+
+
 def test_up_reads_only_each_pipelines_current_spec_version(fake_cfn, platform_1_3, s3, tmp_path):
     """A version an older deploy wrote stays in pipeline-specs for good; the registry names the current one."""
     _pipeline(platform_1_3, "orders", role=f"arn:aws:iam::{ACCOUNT}:role/etl-role")
@@ -1337,11 +1351,22 @@ def test_up_skips_a_pipeline_deployed_before_1_3_which_has_no_specs(fake_cfn, pl
 def test_up_accepts_the_scheduler_role_polyris_deploy_made(fake_cfn, platform_1_3, s3, tmp_path, capsys):
     _scheduler_role()
     _made_by_the_pipeline_stack(fake_cfn["cfn"])
+    _pipeline(platform_1_3, "orders")
+    # A pipeline of another platform of the account holds one too: it is that platform's to list.
+    prod, machine = "acme-prod-polyris-orders-scheduler-role", f"{MACHINES}acme-prod-polyris-orders"
+    _scheduler_role(prod, policy={"Version": "2012-10-17", "Statement": [
+        {"Effect": "Allow", "Action": "states:StartExecution", "Resource": machine}]})
+    fake_cfn["cfn"].resources[prod] = [
+        {"StackName": "acme-prod-polyris-orders", "LogicalResourceId": "PipelineSchedulerRole", "PhysicalResourceId": prod},
+        {"StackName": "acme-prod-polyris-orders", "LogicalResourceId": "PipelineStateMachine",
+         "PhysicalResourceId": machine}]
 
     assert up._run(up.run_up, _up_args(archive=str(_write_archive(tmp_path / "a.zip")))) == 0
-    # Each run lists the pipelines still to redeploy before 1.5 (the review of 1.4.0).
+    # Each run lists this platform's pipelines still to redeploy before 1.5 (the reviews of 1.4.0).
+    out = capsys.readouterr().out
     assert ("1 scheduled pipeline stack(s) still start with their own scheduler role; redeploy each before 1.5: "
-            "acme-dev-polyris-orders") in capsys.readouterr().out
+            "acme-dev-polyris-orders") in out
+    assert "acme-prod-polyris-orders" not in out
 
 
 def test_up_looks_for_a_scheduler_roles_stack_in_the_region_of_the_machine_it_starts(

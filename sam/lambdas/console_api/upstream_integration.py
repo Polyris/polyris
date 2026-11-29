@@ -174,21 +174,27 @@ def plan_to_sfn_tiers(
     (ADR #90). Each item is ``{sfn_arn, pipeline, partition_key, reused}``;
     ``arn_for`` resolves a pipeline name to its state-machine ARN.
 
+    One run of a pipeline makes every asset it produces for the partition, so the
+    plan's items of one (pipeline, partition) in a tier are one item, reused only
+    if all of them are. Two items started the same child execution name: once the
+    first had ended, the second answered ExecutionAlreadyExists, and the backfill
+    failed its target tier (the review of 1.4.0).
+
     Empty tiers (every item reused) are dropped so the SFN does not spin up
     an outer-Map iteration with nothing to do."""
     out: List[List[dict]] = []
     for tier in plan.tiers:
-        items = [
-            {
+        runs: Dict[Tuple[str, str], dict] = {}
+        for i in tier:
+            run = runs.setdefault((i.pipeline, i.partition), {
                 'sfn_arn': arn_for(i.pipeline),
                 'pipeline': i.pipeline,
                 'partition_key': i.partition,
-                'reused': i.reused,
-            }
-            for i in tier
-        ]
-        if items:
-            out.append(items)
+                'reused': True,
+            })
+            run['reused'] = run['reused'] and i.reused
+        if runs:
+            out.append(list(runs.values()))
     return out
 
 

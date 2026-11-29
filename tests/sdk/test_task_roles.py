@@ -94,7 +94,7 @@ def test_validate_without_an_account_cannot_tell_and_passes():
 def test_a_dag_id_that_ends_like_a_platform_machine_is_refused(dag_id):
     assert reserved_machine(dag_id) is not None
     valid, errors, _ = validate_asl_from_dag(_dag(dag_id))
-    assert not valid and any("Pick another dag_id" in e for e in errors)
+    assert not valid and sum("Pick another dag_id" in e for e in errors) == 1   # test-quick is a machine and an export
 
 
 def test_a_dag_id_whose_stack_would_export_the_platforms_export_is_refused():

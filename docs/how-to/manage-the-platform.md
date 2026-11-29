@@ -45,7 +45,7 @@ From 1.2: upgrade to 1.3 first, with the `polyris-up` of 1.3: follow the guide o
 3. **Move the authors to polyris 1.4.0:** each author installs it as in step 1, and each CI job pins it.
 4. **Detach the old policy**, the one written for earlier releases, then run `polyris-up` once more: its checks look again for a scheduler role planted meanwhile.
 
-The pipelines keep running all along. Redeploy each scheduled pipeline before you upgrade to 1.5: its next `polyris-deploy` moves it to the platform's schedule role and deletes its own scheduler role, which only 1.4's deploy policy may do. Each run of `polyris-up` lists the pipeline stacks that still start with their own scheduler role, and the `polyris-up` of 1.5 refuses to update while one does. Make the move with `polyris-up`: a `sam deploy` from a checkout skips its checks. A task whose `role=` names a role of the platform's account outside the path `/polyris-tasks/` stops the update until it is fixed ([below](#what-the-checks-may-refuse)).
+The pipelines keep running all along. Redeploy each scheduled pipeline before you upgrade to 1.5: its next `polyris-deploy` moves it to the platform's schedule role and deletes its own scheduler role, which only 1.4's deploy policy may do. Each run of `polyris-up` lists the stacks of the platform's pipelines that still start with their own scheduler role, and the `polyris-up` of 1.5 refuses to update while one does. Make the move with `polyris-up`: a `sam deploy` from a checkout skips its checks. A task whose `role=` names a role of the platform's account outside the path `/polyris-tasks/` stops the update until it is fixed ([below](#what-the-checks-may-refuse)).
 
 ### What the checks may refuse
 

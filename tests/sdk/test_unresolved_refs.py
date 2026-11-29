@@ -94,14 +94,23 @@ def test_validate_refuses_an_emr_cluster_with_a_placeholder():
     assert not valid and any(e.startswith("'load': emr_cluster_id='${Cluster}'") for e in errors), errors
 
 
-def test_a_placeholder_in_a_steps_text_is_no_resource():
-    """A message is the author's text; only the fields that name a resource are refused here."""
+def test_a_placeholder_in_a_steps_text_is_no_resource_and_polyris_deploy_names_it():
+    """A message is the author's text: polyris-validate refuses only the fields that name a resource, and
+    polyris-deploy stops on a ${...} left in the definition, naming it and what to write instead (the reviews
+    of 1.4.0: its error blamed polyris's own parameters)."""
     from polyris import SNSTask
+    from polyris.deploy import _generate_cfn_template
     from polyris.resource_check import unresolved_step_refs
 
     dag = _step_dag(lambda: SNSTask(step_id="load", topic_arn="arn:aws:sns:us-east-1:123456789012:t",
                                     message="Hello ${name}"))
     assert unresolved_step_refs(dag) == []
+    with pytest.raises(ValueError, match=r"holds \$\{...\} that nothing substitutes: \['name'\].*write the value"):
+        _generate_cfn_template(dag=dag, namespace="acme", stage="dev", region="us-east-1",
+                               role_arn="arn:aws:iam::123456789012:role/x",
+                               start_run_function_arn="arn:aws:lambda:us-east-1:123456789012:function:f",
+                               registry_table="registry", tokens_table="tokens", asset_subscriptions_table="subs",
+                               schedule_role_export="acme-dev-polyris-schedule-role-arn")
 
 
 def test_every_step_class_names_its_resource_fields():

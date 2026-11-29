@@ -70,13 +70,14 @@ to the record's string set `counted_partitions` in the same write, under
 the catcher ends the iteration with the result of the first write.
 
 The key is the Map item's, `{tier}#{index}` (the item's `count_key`: its
-tier and its place in that tier), never its pipeline and partition: the
-planner makes two items of one run when a pipeline makes two assets the
-target reads, and `total_partitions` counts both. The reads of the record
-on each iteration take only its status and counters. Every DynamoDB state
-of the template retries any other error for up to two minutes
+tier and its place in that tier), unique by construction. The planner
+makes one item per pipeline and partition of a tier, since one run makes
+every asset its pipeline produces (`plan_to_sfn_tiers`), so each item's
+child execution has its own name too. The reads of the record on each
+iteration take only what their `Output` reads. Every DynamoDB state of the
+template retries any other error for up to two minutes
 (`test_each_iteration_counts_once`,
-`test_every_item_the_planner_makes_has_its_own_count_key`,
+`test_every_item_the_planner_makes_has_its_own_count_key_and_child_name`,
 `test_every_backfill_dynamodb_state_retries_any_error_but_an_answer_for_minutes`).
 
 #### Lesson
