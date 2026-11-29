@@ -36,6 +36,8 @@ Approval question for each phase: *what happens if this role is compromised?* In
 
 ## Install — `polyris-up` (or a from-source `sam deploy`)
 
+A from-source `sam deploy` skips `polyris-up`'s checks before any change. Make every upgrade of a platform with `polyris-up`.
+
 The polyris platform stack creates 71 resources across 12 AWS services in one CloudFormation stack. The role that runs `polyris-up` (or `sam deploy`) needs permission to create every resource type in the stack. `polyris-up` additionally creates and writes the artifacts bucket `polyris-artifacts-<account>-<region>` and calls `sts:GetCallerIdentity` to show the target account.
 
 ### Recommended approach: AWS-managed policies
@@ -81,7 +83,7 @@ Scope all `Resource` fields to your polyris stack's namespace where the service 
 | `cloudformation` | `DescribeStackResources` | `*` | Finds the stack that made each such role |
 | `cloudformation` | `ListImports` | `*` | `polyris-down` refuses while a pipeline imports the platform's schedule role |
 | `dynamodb` | `Query`, `BatchGetItem` | The `pipeline-specs` table | Reads each deployed pipeline's current task specs |
-| `iam` | `DetachUserPolicy`, `DetachGroupPolicy`, `DetachRolePolicy` | The deploy policy | `polyris-down` deletes the deploy policy while authors' users, groups or roles may still hold it; whether CloudFormation needs these to delete it is checked by the 1.4.0 live smoke |
+| `iam` | `DetachUserPolicy`, `DetachGroupPolicy`, `DetachRolePolicy` | The deploy policy | `polyris-down` deletes the deploy policy while authors' users, groups or roles may still hold it, and CloudFormation may need these to delete it |
 
 A denied call refuses before anything has changed, and the message names the action.
 

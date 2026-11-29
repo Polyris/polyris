@@ -295,17 +295,14 @@ def test_every_backfill_dynamodb_state_retries_any_error_but_an_answer_for_minut
     """The review of 1.4.0: no DynamoDB state of the template had a Retry, so one throttled read or write
     failed the backfill and left its record running. As in run_task (CLAUDE.md, *SFN Templates — Common
     Pitfalls*, 8): a failed condition is an answer, and an expression error or an oversized payload does not
-    pass on a retry; anything else is retried for about two minutes."""
+    pass on a retry; anything else is retried for up to two minutes."""
+    from sfn_retry import dynamodb_retry_wait
+
     never = {"DynamoDB.ConditionalCheckFailedException", "States.QueryEvaluationError", "States.DataLimitExceeded"}
     found = []
     for name, state in _dynamodb_states(template["States"]):
         found.append(name.rsplit("/", 1)[-1])
-        first, rest = state["Retry"]
-        assert set(first["ErrorEquals"]) == never and first["MaxAttempts"] == 0, name
-        assert rest["ErrorEquals"] == ["States.ALL"] and rest["MaxDelaySeconds"] == 60, name
-        waited = sum(min(rest["IntervalSeconds"] * rest["BackoffRate"] ** i, rest["MaxDelaySeconds"])
-                     for i in range(rest["MaxAttempts"]))
-        assert waited >= 120, name
+        assert dynamodb_retry_wait(state, never=never, name=name) >= 120
     assert set(found) == {"Initialize", "LoadPipelineDagHash", "UpdateBackfillWithHash", "CheckTierGate",
                           "CheckBackfillCanceled", "IncrementCompleted", "IncrementFailed", "Finalize",
                           "UpdateFinalStatus"}
@@ -314,8 +311,10 @@ def test_every_backfill_dynamodb_state_retries_any_error_but_an_answer_for_minut
 def test_each_iteration_counts_once():
     """ADR #82: the console calls a backfill done once completed + failed reaches total, so a retry of an ADD
     whose write had applied (a 5xx after the write) would show a running backfill as done. Each counter write
-    adds the iteration's key to counted_partitions under the condition that it is not there yet: DynamoDB
-    refuses the repeat, and the catcher ends the iteration with the result its first write had."""
+    adds the Map item's key, its tier and its place in the tier, to counted_partitions under the condition that
+    it is not there yet: DynamoDB refuses the repeat, and the catcher ends the iteration with the result its
+    first write had. Two items that start the same pipeline and partition (a pipeline that makes two assets the
+    target reads, the review of 1.4.0) are two iterations, and both count."""
     import sys
     from pathlib import Path
 
@@ -329,11 +328,11 @@ def test_each_iteration_counts_once():
     states = load_template("bulk_backfill/sfn.tpl.json", {"tokens_table": "tokens"})["States"]
     selector = find_state(states, "PartitionMap")["ItemSelector"]
 
-    def item(tier, pipeline, partition):
+    def item(tier, index, pipeline="acme-orders", partition="2026-11-18"):
         value = {"pipeline": pipeline, "partition_key": partition, "sfn_arn": "arn", "reused": False}
         return evaluate(selector, input={"tier_index": tier, "backfill_id": "bf-1", "options": {},
                                          "skip_task_ids": [], "variables": {}, "cascade": "auto"},
-                        context={"Map": {"Item": {"Value": value, "Index": 0}}})
+                        context={"Map": {"Item": {"Value": value, "Index": index}}})
 
     def count(state_name, iteration):
         state = find_state(states, state_name)
@@ -356,13 +355,68 @@ def test_each_iteration_counts_once():
                             AttributeDefinitions=[{"AttributeName": "execution_name", "AttributeType": "S"}])
         client.put_item(TableName="tokens", Item={"execution_name": {"S": "bf-1"},
                                                   "completed_partitions": {"N": "0"}, "failed_partitions": {"N": "0"}})
-        first = item(0, "acme-orders", "2026-11-18")
+        first = item(0, 0)
         assert count("IncrementCompleted", first)
         assert not count("IncrementCompleted", first)                       # the retry of an applied write
-        assert not count("IncrementFailed", first)                          # one key, one outcome
-        assert count("IncrementFailed", item(0, "acme-orders", "2026-11-19"))
-        assert count("IncrementCompleted", item(1, "acme-orders", "2026-11-18"))   # its own tier's run
+        assert not count("IncrementFailed", first)                          # one item, one outcome
+        assert count("IncrementCompleted", item(0, 1))                      # the same run twice in the plan
+        assert count("IncrementFailed", item(0, 2, partition="2026-11-19"))
+        assert count("IncrementCompleted", item(1, 0))                      # the next tier's first item
         row = client.get_item(TableName="tokens", Key={"execution_name": {"S": "bf-1"}})["Item"]
-    assert (row["completed_partitions"]["N"], row["failed_partitions"]["N"]) == ("2", "1")
-    assert sorted(row["counted_partitions"]["SS"]) == ["0#acme-orders#2026-11-18", "0#acme-orders#2026-11-19",
-                                                       "1#acme-orders#2026-11-18"]
+    assert (row["completed_partitions"]["N"], row["failed_partitions"]["N"]) == ("3", "1")
+    assert sorted(row["counted_partitions"]["SS"]) == ["0#0", "0#1", "0#2", "1#0"]
+
+
+def test_no_reader_falls_back_to_the_pre_rename_arn_of_the_registry(template):
+    """The registry names a pipeline's state machine `sfn_arn`; the console's Run no longer reads the field named
+    `arn` before the rename, and the template neither: a child starts the ARN of its plan item."""
+    load = template["States"]["LoadPipelineDagHash"]["Output"]
+    assert "Item.arn" not in load and "target_pipeline_sfn_arn" not in load
+
+
+def test_the_reads_of_the_record_take_only_what_they_decide_on(template):
+    """The record holds the partition keys and counted_partitions; a read on every iteration takes the status and
+    the counters only (the review of 1.4.0)."""
+    reads = {name.rsplit("/", 1)[-1]: state["Arguments"] for name, state in _dynamodb_states(template["States"])
+             if state["Resource"].endswith(":getItem") and state["Arguments"]["TableName"] == "${tokens_table}"}
+    assert {name: args["ProjectionExpression"] for name, args in reads.items()} == {
+        "CheckTierGate": "#status, failed_partitions",
+        "CheckBackfillCanceled": "#status",
+        "Finalize": "#status, completed_partitions, failed_partitions",
+    }
+    assert all(args["ExpressionAttributeNames"] == {"#status": "status"} for args in reads.values())
+
+
+def test_every_item_the_planner_makes_has_its_own_count_key():
+    """Principle #13: the key is checked against what the console's planner really makes. A pipeline that makes two
+    assets its target reads is two items of one tier, with the same pipeline and partition (the review of 1.4.0):
+    a key of pipeline and partition counted one of them, and the record's counts stayed below its total."""
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from sfn_jsonata import evaluate, find_state, load_template
+
+    from polyris.upstream_resolver import resolve_plan
+
+    path = Path(__file__).resolve().parents[2] / "sam" / "lambdas" / "console_api" / "upstream_integration.py"
+    spec = importlib.util.spec_from_file_location("console_upstream_integration", path)
+    planner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(planner)
+
+    pipelines = [{"pipeline_name": "u", "dag_hash": "h"}, {"pipeline_name": "t", "dag_hash": "h"}]
+    tasks = {"u": [{"task_id": "a", "outlets": [{"name": "A"}], "inlets": []},
+                   {"task_id": "b", "outlets": [{"name": "B"}], "inlets": []}],
+             "t": [{"task_id": "x", "outlets": [{"name": "T"}], "inlets": [{"name": "A"}, {"name": "B"}]}]}
+    graph = planner.build_asset_graph(pipelines, lambda p: tasks[p["pipeline_name"]])
+    tiers = planner.plan_to_sfn_tiers(resolve_plan("T", ["2026-11-18"], graph, exists=lambda *_: False,
+                                                   mode="force"), lambda name: f"arn:{name}")
+    assert [(i["pipeline"], i["partition_key"]) for i in tiers[0]] == [("u", "2026-11-18")] * 2
+
+    selector = find_state(load_template("bulk_backfill/sfn.tpl.json")["States"], "PartitionMap")["ItemSelector"]
+    keys = [evaluate(selector, input={"tier_index": tier, "backfill_id": "bf-1", "options": {}, "skip_task_ids": [],
+                                      "variables": {}, "cascade": "auto"},
+                     context={"Map": {"Item": {"Value": value, "Index": index}}})["count_key"]
+            for tier, items in enumerate(tiers) for index, value in enumerate(items)]
+    assert len(set(keys)) == len(keys) == planner.count_executable(tiers)

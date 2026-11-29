@@ -98,7 +98,7 @@ TRACKED_STEP_TYPES = frozenset({'glue', 'ecs', 'athena'})
 
 # The Retry of every DynamoDB state the platform writes in a pipeline's state machine, as run_task's
 # (CLAUDE.md, *SFN Templates — Common Pitfalls*, 8): a failed condition is an answer, and an expression
-# error or an oversized payload does not pass on a retry; any other error is retried for about two
+# error or an oversized payload does not pass on a retry; any other error is retried for up to two
 # minutes, whatever name AWS gives it. Four named errors for seven seconds sent a 5xx with another
 # name straight to the warning, and the registration went on without its write.
 _STANDARD_DYNAMODB_RETRY: List[Dict[str, Any]] = [

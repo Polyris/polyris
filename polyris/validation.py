@@ -22,8 +22,10 @@ from contextlib import nullcontext, redirect_stdout
 from typing import IO, Dict, List, Set, Tuple, Optional, Any
 from dataclasses import asdict, dataclass, field
 from polyris._ansi import c as _c, colorize_parser, BOLD, BOLD_GREEN, CYAN, RED, YELLOW
-from polyris.platform import refused_task_role, reserved_machine, task_role_refusal
-from polyris.resource_check import unresolved_message, unresolved_refs
+from polyris.platform import refused_task_role, reserved_export, reserved_machine, task_role_refusal
+from polyris.resource_check import (
+    unresolved_message, unresolved_refs, unresolved_step_message, unresolved_step_refs,
+)
 
 
 @dataclass
@@ -580,6 +582,12 @@ def validate_asl_from_dag(dag, verbose: bool = False) -> tuple:
                 f"'{reserved}' (<namespace>-<stage>-polyris-{reserved}), which no pipeline may start. "
                 f"Pick another dag_id."
             )
+        export = reserved_export(dag.dag_id)
+        if export:
+            role_errors.append(
+                f"DAG '{dag.dag_id}': its stack would export its state machine as "
+                f"<namespace>-<stage>-polyris-{export}, the platform's own export. Pick another dag_id."
+            )
 
         # trigger_rule is a Literal (type-checker-only), not enforced at run time: a name the engine does
         # not know would fail its task when the run reaches it (ADR #138 §2). Catch it here, with the
@@ -620,6 +628,7 @@ def validate_asl_from_dag(dag, verbose: bool = False) -> tuple:
 
         # A ${...} in a task's ARN or name: nothing substitutes it since 1.3, so the task would fail at its run.
         placeholder_errors.extend(unresolved_message(rr) for rr in unresolved_refs(dag))
+        placeholder_errors.extend(unresolved_step_message(*found) for found in unresolved_step_refs(dag))
 
         asl_json = generate_step_function_json(dag)
         asl = _json.loads(asl_json)

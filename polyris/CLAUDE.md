@@ -281,7 +281,7 @@ path, the failure is invisible in the UI.
 Every DynamoDB SDK integration state in `_build_registration_chain` must:
 1. Carry `_STANDARD_DYNAMODB_RETRY` as its `Retry`: no retry of a failed
    condition, an expression error or an oversized payload, then `States.ALL`
-   for about two minutes (root `CLAUDE.md`, *SFN Templates — Common
+   for up to two minutes (root `CLAUDE.md`, *SFN Templates — Common
    Pitfalls*, 8). Until 1.4.0 it named four errors and retried them for seven
    seconds, so a 5xx with another name skipped the write.
 2. Carry a `Catch` that routes to its corresponding `Warn_*` state, which

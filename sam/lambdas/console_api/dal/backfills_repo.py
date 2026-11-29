@@ -163,26 +163,6 @@ class BackfillsRepo:
             kwargs['ConditionExpression'] = f"#status IN ({', '.join(placeholders)})"
         return self.table.update_item(**kwargs).get('Attributes', {})
 
-    def increment_counter(self, backfill_id: str, counter_name: str, by: int = 1) -> None:
-        """Atomic counter increment for completed/failed/skipped partitions.
-        Used by bulk-backfill SFN Map iterations.
-
-        ``counter_name`` must be one of: completed_partitions,
-        failed_partitions, skipped_partitions.
-        """
-        if counter_name not in (
-            'completed_partitions', 'failed_partitions', 'skipped_partitions',
-        ):
-            raise ValueError(
-                f"Invalid counter name {counter_name!r}; must be one of "
-                f"completed_partitions, failed_partitions, skipped_partitions"
-            )
-        self.table.update_item(
-            Key={'execution_name': backfill_id},
-            UpdateExpression=f"ADD {counter_name} :inc",
-            ExpressionAttributeValues={':inc': by},
-        )
-
     # ── Query operations ──────────────────────────────────────────────────
 
     def list_recent(self, limit: Optional[int] = 50, before: str = None) -> list:

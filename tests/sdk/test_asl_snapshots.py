@@ -503,9 +503,10 @@ def test_every_platform_dynamodb_state_retries_any_error_but_an_answer_for_minut
     """The review of 1.4.0: the platform's DynamoDB states in a pipeline's state machine retried four named
     errors for seven seconds, so a 5xx with another name skipped the registry's write with a warning. As in
     run_task (CLAUDE.md, *SFN Templates — Common Pitfalls*, 8): a failed condition is an answer, and an
-    expression error or an oversized payload does not pass on a retry; anything else is retried for about two
+    expression error or an oversized payload does not pass on a retry; anything else is retried for up to two
     minutes. A direct DynamoDB step writes a table of the user's and keeps the step's own retries."""
     from polyris.generators import generate_step_function_json
+    from sfn_retry import dynamodb_retry_wait
     from test_asl_snapshots_steps import STEP_SCENARIOS
 
     platform_tables = {"${registry_table}", "${tokens_table}", "${asset_subscriptions_table}"}
@@ -517,12 +518,7 @@ def test_every_platform_dynamodb_state_retries_any_error_but_an_answer_for_minut
             if ":dynamodb:" in str(state.get("Resource", "")) and \
                     state.get("Arguments", {}).get("TableName") in platform_tables:
                 found.add(re.sub(r"_\d+_Failed$", "", name))     # Warn_Step_1_Failed -> Warn_Step
-                first, rest = state["Retry"]
-                assert set(first["ErrorEquals"]) == never and first["MaxAttempts"] == 0, (scenario, name)
-                assert rest["ErrorEquals"] == ["States.ALL"] and rest["MaxDelaySeconds"] == 60, (scenario, name)
-                waited = sum(min(rest["IntervalSeconds"] * rest["BackoffRate"] ** i, rest["MaxDelaySeconds"])
-                             for i in range(rest["MaxAttempts"]))
-                assert waited >= 120, (scenario, name)
+                assert dynamodb_retry_wait(state, never=never, name=f"{scenario}: {name}") >= 120
             for branch in state.get("Branches", []):
                 walk(scenario, branch["States"])
             if "ItemProcessor" in state:

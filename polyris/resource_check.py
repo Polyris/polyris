@@ -22,7 +22,8 @@ Two checks run before CloudFormation deploy:
 
 Refused without an AWS call:
   - A reference that holds ${...}: since 1.3 a task's spec carries its ARN or name as written, and
-    nothing substitutes it (``unresolved_refs``; polyris-validate refuses it first).
+    nothing substitutes it (``unresolved_refs``; polyris-validate refuses it first). The same holds
+    for an EMR task's cluster and for a step's resource (``unresolved_step_refs``).
 
 Skipped silently (no output):
   - emr tasks — emr_cluster_id is a runtime resource ID, not a static name
@@ -31,7 +32,7 @@ Skipped with warning:
   - Tasks using a different IAM role (task.role != "same") — the deploy session
     cannot assume that role; shown so the operator knows what was not checked.
 
-NOTE: dag.steps are not covered in V1 — only dag.tasks are checked.
+NOTE: dag.steps are not checked against AWS — only dag.tasks are; a step's ${...} is refused.
 NOTE: Bulk deploy deduplicates per-DAG; the same resource in 10 DAGs = 10 checks.
       For large bulk deployments against services with low TPS quotas (Glue ~10 TPS,
       Batch ~2 TPS), throttle warnings are expected and non-blocking.
@@ -133,6 +134,44 @@ def unresolved_refs(dag: "DAG") -> List[ResourceRef]:
 def unresolved_message(rr: ResourceRef) -> str:
     """Why a reference that holds ``${...}`` is refused, and what to write instead."""
     return (f"Task '{rr.task_id}': {rr.ref!r} holds a ${{...}} placeholder, which nothing substitutes. "
+            f"Write the resource's real ARN or name.")
+
+
+#: The fields of each step class that name a resource. A step's value reaches its state as written, and
+#: polyris-deploy refuses a ``${...}`` it finds in the definition: a ${...} in one of these is a resource
+#: the author meant to substitute (the review of 1.4.0). A new step class joins this map
+#: (``test_every_step_class_names_its_resource_fields``).
+STEP_RESOURCE_FIELDS: Dict[str, Tuple[str, ...]] = {
+    "AthenaTask": ("database", "output_location", "workgroup"),
+    "BedrockTask": ("model_id",),
+    "DynamoDBTask": ("table_name", "index_name"),
+    "ECSTask": ("cluster", "task_definition"),
+    "EventBridgeTask": ("event_bus",),
+    "GlueTask": ("job_name",),
+    "HttpTask": ("url", "connection_arn"),
+    "LambdaTask": ("function_arn",),
+    "S3Task": ("bucket",),
+    "SNSTask": ("topic_arn",),
+    "SQSTask": ("queue_url",),
+    "Pass": (), "Succeed": (), "Wait": (),
+}
+
+
+def unresolved_step_refs(dag: "DAG") -> List[Tuple[str, str, str]]:
+    """(id, field, value) of every EMR task's cluster and every step's resource that holds ``${...}``."""
+    found = [(t.task_id, "emr_cluster_id", t.emr_cluster_id) for t in dag.tasks
+             if t.task_type == "emr" and is_unresolved(t.emr_cluster_id or "")]
+    for step in dag.steps:
+        for name in STEP_RESOURCE_FIELDS.get(type(step).__name__, ()):
+            value = getattr(step, name, None)
+            if isinstance(value, str) and is_unresolved(value):
+                found.append((step.step_id, name, value))
+    return found
+
+
+def unresolved_step_message(step_id: str, name: str, value: str) -> str:
+    """Why a step's (or an EMR task's) resource that holds ``${...}`` is refused."""
+    return (f"'{step_id}': {name}={value!r} holds a ${{...}} placeholder, which nothing substitutes. "
             f"Write the resource's real ARN or name.")
 
 

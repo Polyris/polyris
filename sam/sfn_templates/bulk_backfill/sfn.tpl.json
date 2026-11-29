@@ -57,7 +57,7 @@
         },
         "ConsistentRead": true
       },
-      "Output": "{% $states.input ~> |$| { 'pipeline_dag_hash': $exists($states.result.Item.dag_hash) ? $states.result.Item.dag_hash.S : 'unknown', 'target_pipeline_sfn_arn': $exists($states.result.Item.sfn_arn) ? $states.result.Item.sfn_arn.S : ($exists($states.result.Item.arn) ? $states.result.Item.arn.S : '') } | %}",
+      "Output": "{% $states.input ~> |$| { 'pipeline_dag_hash': $exists($states.result.Item.dag_hash) ? $states.result.Item.dag_hash.S : 'unknown' } | %}",
       "Retry": [
         {
           "ErrorEquals": [
@@ -141,7 +141,9 @@
               "Key": {
                 "execution_name": { "S": "{% $states.input.backfill_id %}" }
               },
-              "ConsistentRead": true
+              "ConsistentRead": true,
+              "ProjectionExpression": "#status, failed_partitions",
+              "ExpressionAttributeNames": { "#status": "status" }
             },
             "Output": "{% $states.input ~> |$| { 'current_backfill_status': $exists($states.result.Item.status) ? $states.result.Item.status.S : 'unknown', 'failed_so_far': $exists($states.result.Item.failed_partitions) ? $number($states.result.Item.failed_partitions.N) : 0 } | %}",
             "Retry": [
@@ -192,7 +194,7 @@
               "target_pipeline_sfn_arn": "{% $states.context.Map.Item.Value.sfn_arn %}",
               "target_pipeline": "{% $states.context.Map.Item.Value.pipeline %}",
               "reused": "{% $exists($states.context.Map.Item.Value.reused) ? $states.context.Map.Item.Value.reused : false %}",
-              "count_key": "{% $string($states.input.tier_index) & '#' & $states.context.Map.Item.Value.pipeline & '#' & $states.context.Map.Item.Value.partition_key %}",
+              "count_key": "{% $string($states.input.tier_index) & '#' & $string($states.context.Map.Item.Index) %}",
               "skip_task_ids": "{% $states.input.skip_task_ids %}",
               "options": "{% $states.input.options %}",
               "variables": "{% $states.input.variables %}",
@@ -211,7 +213,9 @@
                     "Key": {
                       "execution_name": { "S": "{% $states.input.backfill_id %}" }
                     },
-                    "ConsistentRead": true
+                    "ConsistentRead": true,
+                    "ProjectionExpression": "#status",
+                    "ExpressionAttributeNames": { "#status": "status" }
                   },
                   "Output": "{% $states.input ~> |$| { 'current_backfill_status': $exists($states.result.Item.status) ? $states.result.Item.status.S : 'unknown' } | %}",
                   "Retry": [
@@ -426,7 +430,9 @@
         "Key": {
           "execution_name": { "S": "{% $states.input.backfill_id %}" }
         },
-        "ConsistentRead": true
+        "ConsistentRead": true,
+        "ProjectionExpression": "#status, completed_partitions, failed_partitions",
+        "ExpressionAttributeNames": { "#status": "status" }
       },
       "Output": "{% ( $completed := $exists($states.result.Item.completed_partitions) ? $number($states.result.Item.completed_partitions.N) : 0; $failed := $exists($states.result.Item.failed_partitions) ? $number($states.result.Item.failed_partitions.N) : 0; $currentStatus := $exists($states.result.Item.status) ? $states.result.Item.status.S : 'unknown'; $finalStatus := $currentStatus = 'canceled' ? 'canceled' : ($failed = 0 ? 'completed' : ($completed = 0 ? 'failed' : 'partial')); { 'backfill_id': $states.input.backfill_id, 'final_status': $finalStatus, 'completed': $completed, 'failed': $failed } ) %}",
       "Retry": [

@@ -24,7 +24,7 @@ def unregistered_message(pipeline_name: str) -> str:
 def run_pipeline(pipeline_name: str, event: Dict) -> Dict:
     """Start a new execution of a registered pipeline.
 
-    The registry is the one source of a pipeline's state machine (ADR #23): a name it does not
+    The registry is the one source of a pipeline's state machine (ADR #142 §5): a name it does not
     hold answers 404, and a registry that cannot be read 500. The console never looks a state
     machine up by its name, which started any state machine of the account whose name was close.
     """

@@ -70,9 +70,16 @@ from .cfn_changeset import (
 from .executions import stack_machines, stop_running
 from .platform import (
     NAMESPACE_STAGE_MAX_LEN,
+    OUTPUT_ASSET_SUBSCRIPTIONS_TABLE,
+    OUTPUT_CONSOLE_URL,
     OUTPUT_DEPLOY_POLICY,
     OUTPUT_ORCHESTRATION_ROLE,
+    OUTPUT_REGISTRY_TABLE,
+    OUTPUT_RESULTS_BUCKET,
     OUTPUT_SCHEDULE_ROLE,
+    OUTPUT_SPECS_TABLE,
+    OUTPUT_START_RUN,
+    OUTPUT_TOKENS_TABLE,
     PARAM_NAMESPACE,
     PARAM_STAGE,
     AmbiguousPlatformStack,
@@ -143,10 +150,10 @@ def _generate_cfn_template(
 
         leftover = sorted(set(re.findall(r"\$\{([a-zA-Z0-9_]+)\}", asl_json)))
         raise ValueError(
-            f"Generated Step Functions definition for '{dag.dag_id}' still contains "
-            f"unsubstituted template variable(s): {leftover}. This means a required "
-            f"parameter was not passed to generate_step_function_json — check "
-            f"deploy.py's SSM reads and _generate_cfn_template's call site."
+            f"The Step Functions definition of '{dag.dag_id}' holds ${{...}} that nothing substitutes: "
+            f"{leftover}. polyris-validate refuses one in a task's or a step's resource; one left here is in "
+            f"another field of a step (a message, a payload, a header): write the value it stands for. One "
+            f"that names a platform table (tokens_table, …) is a parameter polyris did not pass: report it."
         )
 
     resources = {}
@@ -376,13 +383,13 @@ def _pass_role_denied(cfn, stack_name: str, error: Exception) -> bool:
 # tests import the same names — a rename in the template that misses this
 # constant is caught immediately (Principle #13).
 SAM_STACK_OUTPUT_KEYS = (
-    "StartRunFunctionArn",
+    OUTPUT_START_RUN,
     OUTPUT_ORCHESTRATION_ROLE,
-    "PipelineRegistryTable",
-    "PipelineTokensTable",
-    "AssetSubscriptionsTable",
-    "PipelineSpecsTable",
-    "ResultsBucket",
+    OUTPUT_REGISTRY_TABLE,
+    OUTPUT_TOKENS_TABLE,
+    OUTPUT_ASSET_SUBSCRIPTIONS_TABLE,
+    OUTPUT_SPECS_TABLE,
+    OUTPUT_RESULTS_BUCKET,
     OUTPUT_SCHEDULE_ROLE,
 )
 
@@ -844,20 +851,20 @@ def deploy_pipeline(
     print(f"\nReading platform stack outputs from {_c(sam_stack_name, CYAN)}...")
     outputs, platform_params = _read_sam_stack(session, sam_stack_name)
 
-    start_run_arn = outputs.get("StartRunFunctionArn")
+    start_run_arn = outputs.get(OUTPUT_START_RUN)
     role_arn = outputs.get(OUTPUT_ORCHESTRATION_ROLE)
-    registry_table = outputs.get("PipelineRegistryTable")
-    tokens_table = outputs.get("PipelineTokensTable")
-    asset_subscriptions_table = outputs.get("AssetSubscriptionsTable")
-    specs_table = outputs.get("PipelineSpecsTable")
-    results_bucket = outputs.get("ResultsBucket")
-    console_url = outputs.get("ConsoleUiUrl")
+    registry_table = outputs.get(OUTPUT_REGISTRY_TABLE)
+    tokens_table = outputs.get(OUTPUT_TOKENS_TABLE)
+    asset_subscriptions_table = outputs.get(OUTPUT_ASSET_SUBSCRIPTIONS_TABLE)
+    specs_table = outputs.get(OUTPUT_SPECS_TABLE)
+    results_bucket = outputs.get(OUTPUT_RESULTS_BUCKET)
+    console_url = outputs.get(OUTPUT_CONSOLE_URL)
 
     # A scheduled pipeline's schedule runs as the platform's schedule role, which 1.4 adds: this
     # check is what tells a 1.4 polyris-deploy against an older platform (ADR #142 §4).
     scheduled = bool(dag.schedule) and not dag.is_asset_triggered
     required = (OUTPUT_ORCHESTRATION_ROLE,) + (() if destroy else (
-        ("PipelineSpecsTable", "StartRunFunctionArn") + ((OUTPUT_SCHEDULE_ROLE,) if scheduled else ())))
+        (OUTPUT_SPECS_TABLE, OUTPUT_START_RUN) + ((OUTPUT_SCHEDULE_ROLE,) if scheduled else ())))
     missing = [k for k in required if not outputs.get(k)]
     if missing:
         print(f"❌ Platform stack '{sam_stack_name}' is missing required outputs.")
@@ -984,7 +991,7 @@ def deploy_pipeline(
     try:
         # The stack holds no IAM resource, so it needs no capability. Its first update from a
         # pipeline deployed before 1.4 deletes the stack's own scheduler role, which needs none
-        # either (ADR #142 §7; the release's live smoke checks it).
+        # either (ADR #142 §7, §11).
         change_set = create_change_set(cfn, stack_name=stack_name, capabilities=[], **source)
         if change_set is None:
             print("  No changes to deploy — the stack already matches this DAG.")

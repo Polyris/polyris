@@ -11,7 +11,7 @@ curl -fsSL https://github.com/Polyris/polyris/releases/latest/download/install.s
 polyris-up
 ```
 
-It updates the stack in place and keeps its settings. Before it uploads or changes anything, it runs its checks ([what they may refuse](#what-the-checks-may-refuse)). With nothing new it reports "already up to date". A failed update rolls itself back. An older polyris won't roll back a newer platform unless you pass `--allow-downgrade`, and nothing takes a platform on 1.4 or newer below 1.4 (see [below](#no-way-back-below-14)).
+It updates the stack in place and keeps its settings. Before it uploads or changes anything, it runs its checks ([what they may refuse](#what-the-checks-may-refuse)). With nothing new it reports "already up to date". A failed update rolls itself back. An older polyris won't roll back a newer platform unless you pass `--allow-downgrade`, and the `polyris-up` of 1.4 or newer never takes a platform on 1.4 or newer below 1.4 (see [below](#no-way-back-below-14)).
 
 When the release notes ask for it, add `--disable-rollback`. A failed update then keeps what it already changed instead of rolling back; fix the cause its events name and run the same command again.
 
@@ -45,7 +45,7 @@ From 1.2: upgrade to 1.3 first, with the `polyris-up` of 1.3: follow the guide o
 3. **Move the authors to polyris 1.4.0:** each author installs it as in step 1, and each CI job pins it.
 4. **Detach the old policy**, the one written for earlier releases, then run `polyris-up` once more: its checks look again for a scheduler role planted meanwhile.
 
-The pipelines keep running all along. Redeploy each scheduled pipeline before you upgrade to 1.5: its next `polyris-deploy` moves it to the platform's schedule role and deletes its own scheduler role, which only 1.4's deploy policy may do. A task whose `role=` names a role of the platform's account outside the path `/polyris-tasks/` stops the update until it is fixed ([below](#what-the-checks-may-refuse)).
+The pipelines keep running all along. Redeploy each scheduled pipeline before you upgrade to 1.5: its next `polyris-deploy` moves it to the platform's schedule role and deletes its own scheduler role, which only 1.4's deploy policy may do. Each run of `polyris-up` lists the pipeline stacks that still start with their own scheduler role, and the `polyris-up` of 1.5 refuses to update while one does. Make the move with `polyris-up`: a `sam deploy` from a checkout skips its checks. A task whose `role=` names a role of the platform's account outside the path `/polyris-tasks/` stops the update until it is fixed ([below](#what-the-checks-may-refuse)).
 
 ### What the checks may refuse
 
@@ -54,15 +54,16 @@ The pipelines keep running all along. Redeploy each scheduled pipeline before yo
 | It says | Fix |
 |---|---|
 | `… runs v1.2.x, and polyris 1.4.0 upgrades a platform from 1.3 only.` | Upgrade to 1.3 first: install polyris 1.3, run its `polyris-up` (the guide of polyris 1.3, `docs/how-to/upgrade-1.2-to-1.3.md` at tag `v1.3.2`), then run this one |
-| `N task(s) of deployed pipelines run as a role of this account outside /polyris-tasks/, which polyris 1.4.0 refuses:` and a line per task | IAM can't move a role to another path. Create each role again under `/polyris-tasks/` with the same trust and permissions (`polyris-up` prints the `aws iam create-role` command), point the task's `role=` at the new ARN, and redeploy the pipeline ([give-a-task-a-role-of-its-own.md](give-a-task-a-role-of-its-own.md)) |
+| `N task(s) of deployed pipelines run as a role of this account outside /polyris-tasks/, which polyris 1.4.0 refuses:` and a line per task | IAM can't move a role to another path. Create each role again under `/polyris-tasks/` with the same trust and permissions (`polyris-up` prints the `aws iam create-role` command), point the task's `role=` at the new ARN, and redeploy the pipeline with the `polyris-deploy` of the platform's version (1.3), since `polyris-deploy` 1.4 deploys a scheduled pipeline only to a platform of 1.4 ([give-a-task-a-role-of-its-own.md](give-a-task-a-role-of-its-own.md)) |
 | `N role(s) named like a pipeline's scheduler role are not what polyris-deploy made:` and each role with what is wrong | 1.4's deploy policy may pass and delete the roles named `*-polyris-*-scheduler-role`, so the update waits until each one is the role `polyris-deploy` made. Review each: CloudTrail's `CreateRole`, `PutRolePolicy`, `AttachRolePolicy` and `UpdateAssumeRolePolicy` events name who made or changed it. Delete a role that is not a pipeline's |
 | `Role <name> starts a state machine in <region>, and polyris-up could not look there for the stack that holds it, so it cannot tell that polyris-deploy made it: …` | If a pipeline of the platform runs in that region, let `polyris-up` reach it (opt the account in to the region, or grant `cloudformation:DescribeStackResources` there). If none does, `polyris-deploy` did not make the role: delete it |
 | `polyris-up may not call <action> on <resource>, which its checks before any change need.` | Grant the action to the role that runs `polyris-up` ([IAM_PERMISSIONS.md](../deployment/IAM_PERMISSIONS.md#the-checks-before-any-change)) |
+| `N deployed pipeline(s) have a dag_id that polyris 1.4.0 reserves for the platform:` and a line per pipeline | A platform of 1.4 starts no pipeline named like one of its state machines, and its update fails on a pipeline that exports `<namespace>-<stage>-polyris-schedule-role-arn`, its own export. Destroy the pipeline with `polyris-deploy --destroy` and deploy it under another `dag_id` |
 | `Could not read the task specs of pipeline <name>: …` | Redeploy that pipeline |
 
 ### No way back below 1.4
 
-Once a platform runs 1.4 or newer, no `polyris-up` installs a release below 1.4 over it, with or without `--allow-downgrade`: its scheduled pipelines start with the platform's schedule role, which an older release does not have. CloudFormation holds the same line for an older `polyris-up`: every scheduled pipeline's stack imports the role, and CloudFormation keeps an export while a stack imports it. A failed update to 1.4 rolls itself back to 1.3 as any failed update does.
+Once a platform runs 1.4 or newer, the `polyris-up` of 1.4 or newer installs no release below 1.4 over it, with or without `--allow-downgrade`: its scheduled pipelines start with the platform's schedule role, which an older release does not have. An older `polyris-up` with `--allow-downgrade` does not know this. CloudFormation stops it only once a scheduled pipeline has been redeployed on 1.4, because that pipeline's stack imports the role and CloudFormation keeps an export while a stack imports it. Don't run it. A failed update to 1.4 rolls itself back to 1.3 as any failed update does.
 
 ## Change a setting
 

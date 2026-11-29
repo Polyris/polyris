@@ -68,6 +68,9 @@ OUTPUT_TOKENS_TABLE = "PipelineTokensTable"
 OUTPUT_REGISTRY_TABLE = "PipelineRegistryTable"
 OUTPUT_SPECS_TABLE = "PipelineSpecsTable"
 OUTPUT_START_RUN = "StartRunFunctionArn"
+# The table of the push consumers' subscriptions and the bucket of the tasks' results, which polyris-deploy reads.
+OUTPUT_ASSET_SUBSCRIPTIONS_TABLE = "AssetSubscriptionsTable"
+OUTPUT_RESULTS_BUCKET = "ResultsBucket"
 #: The role every pipeline's state machine runs as; a role a task names in ``role=`` trusts it.
 OUTPUT_ORCHESTRATION_ROLE = "OrchestrationRoleArn"
 # The role every scheduled pipeline's schedule starts its state machine with, which 1.4 adds; a pipeline
@@ -75,6 +78,15 @@ OUTPUT_ORCHESTRATION_ROLE = "OrchestrationRoleArn"
 OUTPUT_SCHEDULE_ROLE = "PipelineScheduleRoleArn"
 # The managed policy the role that runs polyris-deploy holds (ADR #142 §2).
 OUTPUT_DEPLOY_POLICY = "PipelineDeployPolicyArn"
+
+
+#: The names the platform exports under its prefix (``platform_prefix``). A pipeline's stack exports its state
+#: machine's ARN as ``{namespace}-{stage}-polyris-{dag_id}-arn``, so no dag_id may make one of them.
+PLATFORM_EXPORTS: Tuple[str, ...] = (
+    "task-read-policy", "task-write-policy", "console-api-url", "schedule-role-arn", "orchestration-role-arn",
+    "pipeline-registry-table", "start-run-function-arn", "pipeline-specs-table", "pipeline-tokens-table",
+    "asset-subscriptions-table", "results-bucket", "cognito-pool-id", "cognito-client-id", "test-quick-arn",
+    "test-failure-arn", "console-url", "console-ui-bucket", "console-distribution-id")
 
 
 def schedule_role_export(namespace: str, stage: str) -> str:
@@ -142,6 +154,24 @@ def reserved_machine(dag_id: str) -> Optional[str]:
     neither deployed nor scheduled (``platform_machine``).
     """
     return platform_machine(f"-polyris-{dag_id}")
+
+
+def reserved_export(dag_id: str) -> Optional[str]:
+    """The platform export that the stack of a pipeline named ``dag_id`` would export under too, or None.
+
+    A pipeline of the platform's namespace and stage would make CloudFormation refuse the platform's own
+    export (``PLATFORM_EXPORTS``), or the pipeline's, whichever comes second.
+    """
+    return next((export for export in PLATFORM_EXPORTS if export == f"{dag_id}-arn"), None)
+
+
+def reserved_dag_id(dag_id: str) -> Optional[str]:
+    """What of the platform a pipeline named ``dag_id`` would take the name of, or None."""
+    machine = reserved_machine(dag_id)
+    if machine:
+        return f"the platform's state machine {machine} (<namespace>-<stage>-polyris-{machine})"
+    export = reserved_export(dag_id)
+    return f"the platform's export <namespace>-<stage>-polyris-{export}" if export else None
 
 
 # ── The roles a task may run as (ADR #142 §6) ───────────────────────────────────────

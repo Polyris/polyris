@@ -607,7 +607,18 @@ def test_up_without_tty_needs_namespace(fake_cfn, capsys):
 def test_up_refuses_busy_stack(fake_cfn, capsys):
     fake_cfn["cfn"] = FakeCfn([_platform("acme-dev", StackStatus="UPDATE_IN_PROGRESS")])
     assert up._run(up.run_up, _up_args()) == 1
-    assert "busy" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "busy" in err and "polyris-up of 1.3" not in err
+
+
+def test_up_says_how_a_cleanup_that_1_2_holds_ends(fake_cfn, capsys):
+    """1.4 no longer stops what 1.2 left running, so a cleanup an execution of 1.2 holds does not end by
+    waiting (the review of 1.4.0)."""
+    fake_cfn["cfn"] = FakeCfn([_platform("acme-dev", StackStatus="UPDATE_COMPLETE_CLEANUP_IN_PROGRESS")])
+    assert up._run(up.run_up, _up_args()) == 1
+    err = capsys.readouterr().err
+    assert "busy (UPDATE_COMPLETE_CLEANUP_IN_PROGRESS)" in err
+    assert "run the polyris-up of 1.3 once more, which stops what 1.2 left running" in err
 
 
 def test_up_data_replacement_needs_confirmation(fake_cfn, s3, tmp_path, capsys):
@@ -1282,7 +1293,28 @@ def test_up_refuses_a_task_that_runs_as_a_role_of_the_account_outside_the_tasks_
     assert f"pipeline orders, task load: arn:aws:iam::{ACCOUNT}:role/etl-role" in err
     assert "aws iam create-role --path /polyris-tasks/ --role-name etl-role" in err
     assert f"arn:aws:iam::{ACCOUNT}:role/polyris-tasks/etl-role" in err
+    # polyris-deploy 1.4 deploys no scheduled pipeline to a 1.3 platform: the redeploy names the CLI that can.
+    assert ("redeploy the pipeline with polyris-deploy 1.3.2, the platform's version: polyris-deploy "
+            f"{up.__version__} deploys a scheduled pipeline only to a platform of {up.__version__}") in err
     assert "reports" not in err and "warehouse" not in err
+    assert "create_change_set" not in fake_cfn["cfn"].names()
+
+
+def test_up_refuses_a_deployed_pipeline_whose_dag_id_the_platform_reserves(fake_cfn, platform_1_3, s3, tmp_path,
+                                                                           capsys):
+    """The review of 1.4.0: a pipeline named ``schedule-role`` exports what 1.4's platform exports, so the update
+    would fail late in CloudFormation; one named like a platform machine stops running after it."""
+    _pipeline(platform_1_3, "schedule-role")
+    _pipeline(platform_1_3, "test-quick")
+    _pipeline(platform_1_3, "orders")
+
+    assert up._run(up.run_up, _up_args(archive=str(_write_archive(tmp_path / "a.zip")))) == 1
+
+    err = _err(capsys)
+    assert "2 deployed pipeline(s) have a dag_id that polyris" in err
+    assert "pipeline schedule-role: the name of the platform's export <namespace>-<stage>-polyris-schedule-role-arn" in err
+    assert "pipeline test-quick: the name of the platform's state machine test-quick" in err
+    assert "pipeline orders" not in err and "polyris-deploy --destroy" in err
     assert "create_change_set" not in fake_cfn["cfn"].names()
 
 
@@ -1302,11 +1334,14 @@ def test_up_skips_a_pipeline_deployed_before_1_3_which_has_no_specs(fake_cfn, pl
     assert "polyris-deploy --select old" in capsys.readouterr().out
 
 
-def test_up_accepts_the_scheduler_role_polyris_deploy_made(fake_cfn, platform_1_3, s3, tmp_path):
+def test_up_accepts_the_scheduler_role_polyris_deploy_made(fake_cfn, platform_1_3, s3, tmp_path, capsys):
     _scheduler_role()
     _made_by_the_pipeline_stack(fake_cfn["cfn"])
 
     assert up._run(up.run_up, _up_args(archive=str(_write_archive(tmp_path / "a.zip")))) == 0
+    # Each run lists the pipelines still to redeploy before 1.5 (the review of 1.4.0).
+    assert ("1 scheduled pipeline stack(s) still start with their own scheduler role; redeploy each before 1.5: "
+            "acme-dev-polyris-orders") in capsys.readouterr().out
 
 
 def test_up_looks_for_a_scheduler_roles_stack_in_the_region_of_the_machine_it_starts(
@@ -1361,6 +1396,42 @@ def test_up_names_a_scheduler_role_whose_region_it_cannot_reach(fake_cfn, platfo
     err = _err(capsys)
     assert f"Role {name} starts a state machine in xx-nowhere-1" in err
     assert "polyris-deploy did not make the role: delete it" in err
+    assert "create_change_set" not in fake_cfn["cfn"].names()
+
+
+@pytest.mark.parametrize("code, unreachable", [
+    ("AccessDenied", True),                     # a policy closes the region
+    ("UnrecognizedClientException", True),      # the account has not opted in to it
+    ("ThrottlingException", False),             # the region answers: an AWS error like any other
+])
+def test_up_tells_a_region_that_refuses_from_one_that_throttles(fake_cfn, platform_1_3, s3, tmp_path, mocker,
+                                                                capsys, code, unreachable):
+    """The review of 1.4.0: an access denied in another region named no region, and a throttle there said
+    the role was planted."""
+    from botocore.exceptions import ClientError
+
+    machine = f"arn:aws:states:eu-south-2:{ACCOUNT}:stateMachine:acme-dev-polyris-orders"
+    name = SCHEDULER_ROLE_1_3["Properties"]["RoleName"]
+    _scheduler_role(policy={"Version": "2012-10-17", "Statement": [
+        {"Effect": "Allow", "Action": "states:StartExecution", "Resource": machine}]})
+    routed = boto3.Session.client
+
+    def client(self, service, *a, **kw):
+        if service == "cloudformation" and kw.get("region_name") == "eu-south-2":
+            refusing = mocker.MagicMock()
+            refusing.describe_stack_resources.side_effect = ClientError(
+                {"Error": {"Code": code, "Message": "refused"}}, "DescribeStackResources")
+            return refusing
+        return routed(self, service, *a, **kw)
+
+    mocker.patch.object(boto3.Session, "client", client)
+
+    assert up._run(up.run_up, _up_args(archive=str(_write_archive(tmp_path / "a.zip")))) == 1
+    err = _err(capsys)
+    assert (f"Role {name} starts a state machine in eu-south-2" in err) is unreachable
+    assert ("delete it" in err) is unreachable and "may not call" not in err
+    if not unreachable:
+        assert code in err
     assert "create_change_set" not in fake_cfn["cfn"].names()
 
 

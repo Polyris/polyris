@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from sam_template import load_template
 
-from polyris.platform import PLATFORM_NAMES, platform_prefix
+from polyris.platform import PLATFORM_EXPORTS, PLATFORM_NAMES, platform_prefix, schedule_role_export
 
 PREFIX = platform_prefix("${Namespace}", "${Stage}")
 
@@ -35,6 +35,20 @@ def test_the_constant_names_every_state_machine_of_the_template():
                                   ("AWS::StepFunctions::StateMachine", "StateMachineName"))
                 for name in _names(kind, key)]
     assert sorted(machines) == sorted(PLATFORM_NAMES.state_machines)
+
+
+def test_the_constant_names_every_export_of_the_template():
+    """A pipeline's stack exports ``{prefix}{dag_id}-arn``: the dag_ids that would take one of these are refused
+    (``platform.reserved_export``, the review of 1.4.0)."""
+    exports = []
+    for output in load_template(tagged=False)["Outputs"].values():
+        if "Export" in output:
+            name = output["Export"]["Name"]
+            name = name.get("!Sub", name) if isinstance(name, dict) else name
+            assert isinstance(name, str) and name.startswith(PREFIX), name
+            exports.append(name[len(PREFIX):])
+    assert sorted(exports) == sorted(PLATFORM_EXPORTS)
+    assert schedule_role_export("${Namespace}", "${Stage}")[len(PREFIX):] in PLATFORM_EXPORTS
 
 
 def test_the_groups_of_the_constant_do_not_overlap():

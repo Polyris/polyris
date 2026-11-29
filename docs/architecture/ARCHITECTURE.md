@@ -236,7 +236,7 @@ CloudFormation delete_stack ◄── until the stack is gone: stop the pipeline
 | `wait_for` task not woken | asset_fanout and reconcile logs (`execution_name`) | `asset-events` — a fact for the run's partition? `dep-subscriptions` — `asset:{name}` pointer? |
 | Asset trigger didn't fire | `/aws/lambda/{namespace}-{stage}-polyris-asset-fanout` logs | `asset-events` + `asset-subscriptions` |
 | Pipeline not in UI after deploy | Check `polyris-deploy` output for registration step | `pipeline-registry` — is a row present for the pipeline name? |
-| Wrong DAG in UI for old execution | Check `dag_source` in API response | `run`: the run row's `spec_id` in `pipeline-specs`; `snapshot` (a run started before 1.3): `dag_snapshot::{execution}` in `pipeline-tokens` |
+| Wrong DAG in UI for old execution | Check `dag_source` in API response | `run`: the run row's `spec_id` in `pipeline-specs`; `registry` (a run started before 1.3): the version deployed now |
 | Wrong trigger_rule result | The task's timeline: the dispatcher's decision and its reasons | reconcile logs for the run |
 
 ---

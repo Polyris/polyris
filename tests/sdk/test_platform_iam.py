@@ -10,7 +10,7 @@ from __future__ import annotations
 from sam_template import load_template
 
 from polyris.platform import (NAMESPACE_STAGE_MAX_LEN, OUTPUT_DEPLOY_POLICY, OUTPUT_SCHEDULE_ROLE,
-                              schedule_role_export)
+                              TASK_ROLE_PATH, schedule_role_export)
 
 
 TEMPLATE = load_template(tagged=True)
@@ -95,7 +95,7 @@ def test_the_orchestration_role_assumes_no_role_of_this_account_but_the_default_
     (deny,) = [s for s in _statements("OrchestrationRolePolicy") if s.get("Sid") == "DenyAssumeRoleInThisAccount"]
     assert deny["Effect"] == "Deny" and _actions(deny) == ["sts:AssumeRole"]
     assert deny["NotResource"] == [{"!GetAtt": "CrossAccountPipelineRole.Arn"},
-                                   {"!Sub": "arn:aws:iam::${AWS::AccountId}:role/polyris-tasks/*"}]
+                                   {"!Sub": f"arn:aws:iam::${{AWS::AccountId}}:role{TASK_ROLE_PATH}*"}]
     # IfExists: a request without the key is denied, so a gap fails closed (ADR #142 §6).
     assert deny["Condition"] == {"StringEqualsIfExists": {"aws:ResourceAccount": {"!Ref": "AWS::AccountId"}}}
 

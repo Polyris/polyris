@@ -400,3 +400,14 @@ class TestSamStackOutputKeys:
             "ResultsBucket",
             "PipelineScheduleRoleArn",
         )
+
+    def test_every_output_it_reads_is_one_the_template_has(self):
+        """A rename in sam/template.yaml fails here, not at the first deploy (the review of 1.4.0)."""
+        from sam_template import load_template
+
+        import polyris.platform as platform
+
+        outputs = set(load_template(tagged=False)["Outputs"])
+        assert set(deploy_mod.SAM_STACK_OUTPUT_KEYS) <= outputs
+        constants = {name: value for name, value in vars(platform).items() if name.startswith("OUTPUT_")}
+        assert {name: value for name, value in constants.items() if value not in outputs} == {}

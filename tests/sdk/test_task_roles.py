@@ -15,6 +15,7 @@ from polyris.platform import (
     TASK_ROLE_PATH,
     default_task_role_name,
     refused_task_role,
+    reserved_export,
     reserved_machine,
     task_role_refusal,
 )
@@ -96,6 +97,16 @@ def test_a_dag_id_that_ends_like_a_platform_machine_is_refused(dag_id):
     assert not valid and any("Pick another dag_id" in e for e in errors)
 
 
+def test_a_dag_id_whose_stack_would_export_the_platforms_export_is_refused():
+    """A pipeline's stack exports ``<namespace>-<stage>-polyris-{dag_id}-arn``; ``schedule-role`` would take the
+    platform's export of its schedule role (the review of 1.4.0)."""
+    assert reserved_export("schedule-role") == "schedule-role-arn" and reserved_export("schedule") is None
+    assert {d for d in ("orchestration-role", "start-run-function", "results-bucket") if reserved_export(d)} == {
+        "orchestration-role", "start-run-function"}
+    valid, errors, _ = validate_asl_from_dag(_dag("schedule-role"))
+    assert not valid and any("the platform's own export. Pick another dag_id" in e for e in errors)
+
+
 @pytest.mark.parametrize("dag_id", ["bulk-backfill-report", "my-bulk-backfill", "test-quick-checks", "reports"])
 def test_a_dag_id_that_only_contains_a_platform_machines_name_passes(dag_id):
     assert reserved_machine(dag_id) is None
@@ -136,6 +147,11 @@ def _platform(mocker, *, account: str = ACCOUNT):
     stage.get = lambda key, default=None: default
     cfg.for_stage.return_value = stage
     mocker.patch("polyris.config._find_project_config", return_value="config.py")
+    # The project's config.py holds no roles: set as loaded, so no test's order decides what this one reads
+    # (one that ran first in the same worker had loaded it; alone, the load met no config.py).
+    from polyris.config import PolyrisConfig, config
+    mocker.patch.object(PolyrisConfig, "_loaded", True)
+    mocker.patch.object(config, "_environments", {})
     return mocker.patch("polyris.deploy.check_resource_references", side_effect=SystemExit(7))
 
 

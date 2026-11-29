@@ -12,10 +12,12 @@ import importlib
 from sam_template import load_template
 
 import polyris
-from polyris.platform import release_series
+from polyris.platform import SCHEDULER_ROLE_PATTERN, release_series
 
 MIGRATION = ("MigrationPassTheOldSchedulerRoles", "MigrationRemoveTheOldSchedulerRoles")
-OLD_SCHEDULER_ROLES = {"!Sub": "arn:aws:iam::${AWS::AccountId}:role/*-polyris-*-scheduler-role"}
+# From the constant the preflight scans by: the scan sees exactly the roles the grant may pass and delete
+# (Principle #28, the review of 1.4.0).
+OLD_SCHEDULER_ROLES = {"!Sub": f"arn:aws:iam::${{AWS::AccountId}}:{SCHEDULER_ROLE_PATTERN}"}
 
 
 TEMPLATE = load_template(tagged=True)
@@ -89,15 +91,19 @@ def test_the_author_cannot_change_the_platforms_own_stack():
 
 
 #: The code that serves the move from the scheduler roles of 1.3, which goes with the grant (ADR #142 §7): the
-#: preflight's scan for planted roles and the rules it applies, the notice of the update that crosses into 1.4,
-#: with its line that asks for a redeploy before 1.5.
+#: preflight's scan for planted roles, the rules it applies and the list of the stacks still to redeploy, the
+#: notice of the update that crosses into 1.4, with its line that asks for a redeploy before 1.5.
+#: ``platform.SCHEDULER_ROLE_LOGICAL_ID`` stays: 1.5's polyris-up refuses while a stack still holds that resource.
 MIGRATION_CODE = (
     ("polyris.up", "_foreign_scheduler_roles"), ("polyris.up", "_owning_stack"),
+    ("polyris.up", "_unreachable_region"), ("polyris.up", "_UNREACHABLE_REGION_HINTS"),
+    ("polyris.up", "REGION_CLOSED_CODES"), ("polyris.up", "_document"),
     ("polyris.up", "_crosses_into_1_4"), ("polyris.up", "_print_deploy_policy_notice"),
     ("polyris.up", "REDEPLOY_BEFORE_1_5"),
     ("polyris.platform", "SchedulerRole"), ("polyris.platform", "scheduler_role_problems"),
     ("polyris.platform", "scheduler_role_region"), ("polyris.platform", "is_scheduler_role"),
-    ("polyris.platform", "SCHEDULER_ROLE_PATTERN"), ("polyris.platform", "SCHEDULER_ROLE_LOGICAL_ID"),
+    ("polyris.platform", "_one"), ("polyris.platform", "_only_statement"),
+    ("polyris.platform", "SCHEDULER_ROLE_PATTERN"),
     ("polyris.platform", "PIPELINE_MACHINE_LOGICAL_ID"), ("polyris.platform", "SCHEDULER_SERVICE"),
 )
 
@@ -115,8 +121,10 @@ def test_the_migration_grant_goes_in_1_5():
     left = sorted(f"{module}.{name}" for module, name in MIGRATION_CODE if _present(module, name))
     assert not set(MIGRATION) & set(BY_SID) and not left, (
         "ADR #142 §7: 1.5 removes the deploy policy's migration grant, the code that serves it "
-        f"({', '.join(left) or 'gone'}) and this guard; polyris-up 1.5 refuses while a pipeline stack still holds "
-        "PipelineSchedulerRole")
+        f"({', '.join(left) or 'gone'}), its tests and fixture tests/fixtures/scheduler_role_v1_3_2.json, the "
+        "lines of docs/deployment/IAM_PERMISSIONS.md (iam:ListRoles, cloudformation:DescribeStackResources) and "
+        "of docs/how-to/manage-the-platform.md that describe them, and this guard; polyris-up 1.5 refuses while a "
+        "pipeline stack still holds PipelineSchedulerRole")
 
 
 def test_the_guard_reads_the_statements_and_the_code_that_hold_the_grant_today():
@@ -159,3 +167,65 @@ def test_the_author_may_set_up_the_log_delivery_of_a_pipelines_state_machine():
 def test_the_state_machines_role_may_set_it_up_too():
     allowed = _allowed(TEMPLATE["Resources"]["OrchestrationRolePolicy"]["Properties"]["PolicyDocument"]["Statement"])
     assert LOG_DELIVERY | LOG_GROUP_POLICY <= set(allowed)
+
+
+# ── Size (the review of 1.4.0) ───────────────────────────────────────────────────────────────────
+
+#: IAM's limit of a managed policy, whitespace excluded, and the room left for the next statement: a policy
+#: past the limit fails polyris-up in CloudFormation, after its checks passed.
+MANAGED_POLICY_LIMIT = 6144
+ROOM = 256
+
+
+def _rendered(value, *, names, resources):
+    """``value`` with the template's references made the longest names a platform can have."""
+    import re
+
+    def arn(logical: str) -> str:
+        kind, props = resources[logical]["Type"], resources[logical].get("Properties", {})
+        name = next((_rendered(props[k], names=names, resources=resources) for k in
+                     ("RoleName", "TableName", "FunctionName", "BucketName", "ManagedPolicyName", "Name",
+                      "StateMachineName", "LogGroupName") if k in props), f"{names['Namespace']}-{logical}-ABCDEFGH")
+        prefix = {"AWS::IAM::Role": "arn:aws:iam::{a}:role/", "AWS::DynamoDB::Table": "arn:aws:dynamodb:{r}:{a}:table/",
+                  "AWS::S3::Bucket": "arn:aws:s3:::", "AWS::IAM::ManagedPolicy": "arn:aws:iam::{a}:policy/"}
+        fallback = "arn:aws:states:{r}:{a}:stateMachine:" if "StateMachine" in kind else "arn:aws:lambda:{r}:{a}:function:"
+        return (prefix.get(kind, fallback) + name).format(r=names["AWS::Region"], a=names["AWS::AccountId"])
+
+    def ref(key: str) -> str:
+        if key in names:
+            return names[key]
+        if "." in key:
+            return arn(key.split(".", 1)[0])
+        return arn(key) if key in resources else f"{key}-PARAMETER-VALUE"
+
+    if isinstance(value, dict) and len(value) == 1:
+        (fn, arg), = value.items()
+        if fn == "!Ref":
+            return ref(arg)
+        if fn == "!GetAtt":
+            return arn(arg.split(".", 1)[0] if isinstance(arg, str) else arg[0])
+        if fn == "!Sub":
+            return re.sub(r"\$\{([^}]+)\}", lambda m: ref(m.group(1)), arg if isinstance(arg, str) else arg[0])
+    if isinstance(value, dict):
+        return {k: _rendered(v, names=names, resources=resources) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_rendered(v, names=names, resources=resources) for v in value]
+    return value
+
+
+def test_the_deploy_policy_fits_iams_limit_with_the_longest_names():
+    import json
+    import re
+
+    from polyris.platform import NAMESPACE_STAGE_MAX_LEN
+
+    namespace = "n" * (NAMESPACE_STAGE_MAX_LEN - 1)
+    names = {"Namespace": namespace, "Stage": "s", "AWS::Region": "ap-southeast-2", "AWS::AccountId": "123456789012",
+             "AWS::Partition": "aws", "AWS::StackName": f"{namespace}-s",
+             "AWS::StackId": "arn:aws:cloudformation:ap-southeast-2:123456789012:stack/x/12345678-1234-1234-1234-"
+                             "123456789012"}
+    document = _rendered(POLICY["Properties"]["PolicyDocument"], names=names, resources=TEMPLATE["Resources"])
+    size = len(re.sub(r"\s", "", json.dumps(document, separators=(",", ":"))))
+    assert size <= MANAGED_POLICY_LIMIT - ROOM, (
+        f"PipelineDeployPolicy takes {size} of IAM's {MANAGED_POLICY_LIMIT} characters with the longest names: "
+        "split it into a second managed policy before it grows")

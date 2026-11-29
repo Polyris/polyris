@@ -33,7 +33,7 @@ import urllib.parse
 import urllib.request
 import uuid
 import zipfile
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
@@ -86,6 +86,7 @@ from .platform import (
     parse_param_overrides,
     platform_bucket_names,
     refused_task_role,
+    reserved_dag_id,
     release_asset_name,
     release_asset_url,
     release_series,
@@ -570,7 +571,11 @@ def run_up(args: argparse.Namespace) -> None:
         deployed = version_from_description(existing.get("Description"))
         print(f"   stack:    {_c(stack_name or '', CYAN)} (update, {deployed or 'unknown version'} → {installing})")
         if existing.get("StackStatus", "").endswith("_IN_PROGRESS"):
-            raise UpError(f"Stack {stack_name} is busy ({existing['StackStatus']}). Try again when it finishes.")
+            held = ("If its cleanup does not end, an execution of 1.2 holds a state machine it deletes: run the "
+                    "polyris-up of 1.3 once more, which stops what 1.2 left running."
+                    if existing["StackStatus"] == "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS" else None)
+            raise UpError(f"Stack {stack_name} is busy ({existing['StackStatus']}). Try again when it finishes.",
+                          *([held] if held else []))
         if not is_platform_shaped(existing):
             raise UpError(f"Stack {stack_name} is not a Polyris platform stack — refusing to change it.",
                           "Pick another --namespace / --stage, or name the right stack with --stack.")
@@ -778,8 +783,18 @@ def preflight(session: boto3.Session, existing: Optional[Dict[str, Any]], *, reg
     """
     problems: List[str] = []
     hints: List[str] = []
+    deployed = version_from_description(existing.get("Description")) if existing else None
     if existing:
-        refused = _refused_task_roles(session, existing, account=account)
+        pipelines = _platform_pipelines(session, existing)
+        taken = [(pipeline.name, why) for pipeline in pipelines if (why := reserved_dag_id(pipeline.name))]
+        if taken:
+            problems.append(f"{len(taken)} deployed pipeline(s) have a dag_id that polyris {__version__} reserves for "
+                            "the platform:")
+            problems.extend(f"  pipeline {name}: the name of {why}" for name, why in taken)
+            hints.append("A platform of this version starts no pipeline named like its own state machines, and its "
+                         "update fails on a pipeline's export of its own export's name. Destroy each with "
+                         f"{_c('polyris-deploy --destroy', CYAN)} and deploy it again under another dag_id.")
+        refused = _refused_task_roles(session, existing, pipelines, account=account)
         if refused:
             problems.append(f"{len(refused)} task(s) of deployed pipelines run as a role of this account outside "
                             f"{TASK_ROLE_PATH}, which polyris {__version__} refuses:")
@@ -790,8 +805,9 @@ def preflight(session: boto3.Session, existing: Optional[Dict[str, Any]], *, reg
                 f"IAM cannot move a role to another path: create each one again under {TASK_ROLE_PATH} with the same "
                 f"trust and permissions (e.g. {_c(f'aws iam create-role --path {TASK_ROLE_PATH} --role-name {name} --assume-role-policy-document file://trust.json', CYAN)}), "
                 f"point the task's role= at the new ARN ({example.rsplit(':', 1)[0]}:role{TASK_ROLE_PATH}{name}) and "
-                "redeploy the pipeline.")
-    planted = _foreign_scheduler_roles(session, region=region)
+                f"redeploy the pipeline with polyris-deploy {deployed or '1.3'}, the platform's version: polyris-deploy "
+                f"{__version__} deploys a scheduled pipeline only to a platform of {__version__}.")
+    planted, to_redeploy = _foreign_scheduler_roles(session, region=region)
     if planted:
         problems.append(f"{len(planted)} role(s) named like a pipeline's scheduler role are not what polyris-deploy "
                         "made:")
@@ -804,22 +820,32 @@ def preflight(session: boto3.Session, existing: Optional[Dict[str, Any]], *, reg
         raise UpError("Nothing was changed: the checks before the update found what to fix first.",
                       *problems, *hints, "Then run polyris-up again.")
     print("   no task runs as a role it may not, and no scheduler role was planted")
+    if to_redeploy:
+        print(_c(f"   {len(to_redeploy)} scheduled pipeline stack(s) still start with their own scheduler role; "
+                 f"redeploy each before 1.5: {', '.join(to_redeploy)}", YELLOW))
 
 
-def _refused_task_roles(session: boto3.Session, existing: Dict[str, Any], *, account: str) -> List[Tuple[str, str, str]]:
+def _platform_pipelines(session: boto3.Session, existing: Dict[str, Any]) -> List["DeployedPipeline"]:
+    """The pipelines deployed on the platform, as the checks before any change read them."""
+    registry = outputs_of(existing).get(OUTPUT_REGISTRY_TABLE, "")
+    if not registry:
+        return []
+    # The calls deployed_pipelines makes; a state machine it may not describe counts as deployed, and is checked.
+    with _permission("cloudformation:DescribeStacks, dynamodb:Scan, states:DescribeStateMachine",
+                     f"the region's stacks, {registry} and the registered state machines"):
+        return deployed_pipelines(session, session.client("cloudformation"), existing,
+                                  str(existing.get("StackName", "")))
+
+
+def _refused_task_roles(session: boto3.Session, existing: Dict[str, Any], pipelines: List["DeployedPipeline"], *,
+                        account: str) -> List[Tuple[str, str, str]]:
     """(pipeline, task, role) of every task of a deployed pipeline whose role this platform refuses (ADR #142 §6)."""
     specs_table = outputs_of(existing).get(OUTPUT_SPECS_TABLE, "")
-    registry = outputs_of(existing).get(OUTPUT_REGISTRY_TABLE, "")
-    if not specs_table or not registry:
+    if not specs_table:
         return []
     params = parameters_of(existing)
     default_role = default_task_role_name(params.get(PARAM_NAMESPACE, ""), params.get(PARAM_STAGE, ""))
     dynamodb = session.client("dynamodb")
-    # The calls deployed_pipelines makes; a state machine it may not describe counts as deployed, and is checked.
-    with _permission("cloudformation:DescribeStacks, dynamodb:Scan, states:DescribeStateMachine",
-                     f"the region's stacks, {registry} and the registered state machines"):
-        pipelines = deployed_pipelines(session, session.client("cloudformation"), existing,
-                                       str(existing.get("StackName", "")))
     refused: List[Tuple[str, str, str]] = []
     for pipeline in pipelines:
         if not pipeline.spec_id:
@@ -847,10 +873,13 @@ def _document(value: Any) -> Any:
     return value
 
 
-def _foreign_scheduler_roles(session: boto3.Session, *, region: str) -> List[Tuple[str, List[str]]]:
-    """(ARN, what is wrong) of every role named like a pipeline's scheduler role that polyris-deploy did not make."""
+def _foreign_scheduler_roles(session: boto3.Session, *,
+                             region: str) -> Tuple[List[Tuple[str, List[str]]], List[str]]:
+    """(ARN, what is wrong) of every role named like a pipeline's scheduler role that polyris-deploy did not make,
+    and the pipeline stacks that hold one it made: those a redeploy has not moved to the schedule role yet."""
     iam = session.client("iam")
     found: List[Tuple[str, List[str]]] = []
+    held: List[str] = []
     with _permission("iam:ListRoles", "*"):
         roles = [role for page in iam.get_paginator("list_roles").paginate() for role in page.get("Roles", [])
                  if is_scheduler_role(str(role.get("Arn", "")))]
@@ -870,8 +899,13 @@ def _foreign_scheduler_roles(session: boto3.Session, *, region: str) -> List[Tup
             inline=inline, attached=attached, stack=stack, logical_id=logical_id, machine=machine))
         if problems:
             found.append((arn, problems))
-    return found
+        elif stack:
+            held.append(stack)
+    return found, sorted(held)
 
+
+#: What a region answers a call it will not serve: one the account has not opted in to rejects the token.
+REGION_CLOSED_CODES = frozenset({"UnrecognizedClientException", "InvalidClientTokenId", "OptInRequired"})
 
 _UNREACHABLE_REGION_HINTS = (
     "If the platform runs a pipeline in that region, let polyris-up reach it and run polyris-up again.",
@@ -894,22 +928,24 @@ def _owning_stack(session: boto3.Session, name: str, inline: Mapping[str, Any], 
     finds no stack there that holds the role.
     """
     named = scheduler_role_region(inline)
-    look_in = named or region
+    elsewhere = named if named is not None and named != region else None   # another region's name
     try:
-        cfn = session.client("cloudformation", region_name=look_in)
-        with _permission("cloudformation:DescribeStackResources", name):
+        cfn = session.client("cloudformation", region_name=named or region)
+        with _permission("cloudformation:DescribeStackResources", name) if not elsewhere else nullcontext():
             resources = cfn.describe_stack_resources(PhysicalResourceId=name).get("StackResources", [])
     except ClientError as e:
         if error_code(e) == "ValidationError":
             return None, None, None     # "Stack for <name> does not exist": no stack holds the role
-        if named is None or named == region:
-            raise
-        raise UpError(_unreachable_region(name, named, e), *_UNREACHABLE_REGION_HINTS) from e
+        # Another region refuses the call when the account has not opted in to it (an unrecognized
+        # token) or a policy closes it; a throttle or a 5xx there is an AWS error like any other.
+        if elsewhere and error_code(e) in ACCESS_DENIED_CODES | REGION_CLOSED_CODES:
+            raise UpError(_unreachable_region(name, elsewhere, e), *_UNREACHABLE_REGION_HINTS) from e
+        raise
     except BotoCoreError as e:
-        # A region that does not exist, or one the account has not opted in to, cannot be reached.
-        if named is None or named == region:
+        # A region that does not exist cannot be reached.
+        if not elsewhere:
             raise
-        raise UpError(_unreachable_region(name, named, e), *_UNREACHABLE_REGION_HINTS) from e
+        raise UpError(_unreachable_region(name, elsewhere, e), *_UNREACHABLE_REGION_HINTS) from e
     own: Mapping[str, Any] = next((r for r in resources if r.get("PhysicalResourceId") == name), {})
     machine = next((str(r.get("PhysicalResourceId", "")) for r in resources
                     if r.get("LogicalResourceId") == PIPELINE_MACHINE_LOGICAL_ID), None)
