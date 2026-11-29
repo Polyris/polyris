@@ -72,7 +72,8 @@ The tests check the template and the code; these are AWS's behaviour, checked in
 - `Fn::ImportValue` of the schedule role's export needs no permission of the caller beyond the deploy policy;
 - whether the deploy policy's `logs:PutResourcePolicy` and log-delivery actions can be narrowed from `log-group:*` and `*`;
 - that the scheduler roles of 1.3 carry no `aws:cloudformation:stack-id` tag: `polyris-up` finds the stack that holds one in the region of the state machine its policy starts, and depends on no tag;
-- the deletion of the deploy policy at `polyris-down` while authors' roles hold it, and the installer actions it needs.
+- the deletion of the deploy policy at `polyris-down` while authors' roles hold it, and the installer actions it needs;
+- what `ListImports` answers for an export that does not exist (`polyris-down` of 1.4 on a platform of 1.3): `polyris-down` reads "is not imported by any stack" as no importer, and stops on any other answer.
 
 ## Consequences
 

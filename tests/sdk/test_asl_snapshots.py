@@ -11,6 +11,7 @@ Usage:
 
 import json
 import os
+import re
 import sys
 from datetime import timedelta
 from pathlib import Path
@@ -498,21 +499,39 @@ def test_no_scenario_writes_a_dag_snapshot():
         assert states["Register_Pipeline"]["Next"] in ("Check_Register_Only", "Register_Asset_Subscriptions"), name
 
 
-def test_registration_states_have_standard_retry():
-    """Register_Pipeline carries the DynamoDB throttling Retry block."""
+def test_every_platform_dynamodb_state_retries_any_error_but_an_answer_for_minutes():
+    """The review of 1.4.0: the platform's DynamoDB states in a pipeline's state machine retried four named
+    errors for seven seconds, so a 5xx with another name skipped the registry's write with a warning. As in
+    run_task (CLAUDE.md, *SFN Templates — Common Pitfalls*, 8): a failed condition is an answer, and an
+    expression error or an oversized payload does not pass on a retry; anything else is retried for about two
+    minutes. A direct DynamoDB step writes a table of the user's and keeps the step's own retries."""
     from polyris.generators import generate_step_function_json
+    from test_asl_snapshots_steps import STEP_SCENARIOS
 
-    dag = _build_chain()
-    asl = json.loads(generate_step_function_json(dag))
-    states = asl["States"]
+    platform_tables = {"${registry_table}", "${tokens_table}", "${asset_subscriptions_table}"}
+    never = {"DynamoDB.ConditionalCheckFailedException", "States.QueryEvaluationError", "States.DataLimitExceeded"}
+    found = set()
 
-    for state_name in ("Register_Pipeline",):
-        assert "Retry" in states[state_name], f"{state_name}: missing Retry block"
-        retry = states[state_name]["Retry"][0]
-        assert "DynamoDB.ThrottlingException" in retry["ErrorEquals"], (
-            f"{state_name}: Retry must cover ThrottlingException"
-        )
-        assert retry["MaxAttempts"] >= 3, f"{state_name}: MaxAttempts should be >= 3"
+    def walk(scenario, states):
+        for name, state in states.items():
+            if ":dynamodb:" in str(state.get("Resource", "")) and \
+                    state.get("Arguments", {}).get("TableName") in platform_tables:
+                found.add(re.sub(r"_\d+_Failed$", "", name))     # Warn_Step_1_Failed -> Warn_Step
+                first, rest = state["Retry"]
+                assert set(first["ErrorEquals"]) == never and first["MaxAttempts"] == 0, (scenario, name)
+                assert rest["ErrorEquals"] == ["States.ALL"] and rest["MaxDelaySeconds"] == 60, (scenario, name)
+                waited = sum(min(rest["IntervalSeconds"] * rest["BackoffRate"] ** i, rest["MaxDelaySeconds"])
+                             for i in range(rest["MaxAttempts"]))
+                assert waited >= 120, (scenario, name)
+            for branch in state.get("Branches", []):
+                walk(scenario, branch["States"])
+            if "ItemProcessor" in state:
+                walk(scenario, state["ItemProcessor"]["States"])
+
+    for scenario, builder in {**ALL_SCENARIOS, **STEP_SCENARIOS}.items():
+        walk(scenario, json.loads(generate_step_function_json(builder()))["States"])
+    assert found == {"Register_Pipeline", "Warn_Registration_Failed", "WriteSubscription",
+                     "Warn_WriteSubscription_Failed", "Warn_Start_Run_Failed", "Warn_Step", "Mark_Step"}
 
 
 def test_registration_states_have_catch_routing_to_warn():

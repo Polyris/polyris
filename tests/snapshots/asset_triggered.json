@@ -51,14 +51,20 @@
       "Retry": [
         {
           "ErrorEquals": [
-            "DynamoDB.ProvisionedThroughputExceededException",
-            "DynamoDB.ThrottlingException",
-            "DynamoDB.InternalServerError",
-            "States.Timeout"
+            "DynamoDB.ConditionalCheckFailedException",
+            "States.QueryEvaluationError",
+            "States.DataLimitExceeded"
           ],
-          "IntervalSeconds": 1,
-          "MaxAttempts": 3,
+          "MaxAttempts": 0
+        },
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 6,
           "BackoffRate": 2,
+          "MaxDelaySeconds": 60,
           "JitterStrategy": "FULL"
         }
       ],
@@ -129,14 +135,20 @@
       "Retry": [
         {
           "ErrorEquals": [
-            "DynamoDB.ProvisionedThroughputExceededException",
-            "DynamoDB.ThrottlingException",
-            "DynamoDB.InternalServerError",
-            "States.Timeout"
+            "DynamoDB.ConditionalCheckFailedException",
+            "States.QueryEvaluationError",
+            "States.DataLimitExceeded"
           ],
-          "IntervalSeconds": 1,
-          "MaxAttempts": 3,
+          "MaxAttempts": 0
+        },
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 6,
           "BackoffRate": 2,
+          "MaxDelaySeconds": 60,
           "JitterStrategy": "FULL"
         }
       ],
@@ -203,14 +215,20 @@
             "Retry": [
               {
                 "ErrorEquals": [
-                  "DynamoDB.ProvisionedThroughputExceededException",
-                  "DynamoDB.ThrottlingException",
-                  "DynamoDB.InternalServerError",
-                  "States.Timeout"
+                  "DynamoDB.ConditionalCheckFailedException",
+                  "States.QueryEvaluationError",
+                  "States.DataLimitExceeded"
                 ],
-                "IntervalSeconds": 1,
-                "MaxAttempts": 3,
+                "MaxAttempts": 0
+              },
+              {
+                "ErrorEquals": [
+                  "States.ALL"
+                ],
+                "IntervalSeconds": 2,
+                "MaxAttempts": 6,
                 "BackoffRate": 2,
+                "MaxDelaySeconds": 60,
                 "JitterStrategy": "FULL"
               }
             ],
@@ -274,14 +292,20 @@
             "Retry": [
               {
                 "ErrorEquals": [
-                  "DynamoDB.ProvisionedThroughputExceededException",
-                  "DynamoDB.ThrottlingException",
-                  "DynamoDB.InternalServerError",
-                  "States.Timeout"
+                  "DynamoDB.ConditionalCheckFailedException",
+                  "States.QueryEvaluationError",
+                  "States.DataLimitExceeded"
                 ],
-                "IntervalSeconds": 1,
-                "MaxAttempts": 3,
+                "MaxAttempts": 0
+              },
+              {
+                "ErrorEquals": [
+                  "States.ALL"
+                ],
+                "IntervalSeconds": 2,
+                "MaxAttempts": 6,
                 "BackoffRate": 2,
+                "MaxDelaySeconds": 60,
                 "JitterStrategy": "FULL"
               }
             ],
@@ -468,14 +492,20 @@
               "Retry": [
                 {
                   "ErrorEquals": [
-                    "DynamoDB.ProvisionedThroughputExceededException",
-                    "DynamoDB.ThrottlingException",
-                    "DynamoDB.InternalServerError",
-                    "States.Timeout"
+                    "DynamoDB.ConditionalCheckFailedException",
+                    "States.QueryEvaluationError",
+                    "States.DataLimitExceeded"
                   ],
-                  "IntervalSeconds": 1,
-                  "MaxAttempts": 3,
+                  "MaxAttempts": 0
+                },
+                {
+                  "ErrorEquals": [
+                    "States.ALL"
+                  ],
+                  "IntervalSeconds": 2,
+                  "MaxAttempts": 6,
                   "BackoffRate": 2,
+                  "MaxDelaySeconds": 60,
                   "JitterStrategy": "FULL"
                 }
               ],
