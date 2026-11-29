@@ -13,7 +13,7 @@ Until 1.3.2 whoever deployed a pipeline also wrote IAM. The deploy permissions t
 
 ### 1. Two people, and only one of them writes IAM
 
-The infrastructure engineer installs and updates the platform with `polyris-up` and creates every IAM role. The pipeline author deploys with `polyris-deploy` and holds no IAM write action, apart from the migration grant (§7). The author's workflow stays "write `dag.py`, run `polyris-deploy`"; the infrastructure engineer attaches one managed policy once.
+The infrastructure engineer installs and updates the platform with `polyris-up` and creates every IAM role. The pipeline author deploys with `polyris-deploy` and holds no IAM write action. The author's workflow stays "write `dag.py`, run `polyris-deploy`"; the infrastructure engineer attaches one managed policy once.
 
 ### 2. The deploy policy is a resource of the platform stack
 
@@ -41,17 +41,17 @@ What holds is these denials and checks: a direct step of a pipeline can still wr
 
 The orchestration role denies `sts:AssumeRole` on every role of its account (`StringEqualsIfExists` on `aws:ResourceAccount`, so a request without the key is denied) except the default task role and `role/polyris-tasks/*`. A task's `role=` names a role of another account or a role of the platform's account under that path; a role gets its path when it is created, so only whoever creates IAM roles can put one there. `polyris-validate` (with `account_id`) and `polyris-deploy` (always) refuse any other role of the platform's account (`tests/sdk/test_task_roles.py`).
 
-### 7. The migration grant is time-limited and guarded
+### 7. Pipelines from before 1.4 move once, under the permissions their authors held
 
-For 1.4 only, the deploy policy passes `*-polyris-*-scheduler-role` to `scheduler.amazonaws.com` and may get, list and delete those roles and their inline policies: a pipeline's first redeploy deletes its old scheduler role, and a failed one rolls its schedule back to it. It is safe because `polyris-up` refuses to update while any role of that name is not the form `polyris-deploy` made (path `/`, trusted by the scheduler alone, one inline policy starting its own stack's state machine, no managed policy, held by a `*-polyris-*` stack).
+The deploy policy grants no IAM action. A scheduled pipeline deployed before 1.4 holds its own scheduler role, which its first redeploy on 1.4 deletes, and which a failed redeploy passes back to its schedule. That redeploy runs while its author still holds the deploy permissions of 1.3, which may get, delete and pass `*-polyris-*-scheduler-role`, or under the infrastructure engineer's credentials; the old permissions are detached once every scheduled pipeline is redeployed. Under the deploy policy alone, CloudFormation leaves the old role behind, and a failed redeploy cannot roll its schedule back to it. So 1.4 is the one breaking step: nothing of the move is left for a later release (`test_the_author_holds_no_iam_action_but_passing_two_named_roles`).
 
-Each scheduled pipeline is redeployed on 1.4, before 1.5 removes the grant: every run of `polyris-up` lists the stacks of the platform's pipelines that still hold their own scheduler role, and the `polyris-up` of 1.5 refuses to update while a stack holds `PipelineSchedulerRole`, and names it. The checks are `polyris-up`'s: a `sam deploy` from a checkout skips them, so the move to 1.4 goes through `polyris-up` (from a checkout, `polyris-up --archive`). `test_the_migration_grant_goes_in_1_5` fails from 1.5.0 until both statements go, with the code that serves them: the preflight's scan of scheduler roles and its rules, and the notice of the update into 1.4.
+The checks are `polyris-up`'s: a `sam deploy` from a checkout skips them, so the move to 1.4 goes through `polyris-up` (from a checkout, `polyris-up --archive`).
 
 ### 8. `polyris-up` checks before it changes anything, and never goes below 1.4
 
-Before any upload it refuses a platform below 1.3 (ADR #137, *Migration and upgrade*), a task of a deployed pipeline whose role this platform refuses (§6, read from each pipeline's current spec version), a deployed pipeline whose `dag_id` the platform reserves (named like its state machines, or exporting one of its exports, `platform.reserved_dag_id`), and a planted scheduler role (§7) (`tests/sdk/test_up.py`, `tests/sdk/test_platform.py`). No release below 1.4 replaces 1.4 or newer, whatever the flags (`platform.rolls_back_below_floor`); while a scheduled pipeline imports the export of §4, CloudFormation holds the same line for an older `polyris-up`.
+Before any upload it refuses a platform below 1.3 (ADR #137, *Migration and upgrade*), a task of a deployed pipeline whose role this platform refuses (§6, read from each pipeline's current spec version), a deployed pipeline whose `dag_id` the platform reserves (named like its state machines, or exporting one of its exports, `platform.reserved_dag_id`) (`tests/sdk/test_up.py`, `tests/sdk/test_platform.py`). No release below 1.4 replaces 1.4 or newer, whatever the flags (`platform.rolls_back_below_floor`); while a scheduled pipeline imports the export of §4, CloudFormation holds the same line for an older `polyris-up`.
 
-A new platform's stack name may not contain `-polyris-`, the form of a pipeline's stack. After an update that crosses into 1.4, `polyris-up` prints what the authors need, in order: attach the deploy policy, move to the 1.4 CLI, detach the old policy, run `polyris-up` once more, and redeploy each scheduled pipeline before 1.5 (§7).
+A new platform's stack name may not contain `-polyris-`, the form of a pipeline's stack. After an update that crosses into 1.4, `polyris-up` prints what the authors need, in order: attach the deploy policy next to the old permissions, move to the 1.4 CLI, redeploy each scheduled pipeline, detach the old permissions (§7).
 
 `polyris-down` refuses while a stack imports the export. Every artifact is uploaded on every run, the template under a key nobody can predict, and a change set whose template is not the one uploaded is deleted (`cfn_changeset.verify_change_set_template`); `polyris-deploy` checks its uploaded template the same way.
 
@@ -70,12 +70,11 @@ The registry is one of the rows a pipeline's steps can write: the console's Run,
 The tests check the template and the code; these are AWS's behaviour, checked in a dev account before the 1.4.0 tag:
 
 - the `sts:AssumeRole` deny's `StringEqualsIfExists` on `aws:ResourceAccount`: a same-account role outside `/polyris-tasks/` is denied, one under it and one of another account are assumed;
-- a pipeline's first redeploy on 1.4 deletes its old scheduler role under the deploy policy alone, with no IAM capability, and the IAM actions CloudFormation then calls (`iam:DeleteRole`, `DeleteRolePolicy`, `GetRole`, `ListRolePolicies`, `ListAttachedRolePolicies`, and any other it needs) are the migration grant's;
+- a pipeline's first redeploy on 1.4, under the deploy policy and the permissions of 1.3, deletes its old scheduler role with no IAM capability;
 - `Fn::ImportValue` of the schedule role's export needs no permission of the caller beyond the deploy policy;
 - whether the deploy policy's `logs:PutResourcePolicy` and log-delivery actions can be narrowed from `log-group:*` and `*`;
-- that the scheduler roles of 1.3 carry no `aws:cloudformation:stack-id` tag: `polyris-up` finds the stack that holds one in the region of the state machine its policy starts, and depends on no tag;
 - the deletion of the deploy policy at `polyris-down` while authors' roles hold it, and the installer actions it needs;
-- what `ListImports` answers for an export that does not exist (`polyris-down` of 1.4 on a platform of 1.3): `polyris-down` reads "is not imported by any stack" as no importer, and stops on any other answer; and that `DescribeStackResources` answers `ValidationError` for a role no stack holds;
+- what `ListImports` answers for an export that does not exist (`polyris-down` of 1.4 on a platform of 1.3): `polyris-down` reads "is not imported by any stack" as no importer, and stops on any other answer;
 - that a schedule starts its pipeline with the shared schedule role, under its `aws:SourceAccount` condition;
 - that `bulk_backfill` deploys and runs as written: its `Catch` to a `Pass`, and `NOT contains(counted_partitions, :key)` on a record without the attribute, so a backfill with one failed partition ends `partial` with the right counts;
 - the order in which a failed update rolls back `UiBootstrap` and its function, so a platform rolled back to 1.3 keeps the UI of 1.3.
@@ -92,4 +91,5 @@ The tests check the template and the code; these are AWS's behaviour, checked in
 - **A role per pipeline**, written by `polyris-deploy`: least privilege per pipeline, and an author who writes IAM, which this decision removes. Rejected, as Airflow (MWAA), Dagster and Prefect also run pipelines under one shared role.
 - **A permissions boundary with `iam:CreateRole` for authors:** a boundary policy every author's role must carry and every created role must have; one mistake in the boundary or its condition is an escalation, and each new task type widens it. Rejected for the named roles of §3.
 - **A CloudFormation service role for pipeline stacks:** the stack's rights move from the author to a role CloudFormation assumes, but the author can pass that role to any stack of the name pattern, so the reach stays and the policy is harder to read.
+- **A migration grant for one release:** the deploy policy of 1.4 passing and deleting `*-polyris-*-scheduler-role`, with `polyris-up` refusing while a role of that name was not the one `polyris-deploy` made, and 1.5 removing both. Rejected on 2026-11-29: a second breaking step in 1.5 and some 300 lines of code that served one release, for what the permissions of 1.3 the authors still hold already do.
 - **ABAC on resource tags:** the tasks' resources are the user's own, untagged by polyris, and an author who can tag a resource could grant themselves access.

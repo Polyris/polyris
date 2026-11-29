@@ -2,22 +2,14 @@
 
 The author held `iam:CreateRole`, `PutRolePolicy` and `UpdateAssumeRolePolicy` on `*-polyris-*-scheduler-role`
 and `states:*` on any state machine, and so could make a role with any rights and run it (ADR #142,
-*Context*). The author now holds no IAM write action except the migration grant, which goes in 1.5, and passes
-two named roles, each to its one service.
+*Context*). The author now holds no IAM write action, and passes two named roles, each to its one service. A
+pipeline's own scheduler role from before 1.4 goes at its first redeploy on 1.4, under the deploy permissions of
+1.3 its author still holds (ADR #142 §7).
 """
 from __future__ import annotations
 
-import importlib
 
 from sam_template import load_template
-
-import polyris
-from polyris.platform import SCHEDULER_ROLE_PATTERN, release_series
-
-MIGRATION = ("MigrationPassTheOldSchedulerRoles", "MigrationRemoveTheOldSchedulerRoles")
-# From the constant the preflight scans by: the scan sees exactly the roles the grant may pass and delete
-# (Principle #28, the review of 1.4.0).
-OLD_SCHEDULER_ROLES = {"!Sub": f"arn:aws:iam::${{AWS::AccountId}}:{SCHEDULER_ROLE_PATTERN}"}
 
 
 TEMPLATE = load_template(tagged=True)
@@ -41,14 +33,10 @@ def test_every_sid_is_unique():
     assert len(BY_SID) == len(STATEMENTS)
 
 
-def test_the_author_holds_no_iam_action_but_passing_named_roles_and_the_migration_grant():
+def test_the_author_holds_no_iam_action_but_passing_two_named_roles():
     iam = [s for s in STATEMENTS if s["Effect"] == "Allow" and any(a.startswith("iam:") for a in _actions(s))]
     assert {s["Sid"] for s in iam} == {"PassTheOrchestrationRoleToStepFunctionsOnly",
-                                       "PassTheScheduleRoleToSchedulerOnly", *MIGRATION}
-    removal = BY_SID["MigrationRemoveTheOldSchedulerRoles"]
-    assert set(_actions(removal)) == {"iam:GetRole", "iam:DeleteRole", "iam:DeleteRolePolicy",
-                                      "iam:ListRolePolicies", "iam:ListAttachedRolePolicies"}
-    assert removal["Resource"] == OLD_SCHEDULER_ROLES
+                                       "PassTheScheduleRoleToSchedulerOnly"}
 
 
 def test_each_role_the_author_may_pass_goes_to_one_service():
@@ -61,8 +49,6 @@ def test_each_role_the_author_may_pass_goes_to_one_service():
         "PassTheScheduleRoleToSchedulerOnly": (
             {"!GetAtt": "PipelineScheduleRole.Arn"},
             {"StringEquals": {"iam:PassedToService": "scheduler.amazonaws.com"}}),
-        "MigrationPassTheOldSchedulerRoles": (
-            OLD_SCHEDULER_ROLES, {"StringEquals": {"iam:PassedToService": "scheduler.amazonaws.com"}}),
     }
 
 
@@ -88,50 +74,6 @@ def test_the_author_cannot_change_the_platforms_own_stack():
     writes = {a for a in _actions(BY_SID["PipelineStackManagement"])
               if not a.split(":")[1].startswith(("Describe", "Get", "List"))}
     assert writes == set(_actions(deny))
-
-
-#: The code that serves the move from the scheduler roles of 1.3, which goes with the grant (ADR #142 §7): the
-#: preflight's scan for planted roles, the rules it applies and the list of the stacks still to redeploy, the
-#: notice of the update that crosses into 1.4, with its line that asks for a redeploy before 1.5.
-#: ``platform.SCHEDULER_ROLE_LOGICAL_ID`` stays: 1.5's polyris-up refuses while a stack still holds that resource.
-MIGRATION_CODE = (
-    ("polyris.up", "_foreign_scheduler_roles"), ("polyris.up", "_owning_stack"),
-    ("polyris.up", "_unreachable_region"), ("polyris.up", "_UNREACHABLE_REGION_HINTS"),
-    ("polyris.up", "REGION_CLOSED_CODES"), ("polyris.up", "_document"),
-    ("polyris.up", "_crosses_into_1_4"), ("polyris.up", "_print_deploy_policy_notice"),
-    ("polyris.up", "REDEPLOY_BEFORE_1_5"),
-    ("polyris.platform", "SchedulerRole"), ("polyris.platform", "scheduler_role_problems"),
-    ("polyris.platform", "scheduler_role_region"), ("polyris.platform", "is_scheduler_role"),
-    ("polyris.platform", "_one"), ("polyris.platform", "_only_statement"),
-    ("polyris.platform", "SCHEDULER_ROLE_PATTERN"),
-    ("polyris.platform", "PIPELINE_MACHINE_LOGICAL_ID"), ("polyris.platform", "SCHEDULER_SERVICE"),
-)
-
-
-def _present(module: str, name: str) -> bool:
-    return hasattr(importlib.import_module(module), name)
-
-
-def test_the_migration_grant_goes_in_1_5():
-    """ADR #142 §7: the grant lets the first redeploy of a pipeline from before 1.4 delete its own
-    scheduler role, for one release. From 1.5.0 this fails until both statements and the code that serves
-    them go."""
-    if release_series(polyris.__version__) < (1, 5):
-        return
-    left = sorted(f"{module}.{name}" for module, name in MIGRATION_CODE if _present(module, name))
-    assert not set(MIGRATION) & set(BY_SID) and not left, (
-        "ADR #142 §7: 1.5 removes the deploy policy's migration grant, the code that serves it "
-        f"({', '.join(left) or 'gone'}), its tests and fixture tests/fixtures/scheduler_role_v1_3_2.json, the "
-        "lines of docs/deployment/IAM_PERMISSIONS.md (iam:ListRoles, cloudformation:DescribeStackResources) and "
-        "of docs/how-to/manage-the-platform.md that describe them, and this guard; polyris-up 1.5 refuses while a "
-        "pipeline stack still holds PipelineSchedulerRole")
-
-
-def test_the_guard_reads_the_statements_and_the_code_that_hold_the_grant_today():
-    """So a rename cannot leave the guard checking nothing."""
-    if release_series(polyris.__version__) < (1, 5):
-        assert set(MIGRATION) <= set(BY_SID)
-        assert [f"{m}.{n}" for m, n in MIGRATION_CODE if not _present(m, n)] == []
 
 
 #: What AWS asks of whoever creates or updates a state machine that logs to CloudWatch Logs: Step Functions

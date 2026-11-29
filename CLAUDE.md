@@ -312,7 +312,7 @@ The tags are `polyris:namespace`, `polyris:stage` and `polyris:component` (`plat
 A same-account task starts its work as the default task role. Each call of a work state needs its grant there, `.sync` rules included. `tests/sdk/test_run_task_work_iam.py` holds every work state to that role; a new task type joins it. Same-account EMR tasks failed until 1.4 for lack of `AddJobFlowSteps` (ADR #142 §9).
 
 **57. An author holds no IAM write action, and passes only roles the deploy policy names with their one service**
-Each `iam:PassRole` in `PipelineDeployPolicy` names one role and one `iam:PassedToService`, but the time-limited migration grant's: it passes the old scheduler roles, `*-polyris-*-scheduler-role`, to the scheduler alone, and may delete them. No IAM write action is granted but that grant, whose guard test fails once its release passes (`tests/sdk/test_deploy_policy.py`, ADR #142 §2, §3, §7). The deploy permissions of 1.3.2 let an author create the scheduler role they then passed, with any trust and policy.
+Each `iam:PassRole` in `PipelineDeployPolicy` names one role and one `iam:PassedToService`, and no IAM write action is granted (`tests/sdk/test_deploy_policy.py`, ADR #142 §2, §3, §7). The deploy permissions of 1.3.2 let an author create the scheduler role they then passed, with any trust and policy. A pipeline's own scheduler role from before 1.4 goes at its first redeploy, under the old permissions its author still holds, never under a grant in the new policy: a grant for one release meant a scan for planted roles and a second breaking step.
 
 ---
 

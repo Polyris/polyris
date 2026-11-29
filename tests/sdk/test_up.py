@@ -1216,40 +1216,6 @@ def _pipeline(states: FakeStates, name: str, *, role: str = "same", redeployed: 
     ddb.put_item(TableName=REGISTRY, Item=item)
 
 
-#: The scheduler role of the pipeline ``orders`` of the platform ``acme``/``dev``, as polyris-deploy 1.3.2 rendered
-#: it (``deploy._generate_cfn_template`` at tag ``v1.3.2``, frozen): the form polyris-up must recognise.
-SCHEDULER_ROLE_1_3 = json.loads((Path(__file__).resolve().parents[1] / "fixtures" / "scheduler_role_v1_3_2.json")
-                                .read_text())
-
-
-def _scheduler_role(name: str = "", *, policy: Dict[str, Any] | None = None, attach: str | None = None) -> str:
-    """A role named like a pipeline's scheduler role, as CloudFormation makes it from 1.3.2's template unless
-    changed; its ARN."""
-    iam = boto3.client("iam", region_name=REGION)
-    rendered = SCHEDULER_ROLE_1_3["Properties"]
-    name = name or rendered["RoleName"]
-    arn = iam.create_role(RoleName=name, AssumeRolePolicyDocument=json.dumps(rendered["AssumeRolePolicyDocument"]),
-                          Tags=rendered["Tags"])["Role"]["Arn"]
-    (inline,) = rendered["Policies"]
-    # CloudFormation resolves the Ref to the stack's state machine.
-    start = policy or json.loads(json.dumps(inline["PolicyDocument"]).replace(
-        json.dumps({"Ref": "PipelineStateMachine"}), json.dumps(f"{MACHINES}acme-dev-polyris-orders")))
-    iam.put_role_policy(RoleName=name, PolicyName=inline["PolicyName"], PolicyDocument=json.dumps(start))
-    if attach:
-        admin = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "*", "Resource": "*"}]}
-        policy_arn = iam.create_policy(PolicyName=attach, PolicyDocument=json.dumps(admin))["Policy"]["Arn"]
-        iam.attach_role_policy(RoleName=name, PolicyArn=policy_arn)
-    return arn
-
-
-def _made_by_the_pipeline_stack(cfn: FakeCfn, name: str = "acme-dev-polyris-orders-scheduler-role") -> None:
-    stack = "acme-dev-polyris-orders"
-    cfn.resources[name] = [
-        {"StackName": stack, "LogicalResourceId": "PipelineSchedulerRole", "PhysicalResourceId": name},
-        {"StackName": stack, "LogicalResourceId": "PipelineStateMachine",
-         "PhysicalResourceId": f"{MACHINES}acme-dev-polyris-orders"}]
-
-
 def _err(capsys) -> str:
     captured = capsys.readouterr()
     return captured.out + captured.err
@@ -1348,166 +1314,6 @@ def test_up_skips_a_pipeline_deployed_before_1_3_which_has_no_specs(fake_cfn, pl
     assert "polyris-deploy --select old" in capsys.readouterr().out
 
 
-def test_up_accepts_the_scheduler_role_polyris_deploy_made(fake_cfn, platform_1_3, s3, tmp_path, capsys):
-    _scheduler_role()
-    _made_by_the_pipeline_stack(fake_cfn["cfn"])
-    _pipeline(platform_1_3, "orders")
-    # A pipeline of another platform of the account holds one too: it is that platform's to list.
-    prod, machine = "acme-prod-polyris-orders-scheduler-role", f"{MACHINES}acme-prod-polyris-orders"
-    _scheduler_role(prod, policy={"Version": "2012-10-17", "Statement": [
-        {"Effect": "Allow", "Action": "states:StartExecution", "Resource": machine}]})
-    fake_cfn["cfn"].resources[prod] = [
-        {"StackName": "acme-prod-polyris-orders", "LogicalResourceId": "PipelineSchedulerRole", "PhysicalResourceId": prod},
-        {"StackName": "acme-prod-polyris-orders", "LogicalResourceId": "PipelineStateMachine",
-         "PhysicalResourceId": machine}]
-
-    assert up._run(up.run_up, _up_args(archive=str(_write_archive(tmp_path / "a.zip")))) == 0
-    # Each run lists this platform's pipelines still to redeploy before 1.5 (the reviews of 1.4.0).
-    out = capsys.readouterr().out
-    assert ("1 scheduled pipeline stack(s) still start with their own scheduler role; redeploy each before 1.5: "
-            "acme-dev-polyris-orders") in out
-    assert "acme-prod-polyris-orders" not in out
-
-
-def test_up_looks_for_a_scheduler_roles_stack_in_the_region_of_the_machine_it_starts(
-        fake_cfn, platform_1_3, s3, tmp_path, mocker):
-    """IAM is global, a stack regional: a pipeline of a platform in another region holds its scheduler role there.
-    The stack is looked for in the region of the state machine the role starts; no tag says it."""
-    machine = f"arn:aws:states:us-west-2:{ACCOUNT}:stateMachine:acme-dev-polyris-orders"
-    name = SCHEDULER_ROLE_1_3["Properties"]["RoleName"]
-    _scheduler_role(policy={"Version": "2012-10-17", "Statement": [
-        {"Effect": "Allow", "Action": "states:StartExecution", "Resource": machine}]})
-    fake_cfn["cfn"].resources[name] = [
-        {"StackName": "acme-dev-polyris-orders", "LogicalResourceId": "PipelineSchedulerRole", "PhysicalResourceId": name},
-        {"StackName": "acme-dev-polyris-orders", "LogicalResourceId": "PipelineStateMachine",
-         "PhysicalResourceId": machine}]
-    regions: List[Any] = []
-    routed = boto3.Session.client
-
-    def client(self, service, *a, **kw):
-        if service == "cloudformation":
-            regions.append(kw.get("region_name"))
-        return routed(self, service, *a, **kw)
-
-    mocker.patch.object(boto3.Session, "client", client)
-
-    assert up._run(up.run_up, _up_args(archive=str(_write_archive(tmp_path / "a.zip")))) == 0
-    assert "us-west-2" in regions
-
-
-def test_up_names_a_scheduler_role_whose_region_it_cannot_reach(fake_cfn, platform_1_3, s3, tmp_path, mocker,
-                                                                capsys):
-    """A region that does not exist, or that the account has not opted in to: the refusal names the role and
-    the region, never a bare connection error (the review of 1.4.0)."""
-    from botocore.exceptions import EndpointConnectionError
-
-    machine = f"arn:aws:states:xx-nowhere-1:{ACCOUNT}:stateMachine:acme-dev-polyris-orders"
-    name = SCHEDULER_ROLE_1_3["Properties"]["RoleName"]
-    _scheduler_role(policy={"Version": "2012-10-17", "Statement": [
-        {"Effect": "Allow", "Action": "states:StartExecution", "Resource": machine}]})
-    routed = boto3.Session.client
-
-    def client(self, service, *a, **kw):
-        if service == "cloudformation" and kw.get("region_name") == "xx-nowhere-1":
-            unreachable = mocker.MagicMock()
-            unreachable.describe_stack_resources.side_effect = EndpointConnectionError(
-                endpoint_url="https://cloudformation.xx-nowhere-1.amazonaws.com")
-            return unreachable
-        return routed(self, service, *a, **kw)
-
-    mocker.patch.object(boto3.Session, "client", client)
-
-    assert up._run(up.run_up, _up_args(archive=str(_write_archive(tmp_path / "a.zip")))) == 1
-    err = _err(capsys)
-    assert f"Role {name} starts a state machine in xx-nowhere-1" in err
-    assert "polyris-deploy did not make the role: delete it" in err
-    assert "create_change_set" not in fake_cfn["cfn"].names()
-
-
-@pytest.mark.parametrize("code, unreachable", [
-    ("AccessDenied", True),                     # a policy closes the region
-    ("UnrecognizedClientException", True),      # the account has not opted in to it
-    ("ThrottlingException", False),             # the region answers: an AWS error like any other
-])
-def test_up_tells_a_region_that_refuses_from_one_that_throttles(fake_cfn, platform_1_3, s3, tmp_path, mocker,
-                                                                capsys, code, unreachable):
-    """The review of 1.4.0: an access denied in another region named no region, and a throttle there said
-    the role was planted."""
-    from botocore.exceptions import ClientError
-
-    machine = f"arn:aws:states:eu-south-2:{ACCOUNT}:stateMachine:acme-dev-polyris-orders"
-    name = SCHEDULER_ROLE_1_3["Properties"]["RoleName"]
-    _scheduler_role(policy={"Version": "2012-10-17", "Statement": [
-        {"Effect": "Allow", "Action": "states:StartExecution", "Resource": machine}]})
-    routed = boto3.Session.client
-
-    def client(self, service, *a, **kw):
-        if service == "cloudformation" and kw.get("region_name") == "eu-south-2":
-            refusing = mocker.MagicMock()
-            refusing.describe_stack_resources.side_effect = ClientError(
-                {"Error": {"Code": code, "Message": "refused"}}, "DescribeStackResources")
-            return refusing
-        return routed(self, service, *a, **kw)
-
-    mocker.patch.object(boto3.Session, "client", client)
-
-    assert up._run(up.run_up, _up_args(archive=str(_write_archive(tmp_path / "a.zip")))) == 1
-    err = _err(capsys)
-    assert (f"Role {name} starts a state machine in eu-south-2" in err) is unreachable
-    assert ("delete it" in err) is unreachable and "may not call" not in err
-    if not unreachable:
-        assert code in err
-    assert "create_change_set" not in fake_cfn["cfn"].names()
-
-
-@pytest.mark.parametrize("plant, reason", [
-    (lambda cfn: _scheduler_role(), "no pipeline stack made it"),
-    (lambda cfn: (_scheduler_role(attach="Admin"),
-                  _made_by_the_pipeline_stack(cfn)), "managed policies are attached to it"),
-    (lambda cfn: (_scheduler_role(policy={"Version": "2012-10-17", "Statement": [
-        {"Effect": "Allow", "Action": "*", "Resource": "*"}]}), _made_by_the_pipeline_stack(cfn)),
-     "its inline policies do more than start its pipeline's state machine"),
-])
-def test_up_refuses_a_scheduler_role_that_polyris_deploy_did_not_make(
-        fake_cfn, platform_1_3, s3, tmp_path, capsys, plant, reason):
-    plant(fake_cfn["cfn"])
-
-    assert up._run(up.run_up, _up_args(archive=str(_write_archive(tmp_path / "a.zip")))) == 1
-
-    err = _err(capsys)
-    assert "1 role(s) named like a pipeline's scheduler role are not what polyris-deploy made" in err
-    assert f"arn:aws:iam::{ACCOUNT}:role/acme-dev-polyris-orders-scheduler-role: " in err and reason in err
-    assert "CloudTrail's CreateRole, PutRolePolicy, AttachRolePolicy and UpdateAssumeRolePolicy" in err
-    assert "Delete a role that is not a pipeline's." in err and "rename" not in err   # IAM renames no role
-    assert "create_change_set" not in fake_cfn["cfn"].names()
-
-
-def test_up_checks_the_scheduler_roles_of_a_new_install_too(fake_cfn, s3, tmp_path, capsys):
-    """The new platform's deploy policy may pass such a role as soon as it exists."""
-    _scheduler_role()
-    args = _up_args(namespace="acme", stage="dev", admin_email="", archive=str(_write_archive(tmp_path / "a.zip")))
-
-    assert up._run(up.run_up, args) == 1
-    assert "not what polyris-deploy made" in _err(capsys)
-
-
-def test_a_check_it_may_not_make_stops_polyris_up_with_the_permission(fake_cfn, platform_1_3, s3, tmp_path, capsys,
-                                                                       mocker):
-    real_client = boto3.Session.client
-
-    def client(self, service, *a, **kw):
-        made = real_client(self, service, *a, **kw)
-        if service == "iam":
-            mocker.patch.object(made, "get_paginator", side_effect=ClientError(
-                {"Error": {"Code": "AccessDenied", "Message": "no"}}, "ListRoles"))
-        return made
-
-    mocker.patch.object(boto3.Session, "client", client)
-
-    assert up._run(up.run_up, _up_args(archive=str(_write_archive(tmp_path / "a.zip")))) == 1
-    assert "polyris-up may not call iam:ListRoles on *, which its checks before any change need." in _err(capsys)
-
-
 def test_a_denied_read_of_the_deployed_pipelines_names_every_action_the_read_makes(
         fake_cfn, platform_1_3, s3, tmp_path, capsys, mocker):
     _pipeline(platform_1_3, "orders")
@@ -1581,8 +1387,13 @@ def test_the_update_to_1_4_tells_the_authors_to_take_the_new_deploy_policy(fake_
 
     out = capsys.readouterr().out
     assert (f"⚠ Pipeline authors need the new deploy policy: attach acme-dev-polyris-deploy-policy ({POLICY}) to "
-            "their role or CI role and detach the old one.") in out
-    assert "Order: platform (done) → attach the new policy → authors' CLI 1.4 → detach the old policy" in out
+            "their role or CI role, next to the permissions they hold now.") in out
+    # A scheduled pipeline's first redeploy deletes its own scheduler role, which only the old permissions may do
+    # (ADR #142 §7): they go once every scheduled pipeline is redeployed.
+    assert "Redeploy each scheduled pipeline once with polyris 1.4 while its author still holds the old deploy" in out
+    assert ("Order: platform (done) → attach the new policy → authors' CLI 1.4 → redeploy each scheduled pipeline "
+            "→ detach the old permissions.") in out
+    assert "polyris-up once more" not in out and "1.5" not in out
     assert f"Deploy policy for pipeline authors:  {POLICY}" in out
 
 

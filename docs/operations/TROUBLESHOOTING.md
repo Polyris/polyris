@@ -223,6 +223,14 @@ aws iam simulate-principal-policy --policy-source-arn "arn:aws:iam::123456789012
 
 ---
 
+### A scheduled pipeline's stack is `UPDATE_ROLLBACK_FAILED` on `iam:PassRole`
+
+**Symptoms:** the first deploy on 1.4 of a pipeline scheduled before 1.4 failed, and its rollback stopped on `PipelineSchedule` with `not authorized to perform: iam:PassRole` on `…-scheduler-role`.
+
+**Cause:** the deploy ran under the deploy policy alone, after the old deploy permissions were detached. Only those may pass the pipeline's own scheduler role back to its schedule ([Upgrade to 1.4.0](../how-to/manage-the-platform.md#upgrade-to-140)). **Fix:** with the old permissions attached again, or with the infrastructure engineer's credentials, run `aws cloudformation continue-update-rollback --stack-name <pipeline stack>`, then deploy the pipeline again under the same credentials.
+
+---
+
 ### "role … is in the platform's account"
 
 **Symptoms:** `polyris-validate` or `polyris-deploy` refuses a task:

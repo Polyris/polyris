@@ -33,7 +33,7 @@ From 1.2: upgrade to 1.3 first, with the `polyris-up` of 1.3: follow the guide o
    At its end it prints the deploy policy, and the order of the next steps:
 
    ```text
-   ⚠ Pipeline authors need the new deploy policy: attach acme-dev-polyris-deploy-policy (arn:aws:iam::123456789012:policy/acme-dev-polyris-deploy-policy) to their role or CI role and detach the old one.
+   ⚠ Pipeline authors need the new deploy policy: attach acme-dev-polyris-deploy-policy (arn:aws:iam::123456789012:policy/acme-dev-polyris-deploy-policy) to their role or CI role, next to the permissions they hold now.
    ```
 
 2. **Attach the deploy policy** to every pipeline author's role and to each CI role that deploys pipelines. Keep the policy they hold now attached for the moment, so that no `polyris-deploy` of 1.3 breaks:
@@ -43,9 +43,15 @@ From 1.2: upgrade to 1.3 first, with the `polyris-up` of 1.3: follow the guide o
    ```
 
 3. **Move the authors to polyris 1.4.0:** each author installs it as in step 1, and each CI job pins it.
-4. **Detach the old policy**, the one written for earlier releases, then run `polyris-up` once more: its checks look again for a scheduler role planted meanwhile.
+4. **Redeploy each scheduled pipeline** with polyris 1.4.0, while its author still holds the old policy. The redeploy moves its schedule to the platform's schedule role and deletes the pipeline's own scheduler role, which only the old policy may do. These roles show which pipelines are left:
 
-The pipelines keep running all along. Redeploy each scheduled pipeline before you upgrade to 1.5: its next `polyris-deploy` moves it to the platform's schedule role and deletes its own scheduler role, which only 1.4's deploy policy may do. Each run of `polyris-up` lists the stacks of the platform's pipelines that still start with their own scheduler role, and the `polyris-up` of 1.5 refuses to update while one does. Make the move with `polyris-up`: a `sam deploy` from a checkout skips its checks. A task whose `role=` names a role of the platform's account outside the path `/polyris-tasks/` stops the update until it is fixed ([below](#what-the-checks-may-refuse)).
+   ```bash
+   aws iam list-roles --query "Roles[?ends_with(RoleName, '-scheduler-role')].RoleName" --output text
+   ```
+
+5. **Detach the old policy**, the one written for earlier releases, once that list is empty.
+
+The pipelines keep running all along. A scheduled pipeline redeployed after the old policy is gone leaves its scheduler role behind, and if that redeploy fails, CloudFormation cannot roll its schedule back. Make the move with `polyris-up`: a `sam deploy` from a checkout skips its checks. A task whose `role=` names a role of the platform's account outside the path `/polyris-tasks/` stops the update until it is fixed ([below](#what-the-checks-may-refuse)).
 
 ### What the checks may refuse
 
@@ -55,8 +61,6 @@ The pipelines keep running all along. Redeploy each scheduled pipeline before yo
 |---|---|
 | `… runs v1.2.x, and polyris 1.4.0 upgrades a platform from 1.3 only.` | Upgrade to 1.3 first: install polyris 1.3, run its `polyris-up` (the guide of polyris 1.3, `docs/how-to/upgrade-1.2-to-1.3.md` at tag `v1.3.2`), then run this one |
 | `N task(s) of deployed pipelines run as a role of this account outside /polyris-tasks/, which polyris 1.4.0 refuses:` and a line per task | IAM can't move a role to another path. Create each role again under `/polyris-tasks/` with the same trust and permissions (`polyris-up` prints the `aws iam create-role` command), point the task's `role=` at the new ARN, and redeploy the pipeline with the `polyris-deploy` of the platform's version (1.3), since `polyris-deploy` 1.4 deploys a scheduled pipeline only to a platform of 1.4 ([give-a-task-a-role-of-its-own.md](give-a-task-a-role-of-its-own.md)) |
-| `N role(s) named like a pipeline's scheduler role are not what polyris-deploy made:` and each role with what is wrong | 1.4's deploy policy may pass and delete the roles named `*-polyris-*-scheduler-role`, so the update waits until each one is the role `polyris-deploy` made. Review each: CloudTrail's `CreateRole`, `PutRolePolicy`, `AttachRolePolicy` and `UpdateAssumeRolePolicy` events name who made or changed it. Delete a role that is not a pipeline's |
-| `Role <name> starts a state machine in <region>, and polyris-up could not look there for the stack that holds it, so it cannot tell that polyris-deploy made it: …` | If a pipeline of the platform runs in that region, let `polyris-up` reach it (opt the account in to the region, or grant `cloudformation:DescribeStackResources` there). If none does, `polyris-deploy` did not make the role: delete it |
 | `polyris-up may not call <action> on <resource>, which its checks before any change need.` | Grant the action to the role that runs `polyris-up` ([IAM_PERMISSIONS.md](../deployment/IAM_PERMISSIONS.md#the-checks-before-any-change)) |
 | `N deployed pipeline(s) have a dag_id that polyris 1.4.0 reserves for the platform:` and a line per pipeline | A platform of 1.4 starts no pipeline named like one of its state machines, and its update fails on a pipeline that exports `<namespace>-<stage>-polyris-schedule-role-arn`, its own export. Destroy the pipeline with `polyris-deploy --destroy` and deploy it under another `dag_id` |
 | `Could not read the task specs of pipeline <name>: …` | Redeploy that pipeline |

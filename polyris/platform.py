@@ -14,10 +14,9 @@ Everything here is pure (no AWS calls), so it sits under the coverage floor.
 from __future__ import annotations
 
 import copy
-import fnmatch
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 # ── Release archive contract ─────────────────────────────────────────────────
 
@@ -631,95 +630,3 @@ def new_platform_name_errors(stack_name: str) -> List[str]:
         return [f"A platform stack may not be named {stack_name!r}: a name containing {PIPELINE_INFIX!r} is the "
                 f"form of a pipeline's stack, which the authors' deploy policy may change."]
     return []
-
-
-# ── The scheduler roles that the pipelines of 1.3 made (ADR #142 §7, §8) ──
-#
-# Until 1.4 each scheduled pipeline's stack made its own scheduler role. The deploy policy of 1.4 may pass and
-# delete such roles for one release, so that a pipeline's first redeploy removes its old role, and polyris-up
-# refuses while any role of that name is not exactly what polyris-deploy made: one planted there would be passed.
-
-#: The roles the migration grant covers, as the deploy policy names them (``*`` matches a path too).
-SCHEDULER_ROLE_PATTERN = "role/*-polyris-*-scheduler-role"
-#: The logical ids of the scheduler role and of the state machine it starts in a pipeline stack of 1.3.
-SCHEDULER_ROLE_LOGICAL_ID = "PipelineSchedulerRole"
-PIPELINE_MACHINE_LOGICAL_ID = "PipelineStateMachine"
-#: The service a scheduler role is passed to and trusts.
-SCHEDULER_SERVICE = "scheduler.amazonaws.com"
-
-
-def is_scheduler_role(arn: str) -> bool:
-    """Whether an IAM role's ARN is one the migration grant covers."""
-    return fnmatch.fnmatchcase(arn.split(":", 5)[-1], SCHEDULER_ROLE_PATTERN)
-
-
-@dataclass(frozen=True)
-class SchedulerRole:
-    """What polyris-up read of a role named like a pipeline's scheduler role."""
-
-    arn: str
-    path: str
-    #: Its trust policy, and its inline policies by name, as documents.
-    trust: Any
-    inline: Mapping[str, Any]
-    #: The ARNs of the managed policies attached to it.
-    attached: Sequence[str]
-    #: The stack that holds it, and its logical id there; None when no stack holds it.
-    stack: Optional[str] = None
-    logical_id: Optional[str] = None
-    #: The ARN of that stack's pipeline state machine; None when it has none.
-    machine: Optional[str] = None
-
-
-def _one(value: Any) -> Any:
-    """A policy's value that may be one string or a list of one."""
-    return value[0] if isinstance(value, list) and len(value) == 1 else value
-
-
-def _only_statement(document: Any, keys: Iterable[str]) -> Optional[Mapping[str, Any]]:
-    """The one statement of a policy document, if it has exactly one and it holds only ``keys`` (and a Sid)."""
-    statements = document.get("Statement") if isinstance(document, Mapping) else None
-    statements = [statements] if isinstance(statements, Mapping) else statements
-    if not isinstance(statements, list) or len(statements) != 1 or not isinstance(statements[0], Mapping):
-        return None
-    statement = statements[0]
-    if not set(statement) <= {"Sid", *keys} or statement.get("Effect") != "Allow":
-        return None
-    return statement
-
-
-def scheduler_role_region(inline: Mapping[str, Any]) -> Optional[str]:
-    """The region of the state machine that a scheduler role's one inline policy starts, or None."""
-    if len(inline) != 1:
-        return None
-    statement = _only_statement(next(iter(inline.values())), ("Effect", "Action", "Resource"))
-    resource = _one(statement.get("Resource")) if statement else None
-    parts = resource.split(":") if isinstance(resource, str) else []
-    return parts[3] if len(parts) > 3 and parts[0] == "arn" and parts[2] == "states" and parts[3] else None
-
-
-def scheduler_role_problems(role: SchedulerRole) -> List[str]:
-    """How a role named like a pipeline's scheduler role differs from what polyris-deploy made (empty = no way).
-
-    polyris-deploy made it in a ``*-polyris-*`` pipeline stack, at the path ``/``, trusted by the scheduler
-    alone, with one inline policy that starts that stack's state machine and nothing else, and with no managed
-    policy.
-    """
-    problems: List[str] = []
-    if (not role.stack or not fnmatch.fnmatchcase(role.stack, f"*{PIPELINE_INFIX}*")
-            or role.logical_id != SCHEDULER_ROLE_LOGICAL_ID):
-        problems.append("no pipeline stack made it")
-    if role.path != "/":
-        problems.append(f"its path is {role.path}")
-    trust = _only_statement(role.trust, ("Effect", "Principal", "Action"))
-    principal = trust.get("Principal") if trust else None
-    if not (trust and isinstance(principal, Mapping) and set(principal) == {"Service"}
-            and _one(principal["Service"]) == SCHEDULER_SERVICE and _one(trust.get("Action")) == "sts:AssumeRole"):
-        problems.append("it trusts more than the scheduler")
-    if role.attached:
-        problems.append(f"managed policies are attached to it ({', '.join(sorted(role.attached))})")
-    starts = [_only_statement(document, ("Effect", "Action", "Resource")) for document in role.inline.values()]
-    if not (len(starts) == 1 and starts[0] is not None and _one(starts[0].get("Action")) == "states:StartExecution"
-            and role.machine and _one(starts[0].get("Resource")) == role.machine):
-        problems.append("its inline policies do more than start its pipeline's state machine")
-    return problems

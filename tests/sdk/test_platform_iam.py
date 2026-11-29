@@ -53,8 +53,9 @@ def test_the_schedule_role_starts_pipelines_and_does_nothing_else():
         "!Sub": "arn:aws:states:${AWS::Region}:${AWS::AccountId}:stateMachine:*-polyris-*"})]
 
 
-def test_the_schedule_roles_name_fits_iam_and_stays_out_of_the_migration_grant():
-    """The migration grant reaches `*-polyris-*-scheduler-role`; the shared role must stay out of its reach."""
+def test_the_schedule_roles_name_fits_iam_and_stays_out_of_the_old_permissions():
+    """The deploy permissions of 1.3, which authors hold until each scheduled pipeline is redeployed (ADR #142 §7),
+    may delete and pass `*-polyris-*-scheduler-role`; the shared role must stay out of their reach."""
     name = RESOURCES["PipelineScheduleRole"]["Properties"]["RoleName"]["!Sub"]
     assert name == "${Namespace}-${Stage}-polyris-schedule-role"
     assert not name.endswith("-scheduler-role")

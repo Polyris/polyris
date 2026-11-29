@@ -33,10 +33,10 @@ import urllib.parse
 import urllib.request
 import uuid
 import zipfile
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Set, Tuple
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError, NoCredentialsError, ProfileNotFound
@@ -56,7 +56,6 @@ from .platform import (
     OUTPUT_REGISTRY_TABLE,
     OUTPUT_SPECS_TABLE,
     OUTPUT_TEST_SFN_ARN,
-    PIPELINE_MACHINE_LOGICAL_ID,
     TASK_ROLE_PATH,
     PARAM_ADMIN_EMAIL,
     PARAM_ARTIFACTS_BUCKET,
@@ -68,7 +67,6 @@ from .platform import (
     DEAD_STACK_STATUSES,
     AmbiguousPlatformStack,
     Manifest,
-    SchedulerRole,
     artifact_key,
     artifacts_bucket_name,
     default_stack_name,
@@ -76,7 +74,6 @@ from .platform import (
     is_downgrade,
     is_platform_shaped,
     is_platform_stack,
-    is_scheduler_role,
     new_platform_name_errors,
     outputs_of,
     parameters_of,
@@ -94,8 +91,6 @@ from .platform import (
     rewrite_template,
     rolls_back_below_floor,
     schedule_role_export,
-    scheduler_role_problems,
-    scheduler_role_region,
     select_platform_stack,
     ui_prefix,
     upgrades,
@@ -646,7 +641,7 @@ def run_up(args: argparse.Namespace) -> None:
         )
 
     _header("Checks")
-    preflight(session, existing, region=region, account=account, installing=manifest.version)
+    preflight(session, existing, account=account, installing=manifest.version)
 
     bucket = artifacts_bucket_name(account, region)
     ensure_artifacts_bucket(s3, bucket, region=region, owner=account)
@@ -736,11 +731,12 @@ def _crosses_into_1_4(deployed: Optional[str], installing: str) -> bool:
     return new is not None and new >= NO_ROLLBACK_BELOW and (old is None or old < NO_ROLLBACK_BELOW)
 
 
-#: The migration line of the notice: 1.5 removes the grant that lets a redeploy delete a pipeline's old
-#: scheduler role (ADR #142 §7), so every scheduled pipeline is redeployed on 1.4.
-REDEPLOY_BEFORE_1_5 = ("   Running pipelines keep running. Redeploy each scheduled pipeline before 1.5: its next "
-                       "polyris-deploy moves its schedule to the shared schedule role and deletes its old scheduler "
-                       "role, which 1.5 can no longer do.")
+#: The migration line of the notice (ADR #142 §7): a scheduled pipeline's first redeploy on 1.4 deletes its own
+#: scheduler role, which the deploy permissions of 1.3 may do and the deploy policy may not.
+REDEPLOY_SCHEDULED = ("   Running pipelines keep running. Redeploy each scheduled pipeline once with polyris 1.4 while "
+                      "its author still holds the old deploy permissions: the redeploy moves its schedule to the "
+                      "shared schedule role and deletes its own scheduler role, which only the old permissions may "
+                      "do. The roles still to go: ")
 
 
 def _print_deploy_policy_notice(stack: Dict[str, Any]) -> None:
@@ -748,10 +744,11 @@ def _print_deploy_policy_notice(stack: Dict[str, Any]) -> None:
     arn = outputs_of(stack).get(OUTPUT_DEPLOY_POLICY, "")
     name = arn.rsplit("/", 1)[-1] if arn else "the platform's deploy policy"
     print(_c(f"\n⚠ Pipeline authors need the new deploy policy: attach {name} ({arn or 'see the stack outputs'}) to "
-             "their role or CI role and detach the old one.", YELLOW))
-    print(REDEPLOY_BEFORE_1_5)
-    print("   Order: platform (done) → attach the new policy → authors' CLI 1.4 → detach the old policy → run "
-          "polyris-up once more (its preflight checks again that no scheduler role was planted meanwhile).")
+             "their role or CI role, next to the permissions they hold now.", YELLOW))
+    print(REDEPLOY_SCHEDULED + _c("aws iam list-roles --query \"Roles[?ends_with(RoleName, '-scheduler-role')]"
+                                  ".RoleName\" --output text", CYAN))
+    print("   Order: platform (done) → attach the new policy → authors' CLI 1.4 → redeploy each scheduled pipeline "
+          "→ detach the old permissions.")
 
 
 # ── The checks before any change (ADR #142 §8) ───────────────────────
@@ -774,17 +771,13 @@ def _permission(action: str, resource: str) -> Iterator[None]:
                       "it again.") from e
 
 
-def preflight(session: boto3.Session, existing: Optional[Dict[str, Any]], *, region: str, account: str,
+def preflight(session: boto3.Session, existing: Optional[Dict[str, Any]], *, account: str,
               installing: str) -> None:
     """Refuse, with the list to fix, what 1.4 must not take over (ADR #142 §8); changes nothing.
 
-    - On an existing platform, a deployed pipeline whose ``dag_id`` the platform reserves, and a task of
-      a deployed pipeline whose ``role=`` is a role of this account outside ``/polyris-tasks/`` (ADR #142
-      §6), read from each pipeline's current spec version.
-    - In the account, a role named like a pipeline's scheduler role that is not exactly what
-      polyris-deploy made: the authors' deploy policy may pass and delete such roles for one release.
-
-    It lists the stacks of this platform's pipelines that still hold their own scheduler role.
+    On an existing platform: a deployed pipeline whose ``dag_id`` the platform reserves, and a task of a
+    deployed pipeline whose ``role=`` is a role of this account outside ``/polyris-tasks/`` (ADR #142 §6),
+    read from each pipeline's current spec version.
     """
     problems: List[str] = []
     hints: List[str] = []
@@ -813,24 +806,10 @@ def preflight(session: boto3.Session, existing: Optional[Dict[str, Any]], *, reg
                 + (f"redeploy the pipeline with polyris-deploy {deployed or '1.3'}, the platform's version: "
                    f"polyris-deploy {installing} deploys a scheduled pipeline only to a platform of 1.4 or newer."
                    if _crosses_into_1_4(deployed, installing) else "redeploy the pipeline."))
-    planted, held = _foreign_scheduler_roles(session, region=region)
-    if planted:
-        problems.append(f"{len(planted)} role(s) named like a pipeline's scheduler role are not what polyris-deploy "
-                        "made:")
-        problems.extend(f"  {arn}: {'; '.join(reasons)}" for arn, reasons in planted)
-        hints.append("The authors' deploy policy may pass and delete such roles for one release, so polyris-up "
-                     "refuses while one is left. Review each: CloudTrail's CreateRole, PutRolePolicy, "
-                     "AttachRolePolicy and UpdateAssumeRolePolicy events name who made or changed it. Delete a "
-                     "role that is not a pipeline's.")
     if problems:
         raise UpError("Nothing was changed: the checks before the update found what to fix first.",
                       *problems, *hints, "Then run polyris-up again.")
-    print("   no task runs as a role it may not, and no scheduler role was planted")
-    registered = {pipeline.sfn_arn for pipeline in pipelines if pipeline.sfn_arn}
-    to_redeploy = [stack for stack, machine in held if machine in registered]
-    if to_redeploy:
-        print(_c(f"   {len(to_redeploy)} scheduled pipeline stack(s) still start with their own scheduler role; "
-                 f"redeploy each before 1.5: {', '.join(to_redeploy)}", YELLOW))
+    print("   no deployed pipeline has a reserved dag_id, and no task runs as a role it may not")
 
 
 def _platform_pipelines(session: boto3.Session, existing: Dict[str, Any]) -> List["DeployedPipeline"]:
@@ -869,96 +848,6 @@ def _refused_task_roles(session: boto3.Session, existing: Dict[str, Any], pipeli
             if isinstance(role, str) and refused_task_role(role, account=account, default_task_role=default_role):
                 refused.append((pipeline.name, task_id, role))
     return refused
-
-
-def _document(value: Any) -> Any:
-    """A policy document as IAM returns it: boto3 decodes it, a raw answer is URL-encoded JSON (Principle #37)."""
-    if isinstance(value, str):
-        try:
-            return json.loads(urllib.parse.unquote(value))
-        except ValueError as e:
-            raise UpError(f"IAM returned a policy document polyris-up cannot read: {e}")
-    return value
-
-
-def _foreign_scheduler_roles(session: boto3.Session, *,
-                             region: str) -> Tuple[List[Tuple[str, List[str]]], List[Tuple[str, str]]]:
-    """(ARN, what is wrong) of every role named like a pipeline's scheduler role that polyris-deploy did not make,
-    and (stack, state machine) of each pipeline stack that holds one it made: a redeploy has not moved those
-    to the schedule role yet. IAM is global, so both span the account."""
-    iam = session.client("iam")
-    found: List[Tuple[str, List[str]]] = []
-    held: List[Tuple[str, str]] = []
-    with _permission("iam:ListRoles", "*"):
-        roles = [role for page in iam.get_paginator("list_roles").paginate() for role in page.get("Roles", [])
-                 if is_scheduler_role(str(role.get("Arn", "")))]
-    for role in roles:
-        name, arn = str(role["RoleName"]), str(role["Arn"])
-        with _permission("iam:GetRole, ListRolePolicies, GetRolePolicy, ListAttachedRolePolicies", arn):
-            described = iam.get_role(RoleName=name)["Role"]
-            inline = {policy: _document(iam.get_role_policy(RoleName=name, PolicyName=policy)["PolicyDocument"])
-                      for page in iam.get_paginator("list_role_policies").paginate(RoleName=name)
-                      for policy in page.get("PolicyNames", [])}
-            attached = [str(policy.get("PolicyArn", ""))
-                        for page in iam.get_paginator("list_attached_role_policies").paginate(RoleName=name)
-                        for policy in page.get("AttachedPolicies", [])]
-        stack, logical_id, machine = _owning_stack(session, name, inline, region=region)
-        problems = scheduler_role_problems(SchedulerRole(
-            arn=arn, path=str(described.get("Path", "")), trust=_document(described.get("AssumeRolePolicyDocument")),
-            inline=inline, attached=attached, stack=stack, logical_id=logical_id, machine=machine))
-        if problems:
-            found.append((arn, problems))
-        elif stack and machine:
-            held.append((stack, machine))
-    return found, sorted(held)
-
-
-#: What a region answers a call it will not serve: one the account has not opted in to rejects the token.
-REGION_CLOSED_CODES = frozenset({"UnrecognizedClientException", "InvalidClientTokenId", "OptInRequired"})
-
-_UNREACHABLE_REGION_HINTS = (
-    "If the platform runs a pipeline in that region, let polyris-up reach it and run polyris-up again.",
-    "If no pipeline of yours runs there, polyris-deploy did not make the role: delete it, then run polyris-up again.")
-
-
-def _unreachable_region(role: str, region: str, error: Exception) -> str:
-    return (f"Role {role} starts a state machine in {region}, and polyris-up could not look there for the stack "
-            f"that holds it, so it cannot tell that polyris-deploy made it: {error}")
-
-
-def _owning_stack(session: boto3.Session, name: str, inline: Mapping[str, Any], *,
-                  region: str) -> Tuple[Optional[str], Optional[str], Optional[str]]:
-    """(stack name, the role's logical id there, the stack's pipeline state machine) of the stack that holds the
-    role; Nones when no stack holds it.
-
-    IAM is global, a pipeline stack regional: the stack is looked for in the region of the state machine the
-    role's inline policy starts (a pipeline of a platform in another region), else in ``region``. The region is
-    only where to look; CloudFormation's answer is what counts, so a planted policy that names another region
-    finds no stack there that holds the role.
-    """
-    named = scheduler_role_region(inline)
-    elsewhere = named if named is not None and named != region else None   # another region's name
-    try:
-        cfn = session.client("cloudformation", region_name=named or region)
-        with _permission("cloudformation:DescribeStackResources", name) if not elsewhere else nullcontext():
-            resources = cfn.describe_stack_resources(PhysicalResourceId=name).get("StackResources", [])
-    except ClientError as e:
-        if error_code(e) == "ValidationError":
-            return None, None, None     # "Stack for <name> does not exist": no stack holds the role
-        # Another region refuses the call when the account has not opted in to it (an unrecognized
-        # token) or a policy closes it; a throttle or a 5xx there is an AWS error like any other.
-        if elsewhere and error_code(e) in ACCESS_DENIED_CODES | REGION_CLOSED_CODES:
-            raise UpError(_unreachable_region(name, elsewhere, e), *_UNREACHABLE_REGION_HINTS) from e
-        raise
-    except BotoCoreError as e:
-        # A region that does not exist cannot be reached.
-        if not elsewhere:
-            raise
-        raise UpError(_unreachable_region(name, elsewhere, e), *_UNREACHABLE_REGION_HINTS) from e
-    own: Mapping[str, Any] = next((r for r in resources if r.get("PhysicalResourceId") == name), {})
-    machine = next((str(r.get("PhysicalResourceId", "")) for r in resources
-                    if r.get("LogicalResourceId") == PIPELINE_MACHINE_LOGICAL_ID), None)
-    return own.get("StackName"), own.get("LogicalResourceId"), machine
 
 
 def _after_update(session: boto3.Session, cfn, stack_name: str, *, flags: str) -> bool:

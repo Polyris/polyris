@@ -2842,8 +2842,8 @@ Resources:
                   - "output#*"
 
   # The policy a pipeline author's role or CI role holds for polyris-deploy (ADR #142 §2):
-  # the infrastructure engineer attaches it once. No IAM write action but the migration grant
-  # below; each role it may pass is named with the one service it goes to. Never change its
+  # the infrastructure engineer attaches it once. No IAM write action; each role it may pass
+  # is named with the one service it goes to (ADR #142 §3, §7). Never change its
   # name or Description: CloudFormation would replace it (Principle #33).
   PipelineDeployPolicy:
     Type: AWS::IAM::ManagedPolicy
@@ -2949,27 +2949,6 @@ Resources:
             Condition:
               StringEquals:
                 iam:PassedToService: scheduler.amazonaws.com
-          # The migration grant, for 1.4 only (ADR #142 §7): a pipeline deployed before 1.4
-          # has a scheduler role of its own, which its first redeploy deletes, and which a failed
-          # redeploy passes back to its schedule. polyris-up refuses to install 1.4 unless every
-          # such role is the form polyris-deploy generated. tests/sdk/test_deploy_policy.py fails
-          # from 1.5.0 until both statements go.
-          - Sid: MigrationPassTheOldSchedulerRoles
-            Effect: Allow
-            Action: iam:PassRole
-            Resource: !Sub "arn:aws:iam::${AWS::AccountId}:role/*-polyris-*-scheduler-role"
-            Condition:
-              StringEquals:
-                iam:PassedToService: scheduler.amazonaws.com
-          - Sid: MigrationRemoveTheOldSchedulerRoles
-            Effect: Allow
-            Action:
-              - iam:GetRole
-              - iam:DeleteRole
-              - iam:DeleteRolePolicy
-              - iam:ListRolePolicies
-              - iam:ListAttachedRolePolicies
-            Resource: !Sub "arn:aws:iam::${AWS::AccountId}:role/*-polyris-*-scheduler-role"
           - Sid: PipelineRegistryStamp
             Effect: Allow
             Action:

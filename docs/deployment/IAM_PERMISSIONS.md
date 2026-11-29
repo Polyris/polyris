@@ -7,7 +7,7 @@ Two people hold the permissions, and only the first one changes IAM:
 | Person | Runs | Holds | IAM |
 |---|---|---|---|
 | **Infrastructure engineer** | `polyris-up`, `polyris-down` | The installer's permissions ([Install](#install--polyris-up-or-a-from-source-sam-deploy)) | Creates every IAM role: the platform's (through its stack), and the roles a task may name in `role=` ([give-a-task-a-role-of-its-own.md](../how-to/give-a-task-a-role-of-its-own.md)). Attaches the deploy policy to the pipeline authors' roles |
-| **Pipeline author** | `polyris-deploy`, `polyris-destroy`, `polyris-validate` | The platform's deploy policy ([Deploy](#deploy--per-pipeline-polyris-deploy)) | None: no IAM write action, apart from the 1.4 migration grant on the old scheduler roles |
+| **Pipeline author** | `polyris-deploy`, `polyris-destroy`, `polyris-validate` | The platform's deploy policy ([Deploy](#deploy--per-pipeline-polyris-deploy)) | None: no IAM write action |
 
 Distinct from the **runtime task role** (`${Namespace}-${Stage}-polyris-default-task-role`) that pipelines assume to talk to Glue, Athena, ECS, Batch, and S3 — that role is created by polyris itself during install and documented in [DATA_PASSING.md](../features/DATA_PASSING.md#iam). This doc covers the *operator* permissions to run the polyris tooling, not the *task* permissions polyris configures on your behalf.
 
@@ -75,12 +75,10 @@ Scope all `Resource` fields to your polyris stack's namespace where the service 
 
 ### The checks before any change
 
-`polyris-up` updates a platform from 1.3 or newer; a platform on 1.2 upgrades to 1.3 first with the `polyris-up` of 1.3 (the guide of polyris 1.3, `docs/how-to/upgrade-1.2-to-1.3.md` at tag `v1.3.2`). Before it uploads or changes anything, it checks the account ([what the checks may refuse](../how-to/manage-the-platform.md#what-the-checks-may-refuse)). It reads the roles that the deployed pipelines' tasks name in `role=`, and every role named like a pipeline's old scheduler role. The two managed policies above cover these reads; a least-privilege installer role needs these actions beside the ones listed above:
+`polyris-up` updates a platform from 1.3 or newer; a platform on 1.2 upgrades to 1.3 first with the `polyris-up` of 1.3 (the guide of polyris 1.3, `docs/how-to/upgrade-1.2-to-1.3.md` at tag `v1.3.2`). Before it uploads or changes anything, it checks the account ([what the checks may refuse](../how-to/manage-the-platform.md#what-the-checks-may-refuse)). It reads the roles that the deployed pipelines' tasks name in `role=`. The two managed policies above cover these reads; a least-privilege installer role needs these actions beside the ones listed above:
 
 | AWS service | Actions | Resource | Why |
 |-------------|---------|----------|-----|
-| `iam` | `ListRoles` | `*` | Finds the roles named `*-polyris-*-scheduler-role`; `GetRole`, `ListRolePolicies`, `GetRolePolicy` and `ListAttachedRolePolicies` (in the list above) read each one |
-| `cloudformation` | `DescribeStackResources` | `*` | Finds the stack that made each such role |
 | `cloudformation` | `ListImports` | `*` | `polyris-down` refuses while a pipeline imports the platform's schedule role |
 | `dynamodb` | `Query`, `BatchGetItem` | The `pipeline-specs` table | Reads each deployed pipeline's current task specs |
 | `iam` | `DetachUserPolicy`, `DetachGroupPolicy`, `DetachRolePolicy` | The deploy policy | `polyris-down` deletes the deploy policy while authors' users, groups or roles may still hold it, and CloudFormation may need these to delete it |
@@ -120,7 +118,7 @@ The platform updates the policy with itself: a new release that needs another ac
 | Schedules | `default/*-polyris-*-schedule` |
 | `iam:PassRole` | Two roles, each to one service: the orchestration role to Step Functions, the schedule role to EventBridge Scheduler |
 
-It allows no IAM write action but one, for 1.4 only: a pipeline deployed before 1.4 has a scheduler role of its own, and its first redeploy on 1.4 deletes that role (`iam:DeleteRole`, `DeleteRolePolicy`, `GetRole`, `ListRolePolicies`, `ListAttachedRolePolicies` on `*-polyris-*-scheduler-role`). A redeploy that fails rolls its schedule back to that role, so the policy may also pass those roles to EventBridge Scheduler. `polyris-up` refuses to install 1.4 unless every role of that name is the one `polyris-deploy` made, and the grant goes in 1.5.
+It allows no IAM write action. A pipeline deployed before 1.4 has a scheduler role of its own, which its first redeploy on 1.4 deletes, and which a failed redeploy passes back to its schedule. Run that redeploy while its author still holds the deploy permissions of 1.3, which may do both, and detach them once every scheduled pipeline is redeployed ([Upgrade to 1.4.0](../how-to/manage-the-platform.md#upgrade-to-140)).
 
 Not in the policy: the reads of the pre-deploy resource check beyond `DescribeStateMachine` (`lambda:GetFunction`, `glue:GetJob`, `ecs:DescribeClusters`, `ecs:DescribeTaskDefinition`, `batch:DescribeJobQueues`, `batch:DescribeJobDefinitions`, `athena:GetWorkGroup`). Without them the check warns that it could not verify a resource and the deploy goes on; add them to the author's role for a full check.
 
