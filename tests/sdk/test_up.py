@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import io
 import json
+import re
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -937,8 +938,12 @@ def test_session_reads_aws_region(aws, monkeypatch):
 
 
 def test_up_refuses_to_roll_back_a_newer_platform(fake_cfn, s3, tmp_path, capsys):
+    """The newer platform is newer than this polyris, whatever its version: a literal was newer than 1.3.2
+    and older than 1.4.0, and the test failed on main once the release had raised the version."""
+    major, minor, patch = (int(part) for part in re.match(r"(\d+)\.(\d+)\.(\d+)", __version__).groups())
+    newer = f"{major}.{minor}.{patch + 1}"
     fake_cfn["cfn"] = FakeCfn([_platform("acme-dev", StackStatus="UPDATE_COMPLETE", Parameters=[],
-                                         Description="Polyris platform v1.3.99", Outputs=ROWS_OUTPUTS)])
+                                         Description=f"Polyris platform v{newer}", Outputs=ROWS_OUTPUTS)])
     archive = str(_write_archive(tmp_path / "a.zip"))
 
     assert up._run(up.run_up, _up_args(archive=archive)) == 1
