@@ -6,6 +6,7 @@ import io
 import json
 import re
 import urllib.error
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -329,7 +330,8 @@ def test_the_install_day_is_the_stacks_creation_day_in_utc():
 
 def test_the_notice_says_what_where_why_how_to_turn_it_off_and_links_the_page():
     text = "\n".join(telemetry.notice())
-    for part in ("once a day", "d2tfr3fn9jh9ai.cloudfront.net", "Why:", "polyris-up --telemetry disable",
+    host = str(urllib.parse.urlparse(telemetry.RECEIVER_URL).hostname)     # where it goes: whatever the release sets
+    for part in ("once a day", host, "Why:", "polyris-up --telemetry disable",
                  "DO_NOT_TRACK=1", "Settings → Telemetry", telemetry.LINK):
         assert part in text
     assert "`" not in text      # plain terminal text (polyris/CLAUDE.md, CLI color output)
