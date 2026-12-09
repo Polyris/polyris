@@ -44,6 +44,7 @@ Start with the [README](../README.md): what polyris is, how to install it, and [
 |----------|-------------|
 | [CLI.md](reference/CLI.md) | Every command and its options |
 | [CONFIGURATION.md](reference/CONFIGURATION.md) | `config.py`: stages, namespaces, roles |
+| [TELEMETRY.md](reference/TELEMETRY.md) | What the daily ping sends, when, and how to turn it off |
 | [GLOSSARY.md](../GLOSSARY.md) | The terms these docs use |
 
 ## Deployment

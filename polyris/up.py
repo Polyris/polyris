@@ -14,8 +14,13 @@ Before step 4, while nothing has changed, it checks the platform
 (``preflight``, ADR #142 §8): it refuses a platform below 1.3, a rollback
 below 1.4, a deployed pipeline whose ``dag_id`` the platform reserves, and a
 task of a deployed pipeline whose role is a role of this account outside
-``/polyris-tasks/``. The template it deploys is checked against what it
-uploaded (ADR #142 §8).
+``/polyris-tasks/``, and it checks that it may write the telemetry setting.
+The template it deploys is checked against what it uploaded (ADR #142 §8).
+
+After the deploy it writes the telemetry setting (ADR #143 §4): the one
+``--telemetry`` names, or ``disable`` under ``DO_NOT_TRACK=1``; without either
+it writes ``enable`` only into a platform that has no setting yet, and prints
+the notice when it first turns telemetry on.
 
 It runs from any directory and writes nothing there. The pure logic lives in
 ``polyris/platform.py``; this module is the AWS and terminal side.
@@ -35,16 +40,17 @@ import uuid
 import zipfile
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Set, Tuple
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError, NoCredentialsError, ProfileNotFound
 
-from . import __version__
+from . import __version__, telemetry
 from ._ansi import BOLD, BOLD_GREEN, CYAN, RED, YELLOW, colorize_parser
 from ._ansi import c as _c
-from .constants import ACCESS_DENIED_CODES
+from .constants import ACCESS_DENIED_CODES, TelemetrySetting
 from .coordination import spec_store, task_spec
 from .coordination.task_spec import K as SpecKey
 from .platform import (
@@ -56,6 +62,7 @@ from .platform import (
     OUTPUT_REGISTRY_TABLE,
     OUTPUT_SPECS_TABLE,
     OUTPUT_TEST_SFN_ARN,
+    OUTPUT_TOKENS_TABLE,
     TASK_ROLE_PATH,
     PARAM_ADMIN_EMAIL,
     PARAM_ARTIFACTS_BUCKET,
@@ -684,6 +691,7 @@ def run_up(args: argparse.Namespace) -> None:
         _print_outputs(existing or {})
         if existing is not None:
             _after_update(session, cfn, stack_name, flags=next_step_flags(args, stack_name))
+        write_telemetry(session, existing or {}, telemetry_choice(args))
         return
     _summarize_change_set(change_set)
     risky = replaced_data_resources(change_set)
@@ -719,10 +727,12 @@ def run_up(args: argparse.Namespace) -> None:
         if _crosses_into_1_4(deployed, manifest.version):
             _print_deploy_policy_notice(stack)
         _after_update(session, cfn, stack_name, flags=flags)
-        return                  # an update: the platform's pipelines run as before, none is a first one
-    print("\n   Next — a first pipeline, ready to deploy and run:")
-    print(f"     {_c(f'polyris-init hello-world --hello{flags}', CYAN)}")
-    print(f"     {_c(f'cd hello-world && polyris-deploy{flags}', CYAN)}   then press Run in the console")
+    else:                       # a first install; after an update the pipelines run as before
+        print("\n   Next — a first pipeline, ready to deploy and run:")
+        print(f"     {_c(f'polyris-init hello-world --hello{flags}', CYAN)}")
+        print(f"     {_c(f'cd hello-world && polyris-deploy{flags}', CYAN)}   then press Run in the console")
+    # Last: a setting that cannot be written loses none of the lines above, the deploy policy's notice included.
+    write_telemetry(session, stack, telemetry_choice(args))
 
 
 def _crosses_into_1_4(deployed: Optional[str], installing: str) -> bool:
@@ -783,6 +793,8 @@ def preflight(session: boto3.Session, existing: Optional[Dict[str, Any]], *, acc
     problems: List[str] = []
     hints: List[str] = []
     deployed = version_from_description(existing.get("Description")) if existing else None
+    if existing:
+        _may_write_telemetry(session, existing)
     pipelines = _platform_pipelines(session, existing) if existing else []
     if existing:
         taken = [(pipeline.name, why) for pipeline in pipelines if (why := reserved_dag_id(pipeline.name))]
@@ -811,6 +823,102 @@ def preflight(session: boto3.Session, existing: Optional[Dict[str, Any]], *, acc
         raise UpError("Nothing was changed: the checks before the update found what to fix first.",
                       *problems, *hints, "Then run polyris-up again.")
     print("   no deployed pipeline has a reserved dag_id, and no task runs as a role it may not")
+
+
+def _may_write_telemetry(session: boto3.Session, existing: Dict[str, Any]) -> None:
+    """Stop before any change when polyris-up may not write the telemetry setting it writes after the deploy.
+
+    An update whose condition can never hold: DynamoDB checks the permission first, so a denied write fails with
+    AccessDenied and an allowed one with ConditionalCheckFailed, and nothing is written either way.
+    """
+    table = outputs_of(existing).get(OUTPUT_TOKENS_TABLE, "")
+    if not table:
+        return                      # a platform below 1.3, which the checks before this one refuse
+    with _permission("dynamodb:UpdateItem", table):
+        try:
+            session.client("dynamodb").update_item(
+                TableName=table, Key={"execution_name": {"S": telemetry.ROW_KEY}},
+                UpdateExpression="SET #p = :p", ConditionExpression="attribute_exists(#p) AND attribute_not_exists(#p)",
+                ExpressionAttributeNames={"#p": "preflight_probe"}, ExpressionAttributeValues={":p": {"S": "x"}})
+        except ClientError as e:
+            if error_code(e) != "ConditionalCheckFailedException":
+                raise
+
+
+def telemetry_choice(args: argparse.Namespace) -> Optional[str]:
+    """The setting polyris-up writes: ``--telemetry``, else ``disable`` under ``DO_NOT_TRACK=1``, else None, which
+    writes ``enable`` only where no setting is yet (ADR #143 §4). A flag typed in the command wins over the
+    environment."""
+    if getattr(args, "telemetry", None):
+        return str(args.telemetry)
+    if os.environ.get("DO_NOT_TRACK", "").strip().lower() in ("1", "true"):
+        return TelemetrySetting.DISABLE
+    return None
+
+
+def write_telemetry(session: boto3.Session, stack: Dict[str, Any], choice: Optional[str]) -> None:
+    """Write the telemetry setting into the platform's ``_telemetry`` row, the last step of polyris-up (ADR #143 §4).
+
+    A choice the user made (``--telemetry``, ``DO_NOT_TRACK``) that cannot be written
+    fails the command. The default ``enable`` is only warned about: the platform
+    keeps the setting it had, one without a setting sends nothing, and the next
+    polyris-up writes it.
+    """
+    try:
+        _write_telemetry(session, stack, choice)
+    except UpError as e:
+        if choice is not None:
+            raise
+        print(_c(f"\n   ⚠ {e}", YELLOW))
+        for hint in e.hints:
+            print(f"     {hint}")
+        print("     Until it is written, the platform keeps the setting it had, and sends nothing if it had none.")
+
+
+def _write_telemetry(session: boto3.Session, stack: Dict[str, Any], choice: Optional[str]) -> None:
+    """Write the setting once the stack is deployed (ADR #143 §2–§4); ``UpError`` when it cannot.
+
+    ``installed_at`` is the stack's creation day, true for a platform that is only upgraded.
+    The first ``enable`` prints the notice; nothing asks.
+    """
+    table = outputs_of(stack).get(OUTPUT_TOKENS_TABLE, "")
+    name = str(stack.get("StackName", ""))
+    if not table:
+        raise UpError(f"{name} is up, but names no {OUTPUT_TOKENS_TABLE} output, so polyris-up could not write "
+                      "the telemetry setting.", "Run polyris-up again; if the output is still missing, the stack "
+                      "is not a platform of this version.")
+    setting = choice or TelemetrySetting.ENABLE
+    created = stack.get("CreationTime")
+    update = telemetry.setting_update(
+        setting, now=datetime.now(timezone.utc),
+        installed_at=telemetry.install_day(created) if isinstance(created, datetime) else None,
+        only_if_unset=choice is None)
+    try:
+        old = session.resource("dynamodb").Table(table).update_item(
+            Key={"execution_name": telemetry.ROW_KEY}, ReturnValuesOnConditionCheckFailure="ALL_OLD",
+            **update).get("Attributes") or {}
+    except ClientError as e:
+        if error_code(e) == "ConditionalCheckFailedException":
+            # The row as it is, typed: DynamoDB answers a failed condition with it (ReturnValuesOnConditionCheckFailure).
+            item = e.response.get("Item")
+            value = item.get(telemetry.SETTING) if isinstance(item, dict) else None
+            kept = value.get("S") if isinstance(value, dict) else None
+            print(f"   Telemetry: {_telemetry_word(kept)} (unchanged; change it with "
+                  f"{_c('--telemetry enable|disable', CYAN)} or in Settings → Telemetry)")
+            return
+        raise UpError(f"{name} is up, but polyris-up could not write the telemetry setting to {table}: {e}",
+                      "Grant dynamodb:UpdateItem on it to the role that runs polyris-up "
+                      "(docs/deployment/IAM_PERMISSIONS.md), or set it in the console: Settings → Telemetry.") from e
+    if telemetry.first_enable(setting, old):
+        _header("Telemetry")
+        for line in telemetry.notice():
+            print(f"   {line}")
+        return
+    print(f"   Telemetry: {_telemetry_word(setting)}")
+
+
+def _telemetry_word(setting: Optional[str]) -> str:
+    return {TelemetrySetting.ENABLE: "on", TelemetrySetting.DISABLE: "off"}.get(setting or "", "see Settings → Telemetry")
 
 
 def _platform_pipelines(session: boto3.Session, existing: Dict[str, Any]) -> List["DeployedPipeline"]:
@@ -1148,6 +1256,9 @@ def build_up_parser() -> argparse.ArgumentParser:
     parser.add_argument("--disable-rollback", action="store_true",
                         help="If the update fails, keep what it already changed instead of rolling back "
                              "(for an upgrade whose release notes ask for it; a first install always rolls back)")
+    parser.add_argument("--telemetry", choices=(TelemetrySetting.ENABLE, TelemetrySetting.DISABLE),
+                        help="Turn the platform's anonymous daily ping on or off (default: keep the setting; a new "
+                             f"install turns it on, DO_NOT_TRACK=1 turns it off). What it sends: {telemetry.LINK}")
     colorize_parser(parser)
     return parser
 

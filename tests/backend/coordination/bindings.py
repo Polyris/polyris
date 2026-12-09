@@ -109,6 +109,7 @@ class Bindings:
         import main
         import routes.executions as executions
         import routes.tasks as tasks
+        import routes.telemetry as telemetry_routes
 
         tables = self.stack.tables
         self._set(config, "_sfn", self.stack.runtime)
@@ -122,6 +123,7 @@ class Bindings:
         self._set(dal.specs_repo, "_versions", type(dal.specs_repo._versions)())   # no spec of another stack
         self._set(executions, "datetime", _clocked_datetime(self.clock))     # pause and resume times
         self._set(tasks, "datetime", _clocked_datetime(self.clock))          # an action's times and due time
+        self._set(telemetry_routes, "datetime", _clocked_datetime(self.clock))   # the next ping's window
         return main
 
     def start_run(self) -> Callable[[Any, Any], Any]:

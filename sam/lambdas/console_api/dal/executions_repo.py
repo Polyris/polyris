@@ -21,6 +21,7 @@ from typing import Any, Optional
 from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
 
+from polyris import telemetry
 from polyris.constants import BACKFILLING_INDEX_MESSAGE
 from polyris.coordination import attention as att, run_row
 from config import dynamodb, dynamodb_client, TABLE_NAME
@@ -124,6 +125,12 @@ class ExecutionsRepo:
     def put(self, item: dict) -> None:
         """Put an execution item."""
         self.table.put_item(Item=item)
+
+    # ── The telemetry row (ADR #143 §2) ───────────────────────────────────
+
+    def telemetry_row(self) -> dict | None:
+        """The ``_telemetry`` row: the setting, the installation id and the last ping; None before any write."""
+        return self.get(telemetry.ROW_KEY, consistent=True)
 
     def delete(self, execution_name: str) -> None:
         """Delete an execution by execution_name."""

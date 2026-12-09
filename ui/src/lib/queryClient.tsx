@@ -66,6 +66,9 @@ export const queryKeys = {
     // Global decision-wait timeout (ADR #103 1b) — one value per deployment.
     decisionTimeout: ['settings', 'decision-timeout'] as const,
 
+    // Telemetry setting, last ping and next ping (ADR #143 §5).
+    telemetry: ['settings', 'telemetry'] as const,
+
     // Settings sections.
     apiTokens: ['settings', 'api-tokens'] as const,
     pipelineAlerts: (pipelineName: string) => ['settings', 'pipeline-alerts', pipelineName] as const,

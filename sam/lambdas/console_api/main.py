@@ -24,6 +24,7 @@ from routes import (
     tasks, executions,
     notifications,
     settings,
+    telemetry,
 )
 
 ROUTE_MODULES = [
@@ -32,6 +33,7 @@ ROUTE_MODULES = [
     tasks, executions,
     notifications,
     settings,
+    telemetry,
 ]
 
 # Proprietary route modules (Team tier) live in console_api/ee/ and ship inside

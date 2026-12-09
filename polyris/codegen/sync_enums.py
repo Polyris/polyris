@@ -149,7 +149,8 @@ def _render_python_body() -> str:
                 src.BackfillStatus, src.BackfillCascade,
                 src.BackfillUpstream,
                 src.BackfillGranularity, src.StalenessStatus,
-                src.AssetOperator, src.SkipOrigin):
+                src.AssetOperator, src.SkipOrigin,
+                src.TelemetrySetting, src.TelemetryOutcome):
         members = [(n, getattr(cls, n))
                    for n in vars(cls) if not n.startswith("_")]
         parts.append(_enum_class_py(cls.__name__,
@@ -278,7 +279,7 @@ def _render_ts_body() -> str:
                 src.BackfillStatus, src.BackfillCascade,
                 src.BackfillUpstream,
                 src.BackfillGranularity, src.StalenessStatus,
-                src.SkipOrigin):
+                src.SkipOrigin, src.TelemetrySetting, src.TelemetryOutcome):
         values = [getattr(cls, n) for n in vars(cls) if not n.startswith("_")]
         parts.append(_ts_union(
             cls.__name__,

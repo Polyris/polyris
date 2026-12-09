@@ -256,6 +256,8 @@ Every infrastructure failure ends in one of three ways (ADR #130 §9):
 
 It is always logged with `error=str(e)`. See the [Error Visibility section](#error-visibility-adr-38) for the `_notify_warn_` pattern.
 
+ADR #143 §6 is the one exception: a failed telemetry ping shows in Settings → Telemetry alone.
+
 Production code and tests cite "Principle #38" for error visibility. Never renumber this entry.
 
 **39. When a new field replaces an old one in a multi-reader contract, keep writing the old field until every reader is migrated**
@@ -375,7 +377,7 @@ sam/
     helpers/
       run_task/sfn.tpl.json
   lambdas/
-    console_api/      # REST API (24 free routes; the ee/ overlay adds the Team routes), DAL repos, route handlers
+    console_api/      # REST API (26 free routes; the ee/ overlay adds the Team routes), DAL repos, route handlers
     coordination/     # the dispatcher (reconcile), start-run, asset-fanout, sweeper (ADR #137): decide each row, start run_task, start push consumers, re-check
 ui/                   # React 19 + Next.js 16 + Zustand 5 + React Query 5
 tests/
@@ -536,7 +538,7 @@ In `template.yaml`, the coordination functions' `SUBSCRIPTIONS_TABLE` (`Reconcil
 | `console-api` | All REST API endpoints | `TOKENS_TABLE`, `REGISTRY_TABLE`, etc. |
 | `reconcile` | The dispatcher (ADR #137 §1, §7; handler `dispatcher.handler`): woken by the tasks table's stream, it passes over a run's rows, decides each, starts `run_task` and answers the run. The EventBridge rule `ExecutionEndRule` wakes it too when a pipeline or `run_task` execution ends without a write (`on_execution_end`): that pass checks the run's execution, or the row's `run_task` in its current generation, as the sweeper's does | `TOKENS_TABLE`, `SUBSCRIPTIONS_TABLE` → `DependencySubscriptionsTable`, `ASSET_EVENTS_TABLE`, `PIPELINES_TABLE`, `SPECS_TABLE` → `PipelineSpecsTable`, `TASK_EVENTS_TABLE` (its decisions in each task's timeline), `RUN_TASK_ARN` |
 | `asset-fanout` | Read the `asset-events` stream (INSERT only), make one narrow pass of the dispatcher over each run with a task waiting on the new fact's asset (ADR #137 §7), and start the pipelines scheduled on it (ADR #130 §6.1) | the same as `reconcile`, plus `ASSET_SUBSCRIPTIONS_TABLE` |
-| `sweeper` | Every 5 minutes (EventBridge Scheduler): one full pass of the dispatcher over each due run (ADR #137 §7), whose passes judge executions (and the pass an execution's end wakes, that execution); the engine stops a run whose execution ended before its answer or that never became active; stop rows whose run row is missing; warn about lost hints once per run; retry failed push starts, hourly push catch-up, write the engine self-check to `_engine_health` (ADR #130 §8, ADR #137 §6) | the same as `asset-fanout`, plus `ASSET_FANOUT_FUNCTION` and `DISPATCHER_FUNCTION` |
+| `sweeper` | Every 5 minutes (EventBridge Scheduler): one full pass of the dispatcher over each due run (ADR #137 §7), whose passes judge executions (and the pass an execution's end wakes, that execution); the engine stops a run whose execution ended before its answer or that never became active; stop rows whose run row is missing; warn about lost hints once per run; retry failed push starts, hourly push catch-up, write the engine self-check to `_engine_health` (ADR #130 §8, ADR #137 §6); once a UTC day while `_telemetry` says `enable`, send the telemetry ping and record it there, never a failed step or a warning (ADR #143) | the same as `asset-fanout`, plus `ASSET_FANOUT_FUNCTION` and `DISPATCHER_FUNCTION` |
 | `start-run` | The state that starts a run's tasks, after its registration (`lambda:invoke.waitForTaskToken`, ADR #137 §1): refuse an execution that is not one of the pipeline's registered state machine, or whose registered machine is named like a platform's, read the run's task specs, write the run row with the run's token, the run's input, one row per task and the `asset:` pointers, then mark the run active | `TOKENS_TABLE`, `SUBSCRIPTIONS_TABLE` → `DependencySubscriptionsTable`, `SPECS_TABLE` → `PipelineSpecsTable`, `PIPELINES_TABLE` |
 | `ui-bootstrap` | Custom resource on `polyris-up` stacks: copy prebuilt UI into the console bucket, prune old files, render `config.js`, invalidate CloudFront; every value from its environment, never its event | `DEST_BUCKET`, `SOURCE_BUCKET`, `SOURCE_PREFIX`, `API_URL`, `COGNITO_*`, `DISTRIBUTION_ID`, `STACK_ID` |
 
@@ -563,7 +565,7 @@ After changing `polyris/constants.py`: run `python -m polyris.codegen.sync_enums
 
 Routes self-register via `ROUTE_MODULES` list (ADR #97). Each module exposes `register(router)`; `main.py` exposes the assembled `ROUTES` table `(METHOD, '/api/path') → (handler_fn, 'param_key')`.
 
-**Surface (ADR #98, #110):** 24 free routes in the OSS build; the full build adds the Team routes. Free = authoring + basic read + running + live-run intervention (task actions skip/fail/success/stop/restart, execution stop/pause/resume). Team = pipeline-level lifecycle, backfill, assets console, alert integrations, PATs, observability, config mutation.
+**Surface (ADR #98, #110):** 26 free routes in the OSS build; the full build adds the Team routes. Free = authoring + basic read + running + live-run intervention (task actions skip/fail/success/stop/restart, execution stop/pause/resume), and Settings → Telemetry (ADR #143). Team = pipeline-level lifecycle, backfill, assets console, alert integrations, PATs, observability, config mutation.
 
 Path params go via query string (`/api/tokens?id=…`) — single `/{proxy+}` integration means no `template.yaml` change for new routes.
 
@@ -678,7 +680,7 @@ for item in items:
     if should_skip_token_row(item):
         continue
 ```
-Internal rows are `_`-prefixed (the run row `_run_{execution}` and its input `_run_{execution}#input`, `_pause_`, `_notify_warn_`, `_retry_push_`, `_engine_health`, `_sweeper_lease`), the stores `output#` and `input#`, and the run's DAG snapshot `dag_snapshot::{run}`. Violating this → `_notify_warn_` appears in All Tasks / pipeline status / runs. A `_`-only check let the snapshot, which shares the run's `pipeline_execution`, through: a task without a status, and an empty `/api/execution-children` for every run.
+Internal rows are `_`-prefixed (the run row `_run_{execution}` and its input `_run_{execution}#input`, `_pause_`, `_notify_warn_`, `_retry_push_`, `_engine_health`, `_sweeper_lease`, `_telemetry`), the stores `output#` and `input#`, and the run's DAG snapshot `dag_snapshot::{run}`. Violating this → `_notify_warn_` appears in All Tasks / pipeline status / runs. A `_`-only check let the snapshot, which shares the run's `pipeline_execution`, through: a task without a status, and an empty `/api/execution-children` for every run.
 
 **SFN templates:** `Catch` blocks must preserve `$states.errorOutput` in Output. A state after a point of no return has a Catch that reaches the bell: in 1.2, a restart that stopped the old wrapper first and then failed to start the new one left the task dead while the console said "Task restarted". Never record a success apart from what depends on it: `run_task` writes the status, the output and the facts in one transaction, and a success it cannot record waits for an operator's decision with the cause (ADR #137 §1). 1.2 wrote the facts after the success, and a fact it could not record left its consumers waiting with no trace.
 

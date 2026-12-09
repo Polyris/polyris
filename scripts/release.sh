@@ -46,6 +46,7 @@ if git rev-parse "$VERSION" >/dev/null 2>&1; then
 fi
 
 python3 scripts/changelog_release.py check "$VERSION"
+python3 scripts/telemetry_release_check.py
 
 echo "→ mode: $MODE   version: $VERSION"
 

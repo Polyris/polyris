@@ -56,11 +56,12 @@ polyris-up --namespace acme --stage prod     # a second stage next to an existin
 | `--yes` | Don't ask for confirmation |
 | `--accept-data-loss` | Allow a change that replaces or removes a DynamoDB table, S3 bucket, the Cognito user pool or the admin user. `--yes` never does |
 | `--allow-downgrade` | Allow installing an older release than the stack runs (a rollback), never below 1.4. A pre-release such as `1.3.0rc1` counts as older than `1.3.0` |
+| `--telemetry enable\|disable` | Turn the platform's anonymous daily ping on or off. Without it, `polyris-up` keeps the setting, and turns telemetry on only where none is set yet; `DO_NOT_TRACK=1` acts as `--telemetry disable`. What is sent: [TELEMETRY.md](TELEMETRY.md) |
 | `--disable-rollback` | If the update fails, keep what it already changed (`UPDATE_FAILED`) instead of rolling back. Fix the cause and run the same command again; if the release has nothing more to change, retry the failed update from the CloudFormation console. A first install always rolls back. Use it when the release notes ask for it |
 
 The release archive is cached in `~/.cache/polyris/<version>/`; artifacts go to the bucket `polyris-artifacts-<account>-<region>`. A change that would replace or remove a DynamoDB table, S3 bucket, the Cognito user pool or the admin user is listed and needs confirmation (or `--accept-data-loss`). At the end of an upgrade, `polyris-up` lists the pipelines that need a redeploy, with the command for each.
 
-`polyris-up` updates a platform from 1.3 or newer. A platform on 1.2 upgrades to 1.3 first with the polyris-up of 1.3: see the guide of polyris 1.3, `docs/how-to/upgrade-1.2-to-1.3.md` at tag `v1.3.2`. Before it uploads or changes anything, it checks the account and stops with a list to fix: [What the checks may refuse](../how-to/manage-the-platform.md#what-the-checks-may-refuse). At its end it prints the deploy policy that pipeline authors need.
+`polyris-up` updates a platform from 1.3 or newer. A platform on 1.2 upgrades to 1.3 first with the polyris-up of 1.3: see the guide of polyris 1.3, `docs/how-to/upgrade-1.2-to-1.3.md` at tag `v1.3.2`. Before it uploads or changes anything, it checks the account and stops with a list to fix: [What the checks may refuse](../how-to/manage-the-platform.md#what-the-checks-may-refuse). At its end it prints the deploy policy that pipeline authors need, and last writes the telemetry setting; the first time it turns telemetry on, it prints what is sent and how to turn it off. A choice it cannot write, from `--telemetry` or `DO_NOT_TRACK`, fails the command; the default is only a warning, since a platform without a setting sends nothing.
 
 ---
 

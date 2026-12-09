@@ -84,6 +84,7 @@ An EventBridge schedule runs it every 5 minutes (ADR #130 §8, ADR #137 §7). On
 - Retries the push starts that failed transiently (`retry#` rows), from 5 minutes up to every hour; gives up after 24 h with a `push` warning
 - Hourly, replays the push branch for every fact of the last 48 h (a lost stream record); `_engine_health` keeps its progress
 - Ends with a self-check in `_engine_health`: the state of both streams and of their mappings (to asset-fanout and to the dispatcher), and when each mapping last changed and its last result. It also records the oldest overdue entry (a run row included), the number of runs whose check found lost hints, and the push retry backlog. It records the names the console's findings use too: its own function, asset-fanout, the dispatcher and their mappings, the asset-events and tasks tables, the region. `GET /api/health` judges it (`checks.coordination`, and `findings` for a verified caller), and the console's **System** pill shows the result
+- Last, on the time the steps leave, once a UTC day while the `_telemetry` row says `enable` and 24 hours after it first did, sends the telemetry ping (ADR #143): it counts the registry's pipelines, their spec versions' tasks and the run rows of the last 24 hours, posts them to the receiver, and records the ping with the receiver's answer in `_telemetry`. Nothing it raises reaches the steps or the self-check. A failure shows in Settings → Telemetry alone, never as a failed step or a warning, and the next UTC day tries again
 
 ### 6. notify
 
