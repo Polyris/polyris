@@ -100,6 +100,7 @@ Mechanical gates (pytest / lychee / Vale) catch drift detectable by regex and fi
 - `test_adr_refs.py` — every `ADR #N` / `adr-N-slug` in the repository resolves to a file in `docs/decisions/` or a retired row; `test_adr_sections.py` — every cited section exists; `test_adr_index.py` — the index matches the files; `test_adr_limits.py` — the size limits, and no ADR of the paid overlay here.
 - `test_resource_counts.py` — prose claims like "8 Lambda functions" must match `sam/template.yaml` counts.
 - `test_pypi_installs.py` — bare `pip install polyris` rejected; use `polyris @ git+…@<VERSION>`.
+- `test_docs_index.py` — every `.md` under `docs/` is a page of `docs/README.md`, or internal; polyris.io's build fails otherwise (`docs/CLAUDE.md`, *polyris.io publishes these docs*).
 
 Suppression: whole file → add glob to `DEFAULT_SKIP_GLOBS` in `tests/docs/_helpers.py`. Single line → append `<!-- audit-docs: skip-line -->`. Prefer fixing the doc over suppression.
 
