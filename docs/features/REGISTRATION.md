@@ -65,36 +65,40 @@ A run does not update `registered_at`.
 `polyris-register` starts the register-only run without running tasks. It comes with the CLI ([README → Install](../../README.md#install)).
 
 ```bash
-# Register by ARN
+# Register by ARN: the state machine is <namespace>-<stage>-polyris-<dag_id>
 polyris-register arn:aws:states:us-east-1:123456789012:stateMachine:mycompany-dev-polyris-feeds-pipeline
 
-# Register by name (the dag_id)
+# Register by name (the dag_id): needs states:ListStateMachines
 polyris-register --name feeds-pipeline --region us-east-1
 ```
+
+Pass the ARN. It needs only `states:StartExecution` on the pipeline's state machine, which the deploy policy grants. `--name` finds the ARN by listing the account's state machines, which needs `states:ListStateMachines`; the deploy policy does not grant it.
 
 ### Authentication
 
 It uses the standard AWS credential chain, as the AWS CLI does:
 
 ```bash
+ARN=arn:aws:states:us-east-1:123456789012:stateMachine:mycompany-dev-polyris-feeds-pipeline
+
 # Default credentials (env vars, instance profile)
-polyris-register --name feeds-pipeline
+polyris-register "$ARN"
 
 # AWS profile from ~/.aws/credentials or ~/.aws/config
-polyris-register --name feeds-pipeline --profile prod
+polyris-register "$ARN" --profile prod
 
 # Assume an IAM role
-polyris-register --name feeds-pipeline --role-arn arn:aws:iam::123456789012:role/deploy
+polyris-register "$ARN" --role-arn arn:aws:iam::123456789012:role/deploy
 
-# Cross-account (profile + role)
-polyris-register --name feeds-pipeline --profile dev --role-arn arn:aws:iam::210987654321:role/prod
+# Cross-account (profile + role): the ARN of the other account's pipeline
+polyris-register arn:aws:states:us-east-1:210987654321:stateMachine:mycompany-prod-polyris-feeds-pipeline --profile dev --role-arn arn:aws:iam::210987654321:role/prod
 ```
 
 ### Options
 
 | Option | Short | Description |
 |--------|-------|-------------|
-| `--name` | `-n` | Pipeline name (alternative to ARN) |
+| `--name` | `-n` | Pipeline name (alternative to ARN); needs `states:ListStateMachines` |
 | `--region` | `-r` | AWS region (default: the region of the ARN, or of your AWS profile) |
 | `--profile` | `-p` | AWS profile from ~/.aws/credentials or ~/.aws/config |
 | `--role-arn` | | IAM role ARN to assume |
@@ -104,14 +108,9 @@ polyris-register --name feeds-pipeline --profile dev --role-arn arn:aws:iam::210
 ### Example output
 
 ```
-$ polyris-register --name feeds-pipeline --profile prod
-
-🔍 Looking for pipeline 'feeds-pipeline' in the region of your AWS profile...
-   Found: arn:aws:states:us-east-1:123456789012:stateMachine:mycompany-prod-polyris-feeds-pipeline
-
+$ polyris-register arn:aws:states:us-east-1:123456789012:stateMachine:mycompany-prod-polyris-feeds-pipeline --profile prod
 📝 Registering pipeline...
    Using profile: prod
-
 ✅ Registration triggered!
    Execution: arn:aws:states:us-east-1:123456789012:execution:mycompany-prod-polyris-feeds-pipeline:register-mycompany-prod-polyris-feeds-pipeline-1a2b3c4d
    Started: 2026-01-27T13:00:00+00:00
@@ -133,24 +132,23 @@ $ polyris-register --name feeds-pipeline --profile prod
 ### Pipeline not in the console
 
 1. Check the `pipeline-registry` table for an item named after the pipeline.
-2. Run `polyris-register --name <pipeline>`, or start a run once.
+2. Run `polyris-register <state machine ARN>`, or start a run once.
 
 ### Asset-scheduled pipeline does not start
 
 1. Check that the DAG's `schedule=` names the assets.
 2. Check the `asset-subscriptions` table for an item per asset and pipeline.
-3. Run `polyris-register --name <pipeline>`.
+3. Run `polyris-register <state machine ARN>`.
 
 ### "ProfileNotFound" error
 
 ```
-❌ Search failed — ProfileNotFound: The config profile (prod) could not be found
+❌ Registration failed: ProfileNotFound: The config profile (prod) could not be found
 ```
 
 Check that the profile exists in `~/.aws/config` or `~/.aws/credentials`: `aws configure list-profiles`.
 
 ### "State machine not found" error
 
-1. Check that the name matches the `dag_id` exactly.
-2. Try the full ARN instead of the name.
-3. Check the region.
+1. Check that the ARN's last part is `<namespace>-<stage>-polyris-<dag_id>`, with the `dag_id` exactly.
+2. Check the region and account in the ARN.

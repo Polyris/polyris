@@ -27,7 +27,7 @@ Per-task xcom pattern:
   aggregates; publishes ``{"silver_count", "s3_silver"}`` via ``xcom.push()``.
 * ``summary_athena`` — Athena SQL. Its threshold is baked into the query **at
   DAG-definition time** (``SILVER_THRESHOLD``; Athena SQL can't call xcom at
-  runtime; see DATA_PASSING.md#emr-and-athena--reads-yes-xcompush-no). The
+  runtime; see DATA_PASSING.md#emr-and-athena--no-xcom). The
   task's xcom output is the ``run_task``-captured ``{QueryExecution: {QueryExecutionId: ...}}``
   AWS metadata — Athena has no SDK hook for ``xcom.push()``. Downstream reads
   that metadata and unpacks it.
@@ -45,9 +45,9 @@ Per-task xcom pattern:
   output``; the nested SM returns ``{"published_url"}`` as its Output, which
   ``run_task`` stores as this task's xcom.
 
-EMR is intentionally omitted: ``xcom.push()`` is not supported for EMR
-(``addStep.sync`` has no Environment field to inject POLYRIS_* env vars, and
-injecting via ``HadoopJarStep.Args`` would risk breaking user Spark parsers).
+EMR is intentionally omitted: an EMR step can neither read nor push xcom.
+``run_task`` gives a step no run context: ``addStep.sync`` has no Environment
+field, and the step's ``Args`` are the ones written at deploy.
 See docs/features/DATA_PASSING.md.
 
 The resource names follow the ``polyris-test-*`` style of
@@ -158,7 +158,7 @@ with DAG(
     # -----------------------------------------------------------------------
     #
     # This is the documented "Lambda-after-Athena" pattern
-    # (docs/features/DATA_PASSING.md#emr-and-athena) that gives Athena results
+    # (docs/features/DATA_PASSING.md#emr-and-athena--no-xcom) that gives Athena results
     # a real xcom payload for anything downstream. The handler carries polyris
     # SDK (needed for xcom.get to unpack the metadata deterministically).
     #

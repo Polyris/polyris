@@ -4,7 +4,7 @@
 
 The backend consists of:
 - **Step Function state machines** (5 total) — 2 orchestration + 3 test SFNs. Full inventory + purpose per SM: [../deployment/INFRASTRUCTURE.md#step-functions-state-machines-5](../deployment/INFRASTRUCTURE.md#step-functions-state-machines-5)
-- **Lambda functions** (8) — console API, reconcile (the dispatcher), asset fan-out, sweeper, run start, notify, plus 2 custom-resource Lambdas (UI bootstrap, bucket cleanup)
+- **Lambda functions** (8) — console API, reconcile (the dispatcher), asset fan-out, sweeper, run start, notify, plus 2 custom-resource Lambdas that exist only under a template parameter (UI bootstrap, bucket cleanup)
 - **DynamoDB tables** (8) — state, metadata, task specs, event history
 - **EventBridge Scheduler** — per-pipeline schedules (`AWS::Scheduler::Schedule`, one per scheduled DAG)
 
@@ -87,7 +87,7 @@ An EventBridge schedule runs it every 5 minutes (ADR #130 §8, ADR #137 §7). On
 
 ### 6. notify
 
-Reserved for alert delivery: `run_task` invokes it when a task fails or recovers, and no route of this console configures a channel for it.
+Invoked by `run_task` when a task waits for a decision or a later attempt succeeds, and by the console after an operator's action on a task. It logs the call and sends nothing: polyris sends no alert outside the console.
 
 ---
 
@@ -114,8 +114,9 @@ Task state tracking:
 
 **Canonical output store (data passing).** This table also holds each task's
 *output* under a stable, partition-scoped key `output#{pipeline}#{task}#{date}`
-(written by `Record_Success` on success; large payloads spill to S3 with
-a pointer). Downstream tasks read their upstreams' outputs from these keys
+(written by `Record_Success` on success; polyris moves no payload to S3: a task
+stores a large value in its own bucket and returns an `_s3_ref` pointer).
+Downstream tasks read their upstreams' outputs from these keys
 (`Read_Upstream_Outputs` → `Prepare_Task_Input` in the run_task helper) — this
 is how data flows between tasks, not in-process. The key is independent of the
 per-run `execution_name` rows, so a skipped task's prior output stays readable.

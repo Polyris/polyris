@@ -13,20 +13,20 @@ Two kinds of retry are easy to confuse; polyris handles both, and only the first
 | Layer | What it retries | Configurable? |
 |-------|-----------------|----------------|
 | **Your retries** (this doc) | The whole task, after its work failed | Yes — `retries` / `retry_delay` / `retry_exponential_backoff` / `retry_jitter` / `max_retry_delay` |
-| **Service retries** | Throttling and service-limit errors when starting the work; polyris retries them a few times on its own | No |
+| **Service retries** | Throttling and service errors of Step Functions and Lambda tasks: `StepFunctions.ExecutionLimitExceeded` for a Step Functions task, `Lambda.ServiceException` and `Lambda.TooManyRequestsException` for a Lambda task. polyris retries them twice on its own. Glue, ECS, Athena, EMR and Batch tasks have none: a throttle there uses up one of your `retries` | No |
 
 When AWS reports that the work itself failed (the Lambda handler raised, the Glue job exited non-zero, the Athena query ended `FAILED`), your retries apply. Only the service errors of the second row are retried before your `retries` count.
 
 ## Retries pause the task, they don't erase the failure
 
-After the last retry fails, polyris does **not** fail the task's dependants at once. The task waits for your decision in the console (`waiting_decision`); if nobody decides within 5 hours, the task fails:
+After the last retry fails, polyris does **not** fail the task's dependants at once. The task waits for your decision in the console (`waiting_decision`), under the bell ([notifications.md](../features/notifications.md)). If nobody decides within the platform's decision timeout (5 hours by default; a pipeline cannot change it), the task fails. Your decision:
 
 - **Restart** — try the whole retry sequence again: the retries count from the first again, and the task's ↻ goes up by one
 - **Skip** — mark the task `skipped`; downstream rules honor it
 - **Mark Successful** — mark the task `success`; downstream continues
 - **Fail** — mark the task `failed`; downstream `all_success` chains propagate `upstream_failed`
 
-This matters when you pick a retry count: **retries buy the task a chance to self-heal before waking someone up.** Higher retries reduce night-time pages but delay the human decision when the failure is genuinely stuck.
+This matters when you pick a retry count: **retries buy the task a chance to self-heal before it waits for a person.** More retries leave fewer decisions to make, but delay the decision when the failure is genuinely stuck. polyris sends no alert outside the console, so the decision waits until someone looks at the console.
 
 ## The five parameters, briefly
 
@@ -87,7 +87,7 @@ def train_model():
     pass
 ```
 
-One retry covers the "SPOT instance evicted mid-run" case. Beyond that, wake a human — you don't want to spend 40 minutes of GPU time retrying a code bug.
+One retry covers the "SPOT instance evicted mid-run" case. Beyond that, let the task wait for your decision — you don't want to spend 40 minutes of GPU time retrying a code bug.
 
 ### Task must not silently succeed after transient corruption
 
@@ -132,7 +132,7 @@ with DAG(
 
 ## What retries don't help with
 
-- **A code bug that always throws.** Ten attempts of the same broken handler = ten identical failures + a delayed page. Set `retries=0` for code you know is deterministic, or ship a fix instead of adding retries.
+- **A code bug that always throws.** Ten attempts of the same broken handler = ten identical failures + a later decision. Set `retries=0` for code you know is deterministic, or ship a fix instead of adding retries.
 - **A schema mismatch on a Glue Data Catalog table.** Athena won't recover from `Column 'foo' cannot be resolved` no matter how many times you re-issue the query. Fix the table.
 - **A `SIGKILL` from OOM.** ECS/Batch task killed by the kernel gets a fresh container on retry — same allocation, same OOM. Bump memory instead.
 - **Any failure whose cause is upstream.** If `extract` fails, `transform` does not run at all; give `extract` the retries.

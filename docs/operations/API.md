@@ -66,7 +66,7 @@ GET /api/pipelines?stats=true
 }
 ```
 
-`recent_runs`, `sla`, `waiting_on` and `failed_tasks` are filled only with `stats=true`, from the runs started in the last 14 days.
+`status`, `recent_runs`, `sla`, `waiting_on` and `failed_tasks` are filled only with `stats=true`, from the runs started in the last 14 days. Without it, every pipeline's `status` is `idle` and the others are `null`.
 
 - `recent_runs`: the last 10 of those runs whose date is within the 14 days, newest first.
 - `status`: the latest run's status, `idle` when there is none. It is `running` until every task of the run has finished, then `success`, `failed` or `aborted`. A run stopped in the AWS console is stopped within seconds, when the end of its execution reaches polyris through EventBridge; if that event is lost, it shows `running` until polyris next checks it, up to about 35 minutes. A run that is still starting is stopped only after its start's retry window.
@@ -97,7 +97,30 @@ GET /api/pipeline-executions?name={pipeline_name}&date={YYYY-MM-DD}
 GET /api/pipeline-executions?name={pipeline_name}&start_date={YYYY-MM-DD}&end_date={YYYY-MM-DD}
 ```
 
-A pipeline's runs, newest first, each as `/api/runs` shows it:
+A pipeline's runs, newest first:
+
+```jsonc
+{
+  "pipeline": "acme-daily",
+  "pipeline_arn": "arn:aws:states:...",
+  "executions": [
+    {
+      "execution_id": "acme-daily-run-2026-05-31-ab12cd34",
+      "execution_short": "-2026-05-31-ab12cd34",
+      "date": "2026-05-31",
+      "status": "running",           // running | success | failed | aborted
+      "failed_tasks": 1,
+      "failed_step": null,
+      "started_at": "...", "finished_at": null,
+      "duration_ms": null,
+      "triggered_by": "schedule"
+    }
+  ],
+  "next": "2026-05-31T08:41:07.552Z"  // cursor for the older page; null = nothing older
+}
+```
+
+`execution_id` and `execution_short` are the run's `pipeline_execution` and `pipeline_execution_short`; the other fields mean what they mean in [`/api/runs`](#list-runs). Which runs it returns:
 - without a date: its runs started in the last 90 days, a page at a time; pass `next` back as `before` (`null` once nothing older exists);
 - with `start_date` and `end_date`: the runs whose date lies in that range, among the runs started in the last 90 days;
 - with `date`: that date's runs.
@@ -160,7 +183,7 @@ GET /api/task-events?name={execution_name}
 ```
 
 - `task-config`: the task's `timeout_seconds` (`null` when the work has no limit) and `max_retries`, from the version its run ran with; 503 with the cause when that version cannot be read.
-- `task-output`: the task's stored return value in `output`, and its `input`. Large values stored in S3 are read back for you ([DATA_PASSING.md](../features/DATA_PASSING.md)).
+- `task-output`: the task's stored return value in `output`, and its `input`. An output that is an `_s3_ref` pointer ([Claim Check](../features/DATA_PASSING.md#large-outputs--claim-check-pattern)) is read back only from a bucket the console's role may read, the platform's results bucket; from any other bucket the answer keeps the pointer and adds `_retrieval_error`. Both are stored once per pipeline, task and date, so every run of that date shares them, and they may hold an earlier run's values. `output_row_run_id` and `input_row_run_id` name the work execution that stored each; `expected_run_id` names the task's latest work execution, `null` when its work never started. A value comes from this task's work only when its run id equals `expected_run_id`.
 - `task-events`: the task's timeline in `events`, oldest first, each with `event_type`, `event_time`, `status` and `reason`.
 
 ### Task actions

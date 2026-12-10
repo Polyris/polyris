@@ -58,7 +58,7 @@ Switching between schedule *types* (cron → asset, or asset → cron) recreates
 
 ## What happens to in-flight runs when you redeploy
 
-A run keeps the version of the pipeline it started with. `polyris-deploy` records each deploy as a new version; a run in flight goes on with its own, and the next run takes the new one. So a change to a task's retries, retry delay, time limits or trigger rule applies from the next run, also to the tasks of a running run that have not started yet. The console draws each run's graph from its own version.
+A run keeps the version of the pipeline it started with. `polyris-deploy` records each deploy as a new version; a run in flight goes on with its own, and the next run takes the new one. So a change to a task's retries, retry delay, time limits or trigger rule applies from the next run. Every task of a run in flight keeps the run's version, started or not, and so does a Restart of one of its tasks. The console draws each run's graph from its own version.
 
 A changed schedule takes effect at its next tick: change `cron(0 8 * * ? *)` to `cron(0 6 * * ? *)`, and the run that started at 08:00 goes on; the next one starts at 06:00 tomorrow.
 

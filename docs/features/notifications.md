@@ -1,6 +1,6 @@
 # Notifications in the console
 
-When a task fails, waits for your [decision](../../GLOSSARY.md#decision), or polyris could not carry out part of a run, the console shows a notification under the bell in its header. There is nothing to configure: the bell and its panel are always on. This page lists what makes a notification, how to act on one, and how to read them from a script.
+When a task fails, waits for your [decision](../../GLOSSARY.md#decision), or polyris could not carry out part of a run, the console shows a notification under the bell in its header. polyris sends no alert outside the console: no email, no Slack message, no page. While the console is open, it also shows unread notifications as pop-ups and, if you allow it, new ones as your browser's notifications; the toggle at the top of the bell's panel turns those and the bell's badge off for you in this browser, and the panel's list stays. This page lists what makes a notification, how to act on one, and how to read them from a script.
 
 ## What triggers a notification
 
@@ -23,7 +23,7 @@ Successful runs make no notification: the console shows their status in the pipe
 
 Notifications refresh every 30 seconds.
 
-Every notification shows by when it happened, whatever the date of its run: a task failure by when the task failed, within the last 48 hours, and a warning by when it was written; warnings expire after 8 days. A task that waits for your decision shows until you decide, with when it fails unless you do (5 hours after its failure); while its run is paused, the pause holds that deadline. Reading or clearing a notification covers that one event: a later failure or decision request of the same run shows as new.
+Every notification shows by when it happened, whatever the date of its run: a task failure by when the task failed, within the last 48 hours, and a warning by when it was written; warnings expire after 8 days. A task that waits for your decision shows until you decide, with when it fails unless you do (by default 5 hours after its failure); while its run is paused, the pause holds that deadline. Reading or clearing a notification covers that one event: a later failure or decision request of the same run shows as new.
 
 ## When coordination itself is unhealthy
 

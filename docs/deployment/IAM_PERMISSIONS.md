@@ -27,7 +27,7 @@ Distinct from the **runtime task role** (`${Namespace}-${Stage}-polyris-default-
 
 | Phase | Who runs it | Frequency | AWS-level permissions needed |
 |-------|-------------|-----------|------------------------------|
-| **Install** | Infrastructure engineer or their CI role | Once per account | Broad — 71 resources across 12 services |
+| **Install** | Infrastructure engineer or their CI role | Once per account | Broad — up to 71 resources across 12 services |
 | **Deploy** | Pipeline author or their CI role | Per pipeline, per change | The platform's deploy policy: pipeline stacks, their state machines and schedules, two named roles to pass |
 | **Operate** | Console user (Cognito) / on-call engineer | Continuous | None (Console user) or read-only (on-call) |
 | **Remove** | Infrastructure engineer | Rare | Same as Install + S3 bucket empty rights |
@@ -38,7 +38,7 @@ Approval question for each phase: *what happens if this role is compromised?* In
 
 A from-source `sam deploy` skips `polyris-up`'s checks before any change. Make every upgrade of a platform with `polyris-up`.
 
-The polyris platform stack creates 71 resources across 12 AWS services in one CloudFormation stack. The role that runs `polyris-up` (or `sam deploy`) needs permission to create every resource type in the stack. `polyris-up` additionally creates and writes the artifacts bucket `polyris-artifacts-<account>-<region>` and calls `sts:GetCallerIdentity` to show the target account.
+The polyris platform stack creates up to 71 resources across 12 AWS services in one CloudFormation stack; a few exist only under a template parameter ([INFRASTRUCTURE.md](INFRASTRUCTURE.md#inventory-by-service)). The role that runs `polyris-up` (or `sam deploy`) needs permission to create every resource type in the stack. `polyris-up` additionally creates and writes the artifacts bucket `polyris-artifacts-<account>-<region>` and calls `sts:GetCallerIdentity` to show the target account.
 
 ### Recommended approach: AWS-managed policies
 
@@ -55,7 +55,7 @@ If your org requires enumerated permissions, the installer role needs these serv
 
 | AWS service | Actions | Why |
 |-------------|---------|-----|
-| `cloudformation` | `CreateStack`, `UpdateStack`, `DeleteStack`, `DescribeStacks`, `DescribeStackEvents`, `GetTemplate`, `CreateChangeSet`, `ExecuteChangeSet`, `DescribeChangeSet`, `DeleteChangeSet`, `ListChangeSets`, `ListStackResources`; `CreateChangeSet` also on `arn:aws:cloudformation:<region>:aws:transform/Serverless-2016-10-31` | `polyris-up` / SAM build the change set and execute it |
+| `cloudformation` | `CreateStack`, `UpdateStack`, `DeleteStack`, `DescribeStacks`, `DescribeStackEvents`, `GetTemplate`, `CreateChangeSet`, `ExecuteChangeSet`, `DescribeChangeSet`, `DeleteChangeSet`, `ListChangeSets`, `ListStackResources`, `ContinueUpdateRollback`; `CreateChangeSet` also on `arn:aws:cloudformation:<region>:aws:transform/Serverless-2016-10-31` | `polyris-up` / SAM build the change set and execute it; `ContinueUpdateRollback`, on the pipeline stacks too (`*-polyris-*`), finishes the rollback of a pipeline stack that a pipeline author cannot ([TROUBLESHOOTING.md](../operations/TROUBLESHOOTING.md)) |
 | `sts` | `GetCallerIdentity` | `polyris-up` prints the target account before it changes anything |
 | `iam` | `CreateRole`, `DeleteRole`, `GetRole`, `PassRole`, `AttachRolePolicy`, `DetachRolePolicy`, `PutRolePolicy`, `DeleteRolePolicy`, `GetRolePolicy`, `ListRolePolicies`, `ListAttachedRolePolicies`, `UpdateAssumeRolePolicy`, `TagRole`, `UntagRole`, `ListRoleTags`, `CreatePolicy`, `DeletePolicy`, `GetPolicy`, `CreatePolicyVersion`, `DeletePolicyVersion`, `ListPolicyVersions`, `GetPolicyVersion`, `ListEntitiesForPolicy` | 12 roles + 4 managed policies |
 | `dynamodb` | `CreateTable`, `DeleteTable`, `UpdateTable`, `DescribeTable`, `TagResource`, `UntagResource`, `ListTagsOfResource`, `UpdateContinuousBackups`, `DescribeContinuousBackups`, `UpdateTimeToLive`, `DescribeTimeToLive`, `DescribeContributorInsights`, `DescribeKinesisStreamingDestination`; `Scan` on the `pipeline-registry` table | 8 tables (pipeline-tokens, pipeline-registry, pipeline-specs, task-events, etc.); `polyris-up` reads the registry to list the pipelines to redeploy, and `polyris-down` to refuse a platform whose pipelines are still deployed |
@@ -63,13 +63,13 @@ If your org requires enumerated permissions, the installer role needs these serv
 | `states` | `CreateStateMachine`, `UpdateStateMachine`, `DeleteStateMachine`, `DescribeStateMachine`, `TagResource`, `UntagResource`, `ListTagsForResource`; `ListExecutions`, `StopExecution` | 5 state machines (`run_task`, `bulk_backfill` and three test tasks); `polyris-down` stops their running executions until the stack is gone |
 | `scheduler` | `CreateSchedule`, `UpdateSchedule`, `DeleteSchedule`, `GetSchedule` | The sweeper's 5-minute schedule |
 | `events` | `PutRule`, `DeleteRule`, `DescribeRule`, `PutTargets`, `RemoveTargets`, `ListTargetsByRule`, `TagResource`, `UntagResource`, `ListTagsForResource` | The rule on the default bus that sends an execution's end to the dispatcher (`polyris-execution-end`); `lambda:AddPermission` lets it invoke the function |
-| `logs` | `CreateLogGroup`, `DeleteLogGroup`, `PutRetentionPolicy`, `TagResource`, `UntagResource`, `ListTagsForResource`, `DescribeLogGroups` | 10 log groups |
-| `s3` | `CreateBucket`, `DeleteBucket`, `PutBucketPolicy`, `PutBucketPublicAccessBlock`, `PutBucketVersioning`, `PutBucketWebsite`, `PutBucketOwnershipControls`, `PutEncryptionConfiguration`, `GetBucketPolicy`, `DeleteBucketPolicy`, `PutBucketTagging`, `GetBucketTagging`, `TagResource`, `UntagResource`, `ListTagsForResource`, `PutObject`, `GetObject`, `DeleteObject`, `ListBucket`, `ListBucketVersions`, `DeleteObjectVersion` | Console UI bucket, results bucket, and the artifacts bucket `polyris-up` uploads release code to |
+| `logs` | `CreateLogGroup`, `DeleteLogGroup`, `PutRetentionPolicy`, `TagResource`, `UntagResource`, `ListTagsForResource`, `DescribeLogGroups`; `CreateLogDelivery`, `GetLogDelivery`, `UpdateLogDelivery`, `DeleteLogDelivery`, `ListLogDeliveries`, `PutResourcePolicy`, `DescribeResourcePolicies` | 10 log groups, and the log delivery of the five state machines, which AWS asks of whoever creates or updates a state machine that logs |
+| `s3` | `CreateBucket`, `DeleteBucket`, `PutBucketPolicy`, `PutBucketPublicAccessBlock`, `PutBucketVersioning`, `PutBucketWebsite`, `PutBucketOwnershipControls`, `PutEncryptionConfiguration`, `PutLifecycleConfiguration`, `GetBucketPolicy`, `DeleteBucketPolicy`, `PutBucketTagging`, `GetBucketTagging`, `TagResource`, `UntagResource`, `ListTagsForResource`, `PutObject`, `GetObject`, `DeleteObject`, `ListBucket`, `ListBucketVersions`, `DeleteObjectVersion` | Console UI bucket, results bucket, and the artifacts bucket `polyris-up` uploads release code to |
 | `cognito-idp` | `CreateUserPool`, `DeleteUserPool`, `UpdateUserPool`, `CreateUserPoolClient`, `DeleteUserPoolClient`, `UpdateUserPoolClient`, `DescribeUserPool`, `SetUserPoolMfaConfig`, `GetUserPoolMfaConfig`, `AdminCreateUser`, `AdminDeleteUser`, `AdminGetUser`, `TagResource`, `UntagResource`, `ListTagsForResource` | Console API auth; the first console admin when `AdminEmail` is set |
 | `cloudfront` | `CreateDistribution`, `CreateDistributionWithTags`, `UpdateDistribution`, `GetDistributionConfig`, `GetOriginAccessControl`, `GetResponseHeadersPolicy`, `DescribeFunction`, `DeleteDistribution`, `GetDistribution`, `CreateOriginAccessControl`, `DeleteOriginAccessControl`, `CreateResponseHeadersPolicy`, `DeleteResponseHeadersPolicy`, `CreateFunction`, `DeleteFunction`, `PublishFunction`, `UpdateFunction`, `TagResource`, `UntagResource`, `ListTagsForResource` | Console UI hosting |
 | `apigateway` | `POST`, `GET`, `PUT`, `DELETE`, `PATCH` on `/apis/*` and `/tags/*`; `TagResource`, `UntagResource` | Console API HTTP endpoint |
 
-Every resource in a polyris stack carries its billing tags ([INFRASTRUCTURE.md#tags](INFRASTRUCTURE.md#tags)), so each service also needs its tag, untag and list-tags actions: an upgrade that changes tags fails without them. The lists follow the permissions CloudFormation's resource handlers declare; if a call is still denied, add the action the error names.
+Every resource in a polyris stack carries its billing tags ([INFRASTRUCTURE.md#tags](INFRASTRUCTURE.md#tags)), so each service also needs its tag, untag and list-tags actions: an upgrade that changes tags fails without them. If a call is still denied, add the action the error names.
 
 Scope all `Resource` fields to your polyris stack's namespace where the service supports it (e.g. `arn:aws:states:*:*:stateMachine:${Namespace}-${Stage}-polyris-*`). CloudFormation itself cannot be scoped tighter than the stack name.
 
@@ -204,7 +204,7 @@ Then re-run `polyris-down` (or `sam delete`).
 
 ## IAM roles polyris creates
 
-Twelve IAM roles the stack creates during Install. Every role's `RoleName` starts with `${Namespace}-${Stage}-polyris-`. Every trust policy names `states.amazonaws.com`, `lambda.amazonaws.com`, or another AWS service — none accept root or IAM user principals. The default task role also trusts the orchestration role, which assumes it to start a task's work.
+Twelve IAM roles the stack creates during Install, two of them only under a template parameter, as their rows say. Every role's `RoleName` starts with `${Namespace}-${Stage}-polyris-`. Every trust policy names `states.amazonaws.com`, `lambda.amazonaws.com`, or another AWS service — none accept root or IAM user principals. The default task role also trusts the orchestration role, which assumes it to start a task's work.
 
 | Role | Trust principal | Purpose |
 |------|-----------------|---------|
@@ -217,9 +217,9 @@ Twelve IAM roles the stack creates during Install. Every role's `RoleName` start
 | `polyris-sweeper-schedule-role` | EventBridge Scheduler | Invokes the sweeper function, and nothing else |
 | `polyris-schedule-role` | EventBridge Scheduler of this account | Starts a scheduled pipeline's state machine; every pipeline's schedule uses it |
 | `polyris-start-run-role` | Lambda | Writes a run's rows when the run starts |
-| `polyris-notify-role` | Lambda | The role of the `notify` function, reserved for alert delivery; no route of this console configures it |
-| `polyris-ui-bootstrap-role` | Lambda | Copies the console UI into its bucket at install (stacks installed by `polyris-up`) |
-| `polyris-bucket-cleanup-role` | Lambda | Empties the S3 buckets on Remove |
+| `polyris-notify-role` | Lambda | The role of the `notify` function, which `run_task` and the console call; the function logs each call and sends nothing. Polyris sends no alert outside the console (the bell) |
+| `polyris-ui-bootstrap-role` | Lambda | Copies the console UI into its bucket at install; only on stacks installed by `polyris-up` (`ArtifactsBucket` set) |
+| `polyris-bucket-cleanup-role` | Lambda | Empties the S3 buckets on Remove; only with `AutoEmptyBucketsOnDelete=true` (default `false`) |
 
 What each role may do:
 
@@ -252,7 +252,7 @@ One is for the people who deploy pipelines: `${Namespace}-${Stage}-polyris-deplo
 
 Two are published for user pipeline tasks that need them:
 
-- `${Namespace}-${Stage}-polyris-task-read` — `dynamodb:GetItem` on `pipeline-tokens` (for `xcom.get()` from task code)
+- `${Namespace}-${Stage}-polyris-task-read` — `dynamodb:GetItem` on any row of `pipeline-tokens`, run and task rows included (for `xcom.get()` from task code), and `s3:GetObject` on the results bucket
 - `${Namespace}-${Stage}-polyris-task-write` — `dynamodb:UpdateItem` on `pipeline-tokens` scoped by `LeadingKeys → output#*` (for `xcom.push()` from task code)
 
 Attach these to the roles your task containers/Lambdas assume — see [DATA_PASSING.md#iam](../features/DATA_PASSING.md#iam).

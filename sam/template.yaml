@@ -144,7 +144,7 @@ Parameters:
       ResultsBucket when the stack is deleted. Without this, `sam delete`
       fails on non-empty S3 buckets and you have to empty them by hand.
       NEVER enable in prod without a backup: turning this on means a
-      stack delete SILENTLY wipes every task result in ResultsBucket.
+      stack delete SILENTLY wipes every object in ResultsBucket.
     Default: "false"
     AllowedValues: ["true", "false"]
 

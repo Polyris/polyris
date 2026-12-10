@@ -405,7 +405,7 @@ A trigger rule decides when a task runs, from the outcomes of its **declared dir
 
 ### What a rule reads
 
-- **Final outcomes.** An upstream is final once it succeeded, was skipped, ended `upstream_failed`, failed finally or was stopped. A task that exhausts its retries waits for a human [decision](../../GLOSSARY.md#decision) first: retry, mark successful, skip or fail. Until that decision, or until it fails after 5 hours without one, it is pending for every rule, so `one_failed` runs after the decision, not at the first error. The console bell shows the failure at once.
+- **Final outcomes.** An upstream is final once it succeeded, was skipped, ended `upstream_failed`, failed finally or was stopped. A task that exhausts its retries waits for a human [decision](../../GLOSSARY.md#decision) first: retry, mark successful, skip or fail. Until that decision, or until it fails after the decision timeout (5 hours by default) without one, it is pending for every rule, so `one_failed` runs after the decision, not at the first error. The console bell shows the failure at once.
 - **Final failures** are `failed`, `upstream_failed` and `stopped`. A Stop is final: the stopped task's dependants are decided as after a Fail. Until a dependant is decided, a Restart or Mark Successful of the stopped task still counts for it.
 - **When a rule decides.** A rule runs its task as soon as its condition holds: `one_success` at the first success, `one_failed` at the first final failure, every other rule once all its upstreams are final. It skips the task, or ends it `upstream_failed`, only once every upstream is final.
 - **What the task then reads.** A rule reads statuses; the task it runs reads outputs. It gets an upstream's output only when that upstream succeeded or an operator or the run skipped it, and otherwise its status alone, so it never reads an older run's output of the same date. Through `xcom`, the output of an upstream that failed finally raises `XComUpstreamFailedError`, and of one that has not succeeded yet in this run (beside a `one_success` task) `XComMissingError` ([DATA_PASSING.md](DATA_PASSING.md#reading-upstream-xcomget)).
@@ -617,6 +617,8 @@ A string value is either text or, whole, a JSONata expression in `{% ... %}`. An
 | `EventBridgeTask` | `events:PutEvents` | `source`, `detail_type` (optional `event_bus`, `detail`) |
 | `HttpTask` | an HTTPS endpoint | `url`, and `connection_arn`: the EventBridge connection that holds the endpoint's credentials, which Step Functions requires (optional `method`, `headers`, `body`) |
 | `BedrockTask` | `bedrock:InvokeModel` | `model_id`, `body` |
+
+`SQSTask` sends `message_body`, and `EventBridgeTask` sends `detail`, only when it is a string. Any other value, a dict included, or none sends the step's whole input as JSON text (`$string($states.input)`): the run's input, or with `variables=` the computed variables and run fields.
 
 Give each step a `step_id` unique in the pipeline. `Wait`, `Pass` and `Succeed` exist too, but since nothing follows a step, they change nothing in a run: for a delay before a task, use `wait_before`. `LambdaTask`, `GlueTask`, `AthenaTask` and `ECSTask` run as tasks, not steps; use the `@task` decorators of the same services instead.
 

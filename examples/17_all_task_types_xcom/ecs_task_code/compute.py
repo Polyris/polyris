@@ -5,7 +5,7 @@ of the ECS TaskDefinition ``polyris-test-xcom-all-compute``. Dockerfile
 sketch::
 
     FROM python:3.12-slim
-    RUN pip install polyris==1.0.0
+    RUN pip install "polyris @ git+https://github.com/Polyris/polyris@v1.4.0"
     COPY compute.py /app/compute.py
     CMD ["python", "/app/compute.py"]
 

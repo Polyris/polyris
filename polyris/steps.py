@@ -458,7 +458,7 @@ class SQSTask(Step):
         enqueue = SQSTask(
             step_id="enqueue_job",
             queue_url="https://sqs.us-east-1.amazonaws.com/123/my-queue",
-            message_body={"job_id": "{% $.job_id %}", "data": "{% $.data %}"}
+            message_body="{% $string({'date': $states.input.current_date}) %}"  # a string: any other value sends the run's input
         )
     """
     step_id: str = ""
@@ -698,7 +698,7 @@ class EventBridgeTask(Step):
             event_bus="default",
             source="my.pipeline",
             detail_type="PipelineCompleted",
-            detail={"pipeline": "{% $.pipeline_name %}", "status": "success"}
+            detail="{% $string({'status': 'success'}) %}"  # a string: any other value sends the run's input
         )
     """
     step_id: str = ""

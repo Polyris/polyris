@@ -35,7 +35,7 @@ Airflow, Dagster, and Prefect need a scheduler, workers, and a Postgres metadata
 | **When a task fails** | The run waits for your decision — retry, mark success, skip, fail — then continues in the same execution. Upstream tasks that already succeeded don't re-run. | Retry policy; then you clear the task and re-run it from the UI or CLI. |
 | **Debugging a run** | The polyris console shows each task's status, why it waits and its timeline; each task's work is a Step Functions execution with its history in the AWS Console. Familiar to anyone on-call for AWS. | Scheduler UI + per-task logs, one dashboard per orchestrator. |
 | **Where state lives** | DynamoDB — pay per request, no schema to migrate, no cluster to administer. | Postgres you host, patch, and upgrade. |
-| **Assets** | `outlets=`, `wait_for=` and asset-triggered schedules, experimental; `polyris-output --assets` lists the assets a pipeline file declares, with their producers and consumers in that file. | Native in Dagster; Airflow 3 has assets too. |
+| **Assets** | `outlets=`, `wait_for=` and asset-triggered schedules, experimental; `polyris-output --assets` lists the assets of a pipeline file's `outlets` and `inlets`, and those that schedule its pipelines; a `wait_for` is not shown. | Native in Dagster; Airflow 3 has assets too. |
 
 Full DSL reference — `retries`, `trigger_rule`, seven task types (`sfn`, `lambda`, `glue`, `ecs`, `athena`, `emr`, `batch`), asset schedules, `wait_for` freshness checks, `xcom` data passing — in [DSL.md](docs/features/DSL.md).
 
@@ -90,10 +90,10 @@ polyris-local --validate  # exit 0/1, suitable for CI
 polyris-local --mock      # simulate execution with mock results
 ```
 
-Python API for automated tests. Install polyris into your test environment, at the version of your CLI (`v1.3.0` here):
+Python API for automated tests. Install polyris into your test environment, at the version of your CLI (`polyris --version` prints it):
 
 ```bash
-pip install "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.3.0.tar.gz"
+pip install "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.0.tar.gz"
 ```
 
 Then, from the pipeline's folder:

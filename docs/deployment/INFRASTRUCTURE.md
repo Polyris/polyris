@@ -27,7 +27,7 @@ Companion to [IAM_PERMISSIONS.md](IAM_PERMISSIONS.md) — this doc says *what* r
 
 Two categories of AWS resources end up in your account.
 
-**A. The polyris platform.** The fixed set the platform stack creates. Every install has exactly these — 5 state machines, 8 Lambdas, 8 DDB tables, 2 S3 buckets, 1 Cognito pool, 1 CloudFront distribution + HTTP API Gateway for the Console UI, 1 EventBridge rule, plus IAM and logs. Purpose: **orchestrate**. It decides when each task runs, calls an AWS service and records what happened. It does not do your ETL work.
+**A. The polyris platform.** The fixed set the platform stack creates. Its template defines exactly these — 5 state machines, 8 Lambdas, 8 DDB tables, 2 S3 buckets, 1 Cognito pool, 1 CloudFront distribution + HTTP API Gateway for the Console UI, 1 EventBridge rule, plus IAM and logs. A few exist only under a template parameter, as the tables below say: a default `polyris-up` install has 7 Lambdas. Purpose: **orchestrate**. It decides when each task runs, calls an AWS service and records what happened. It does not do your ETL work.
 
 **B. Your workloads.** Whatever your pipelines invoke. Every `@task.lambda_function(function_name="my-etl")` points at a Lambda in your account that YOU created outside polyris. Same for `@task.glue_job`, `@task.ecs_task`, `@task.batch_job`, `@task.athena_query`, `@task.sfn`, `@task.emr_step`. Polyris does not deploy or manage these — see [DSL.md](../features/DSL.md#how-polyris-relates-to-aws).
 
@@ -70,9 +70,9 @@ The names below leave out the prefix of your install. Every resource is named `<
 | `polyris-asset-fanout` | `asset-events` stream | Wakes the tasks waiting on new asset data and starts the pipelines scheduled on that asset |
 | `polyris-sweeper` | EventBridge Scheduler, every 5 minutes | Re-checks every run that is due, so a lost wake-up delays a task instead of losing it; fails a task whose work ended without an outcome; retries failed asset-triggered starts; reports the engine's health to the console |
 | `polyris-start-run` | Each pipeline run, as its first step | Writes the run's rows: one for the run and one per task |
-| `polyris-notify` | `run_task` | Reserved for alert delivery; no route of this console configures it |
+| `polyris-notify` | `run_task`, when a task waits for a decision or a later attempt succeeds; `polyris-console-api`, after an operator's action on a task | Logs the call and sends nothing. Polyris sends no alert outside the console (the bell) |
 | `polyris-ui-bootstrap` | CustomResource, stacks installed by `polyris-up` | Installs the prebuilt console UI into `ConsoleUiBucket`, writes its `config.js` and invalidates CloudFront |
-| `polyris-bucket-cleanup` | CustomResource on stack delete | Empties `ResultsBucket` + `ConsoleUiBucket` so CFN can delete them |
+| `polyris-bucket-cleanup` | CustomResource on stack delete; exists only with `AutoEmptyBucketsOnDelete=true` (default `false`) | Empties `ResultsBucket` + `ConsoleUiBucket` so CFN can delete them |
 
 ### EventBridge rule (1)
 
@@ -93,14 +93,14 @@ The names below leave out the prefix of your install. Every resource is named `<
 | `polyris-asset-subscriptions` | (asset, downstream_pipeline) edges — the asset-DAG's dependency graph |
 | `polyris-api-tokens` | Reserved for API tokens; nothing in this build creates one |
 
-All tables are on-demand billing, so idle cost is $0. Point-in-time recovery is enabled by default on the operational tables; `pipeline-specs` has none, since a redeploy writes its items again.
+All tables are on-demand billing, so idle cost is $0. Point-in-time recovery is off by default; `polyris-up --param EnablePitr=true` turns it on for `pipeline-tokens` and `pipeline-registry`. The other tables have none.
 
 ### S3 buckets (2)
 
 | Logical name | Contents |
 |--------------|----------|
 | `polyris-console-ui` | The compiled Console UI (HTML + JS + CSS). Read-only, fronted by CloudFront |
-| `polyris-results` | Large XCom payloads offloaded via `_s3_ref` claim-check (see [DATA_PASSING.md#large-outputs--claim-check-pattern](../features/DATA_PASSING.md#large-outputs--claim-check-pattern)) |
+| `polyris-results` | The templates `polyris-deploy` uploads for pipelines too large to send to CloudFormation inline (`cfn-pipeline-templates/`). Objects expire after 30 days. Polyris writes no task output here: outputs live in `pipeline-tokens` |
 
 Both buckets have `BlockPublicAccess` on and are readable only through the CloudFront OAC (UI bucket) or the polyris task/orchestration roles (results bucket).
 
@@ -113,9 +113,9 @@ Both buckets have `BlockPublicAccess` on and are readable only through the Cloud
 | `polyris-user-pool` | Authenticates Console users. Emits ID tokens the Console API validates via JWKS |
 | `polyris-user-pool-client` | The OAuth2 client the Console UI uses to exchange login credentials for tokens |
 
-When the `AdminEmail` parameter is set (`polyris-up --admin-email`), the stack also creates that user (`AWS::Cognito::UserPoolUser`); Cognito emails it a temporary password. Changing `AdminEmail` replaces the user.
+Both exist unless sign-in is off (`EnableCognitoAuth=false`). When the `AdminEmail` parameter is set (`polyris-up --admin-email`), the stack also creates that user (`AWS::Cognito::UserPoolUser`); Cognito emails it a temporary password. Changing `AdminEmail` replaces the user.
 
-MFA is available but off by default; enable per your org's policy via `aws cognito-idp update-user-pool`.
+MFA is off when the pool is created. If you turn on TOTP MFA in Cognito, the console accepts a code from an authenticator that is already registered for the user, and cannot register one: with MFA required, a user without a registered authenticator cannot sign in.
 
 ### CloudFront + API Gateway (Console UI)
 
@@ -123,13 +123,13 @@ MFA is available but off by default; enable per your org's policy via `aws cogni
 |--------------|------|---------|
 | `polyris-console-ui-distribution` | CloudFront distribution | Serves the Console UI over HTTPS with an AWS-managed cert |
 | `polyris-console-ui-oac` | CloudFront OriginAccessControl | Lets CloudFront read from `polyris-console-ui` bucket without making the bucket public |
-| `polyris-console-ui-headers` | CloudFront ResponseHeadersPolicy | Sets security headers (CSP, HSTS, X-Frame-Options) |
+| `polyris-console-ui-headers` | CloudFront ResponseHeadersPolicy | Sets security headers: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy` and HSTS |
 | `polyris-console-ui-url-rewrite` | CloudFront Function | Client-side routing — rewrites SPA paths to `/index.html` |
 | `polyris-console-api` | Serverless HttpApi (API Gateway v2) | Public HTTPS endpoint of the REST API, which the console UI calls |
 
 ### CloudWatch log groups (10)
 
-One per state machine (the test machines share one) and one per Lambda, except bucket-cleanup. Retention: 30 days by default (change via the `LogRetentionDays` CFN parameter at install).
+One per state machine (the test machines share one) and one per Lambda, except bucket-cleanup. Retention: 14 days by default (`polyris-up --param LogRetentionDays=<days>`). A pipeline's own log group, which `polyris-deploy` creates, keeps 30 days by default (`polyris-deploy --log-retention`).
 
 | Category | Log group name pattern |
 |----------|------------------------|
@@ -143,7 +143,7 @@ Your workload logs (Lambdas / Glue jobs / ECS tasks that your pipelines invoke) 
 
 ### IAM (12 roles + 4 managed policies)
 
-Roles the stack creates during install, all named `${Namespace}-${Stage}-polyris-*-role`. Full inventory + purpose per role in [IAM_PERMISSIONS.md#iam-roles-polyris-creates](IAM_PERMISSIONS.md#iam-roles-polyris-creates).
+Roles the stack creates during install, all named `${Namespace}-${Stage}-polyris-*-role`; the ui-bootstrap and bucket-cleanup roles only with their functions (above). Full inventory + purpose per role in [IAM_PERMISSIONS.md#iam-roles-polyris-creates](IAM_PERMISSIONS.md#iam-roles-polyris-creates).
 
 Two managed policies the stack publishes for you to attach to YOUR workloads' execution roles: `polyris-task-read`, `polyris-task-write`. Details in [DATA_PASSING.md#iam](../features/DATA_PASSING.md#iam). The third, `polyris-reconcile`, holds the dispatcher's own grants; the stack attaches it to its reconcile, asset-fanout and sweeper roles. The fourth, `polyris-deploy-policy`, is for the roles that run `polyris-deploy`.
 
@@ -170,7 +170,7 @@ A common admin/developer question during an incident. Table maps concepts to con
 | "Why did the task fail?" | The Console's task detail; then `/aws/states/polyris-run-task-helper` log group, filter by the task's `run_task` execution ARN |
 | "What's the current DAG for this pipeline?" | `polyris-pipeline-registry` DDB (partition key = pipeline name) names its `spec_id`; `polyris-pipeline-specs` holds the specs (partition key = `spec_id`), or run `polyris-output --json` |
 | "What did the upstream task return?" | `polyris-pipeline-tokens` DDB, key = `output#{pipeline}#{task}#{date}`, field `result` — or the Console UI's Task Detail → Output tab |
-| "Where's the large XCom payload the task pushed?" | `polyris-results` S3 bucket, at the `_s3_ref` path the DDB `result` field points to |
+| "Where's the large XCom payload the task pushed?" | The task's own S3 bucket, at the `_s3_ref` path the DDB `result` field points to ([DATA_PASSING.md](../features/DATA_PASSING.md#large-outputs--claim-check-pattern)) |
 | "Why did the Console API return 500?" | `/aws/lambda/polyris-console-api` log group, filter by request ID from the browser response |
 | "Which tasks depend on this one?" | The pipeline's graph in the Console, or `polyris-output --graph` in the pipeline's folder |
 | "Why is this task still waiting?" | The task's row in `polyris-pipeline-tokens`: `reasons` says what it waits for, as the dispatcher recorded it. The `/aws/lambda/polyris-reconcile` log group has one line per pass and one per row the pass changed |

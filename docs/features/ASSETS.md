@@ -12,7 +12,7 @@ Assets link pipelines through the data they produce, without references from one
 - **Producer**: a task that creates an asset (`outlets=[...]`)
 - **Consumer**: a pipeline that starts when an asset is ready (`schedule=[...]`), or a task that waits for it (`wait_for=[...]`)
 
-`polyris-output --assets` lists the assets that the pipeline file in the current folder declares, with their producers and consumers within that file.
+`polyris-output --assets` lists the assets in the `outlets` and `inlets` of the pipeline file in the current folder, with their producers and consumers within that file, and the assets that schedule its pipelines. A task's `wait_for` does not show.
 
 ## Known experimental limitations
 
@@ -82,11 +82,11 @@ Each successful producer run records a fact of the asset, dated by the run's dat
 
 A daily consumer of a weekly asset therefore uses the latest version from this week or the last one, and a run for a past date waits for a fact of its own date, never today's.
 
-A run's date is a day, such as `2026-01-12`, or the key of an hourly, weekly or monthly partition (`2026-01-12T06`, `2026-W03`, `2026-01`), which counts as its first day. A `wait_for` task in a run dated otherwise, for example `20260112`, fails with the cause.
+A run's date is a day, such as `2026-01-12`, or the key of an hourly, weekly or monthly partition (`2026-01-12T06`, `2026-W03`, `2026-01`), which counts as its first day. A run dated otherwise, for example `20260112`, fails before any task starts, and the bell shows the cause.
 
 ### Schema Declaration
 
-Declare a column schema directly in the asset definition. The schema is stored with the asset in the pipeline's task specs. A schema, like the Glue table and the owner below, describes the asset: nothing reads it while a pipeline runs, and `polyris-validate --all` compares the schemas that different pipelines declare.
+Declare a column schema directly in the asset definition. The schema is stored with the asset in the pipeline's task specs. A schema, like the Glue table and the owner below, describes the asset: nothing reads it while a pipeline runs, and `polyris-validate --all` compares the schemas that different pipelines declare on their `outlets`.
 
 **Recommended form: `Column` + `types`.**
 
@@ -157,7 +157,7 @@ Asset(name="retail/orders", schema=[
 All three forms are normalized to `List[Column]` internally. You can mix them
 in a single declaration if you are migrating gradually.
 
-**Schema conflict detection:** the same asset can be declared in multiple pipelines with different schemas — say a producer declares 8 columns and a consumer declares 3. `polyris-validate --all` warns about each such asset: a column declared with two types, or a different number of columns. Reconcile the divergent declaration based on the warning.
+**Schema conflict detection:** the same asset can be produced (`outlets`) in multiple pipelines with different schemas — say one declares 8 columns and another 3. `polyris-validate --all` warns about each such asset: a column declared with two types, or a different number of columns. It compares only the schemas on `outlets`, never the schema of an asset that a pipeline only consumes. Reconcile the divergent declaration based on the warning.
 
 ### Glue Catalog Reference
 
@@ -256,7 +256,7 @@ orders = Asset.from_pyarrow(
 ```
 
 Requires the `pyarrow` extra:
-`pip install "polyris[pyarrow] @ https://github.com/Polyris/polyris/archive/refs/tags/v1.3.0.tar.gz"`.
+`pip install "polyris[pyarrow] @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.0.tar.gz"`.
 The bridge to all six formats above goes through pyarrow as a hub — one
 optional dependency, many integrations.
 
@@ -298,7 +298,7 @@ orders = Asset.from_pydantic(Order, name="retail/orders")
 ```
 
 Requires the `pydantic` extra:
-`pip install "polyris[pydantic] @ https://github.com/Polyris/polyris/archive/refs/tags/v1.3.0.tar.gz"`.
+`pip install "polyris[pydantic] @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.0.tar.gz"`.
 Pydantic field descriptions, defaults, and `Optional[...]` markers all
 carry over.
 
@@ -564,7 +564,7 @@ A fact that no reader can place on a partition (for example, one recorded by an 
 
 ## Asset lineage
 
-`polyris-output --assets` prints, as JSON, the assets that the pipeline file in the current folder declares, with their producers and consumers within that file. A producer or consumer in another pipeline's file does not show:
+`polyris-output --assets` prints, as JSON, the assets in the `outlets` and `inlets` of the pipeline file in the current folder, with their producers and consumers within that file, and the assets that schedule its pipelines. A producer or consumer in another pipeline's file does not show:
 
 ```bash
 cd pipelines/acme && polyris-output --assets
@@ -574,7 +574,7 @@ cd pipelines/acme && polyris-output --assets
 |--------------|---------|
 | `outlets` | the task produces the asset |
 | `inlets` | the task consumes the asset (documentation only, no runtime effect) |
-| `wait_for` | the task consumes the asset and waits for it |
+| `wait_for` | not shown: a task that only waits for an asset is not listed |
 | `schedule=[asset]` | the pipeline is triggered by the asset |
 
 ---

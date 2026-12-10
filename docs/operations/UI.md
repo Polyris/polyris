@@ -64,8 +64,8 @@ The open pipeline's graph, for the run you pick (the date picker and the run sel
 | running | Blue (animated) |
 | success | Green |
 | failed | Red |
-| skipped | Orange |
-| stopped | Grey |
+| skipped | Slate grey |
+| stopped | Amber |
 | waiting_paused | Yellow |
 
 ---
