@@ -3,7 +3,9 @@
 polyris.io builds its /docs from ``docs/`` at the latest release tag, and its build
 fails on a ``.md`` file under ``docs/`` that the index does not list and that is not
 internal (``docs/CLAUDE.md``, *polyris.io publishes these docs*). This test fails on
-it in the pull request instead of at the release.
+it in the pull request instead of at the release. It reads the files git would commit:
+one git ignores and that was never added, such as the notes in ``docs/work/``,
+never reaches the site.
 
 The index is read as the website reads it (``scripts/docs/transform.ts`` in
 Polyris.github.io): a page is the first link in the first column of a table row
@@ -13,12 +15,14 @@ from __future__ import annotations
 
 import posixpath
 import re
+import subprocess
+from pathlib import Path
 from typing import Optional
 from urllib.parse import unquote
 
 import pytest
 
-from tests.docs._helpers import DOCS_DIR, rel
+from tests.docs._helpers import DOCS_DIR, git_env, markdown_files, rel
 
 INDEX = DOCS_DIR / "README.md"
 
@@ -74,7 +78,7 @@ def _internal(path: str) -> bool:
 
 def test_every_markdown_file_under_docs_is_in_the_index_or_internal() -> None:
     listed = indexed_pages(INDEX.read_text(encoding="utf-8"))
-    unlisted = [rel(path) for path in sorted(DOCS_DIR.rglob("*.md"))
+    unlisted = [rel(path) for path in markdown_files()
                 if path != INDEX and rel(path) not in listed and not _internal(rel(path))]
     assert not unlisted, (
         "polyris.io does not build with a .md file under docs/ that docs/README.md does not list "
@@ -94,3 +98,26 @@ def test_every_markdown_file_under_docs_is_in_the_index_or_internal() -> None:
 ])
 def test_the_index_is_read_as_the_website_reads_it(index: str, pages: set[str]) -> None:
     assert indexed_pages(index) == pages
+
+
+def test_the_files_read_are_those_git_would_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def git(cwd: Path, *args: str) -> str:
+        return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, env=git_env()).stdout.decode()
+
+    hook_repo, repo = tmp_path / "hook-repo", tmp_path / "repo"
+    for path in (hook_repo, repo):
+        path.mkdir()
+        git(path, "init", "-q")
+    monkeypatch.setenv("GIT_DIR", str(hook_repo / ".git"))  # as a git hook sets them
+    monkeypatch.setenv("GIT_INDEX_FILE", str(hook_repo / ".git" / "index"))
+    (repo / ".gitignore").write_text("docs/work/\n")
+    for name in ("docs/kept.md", "docs/gone.md", "docs/new.md", "docs/work/notes.md", "docs/work/added.md",
+                 "docs/image.png"):
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text("# Title\n")
+    git(repo, "add", "docs/kept.md", "docs/gone.md")
+    git(repo, "add", "--force", "docs/work/added.md")
+    (repo / "docs/gone.md").unlink()
+
+    assert markdown_files(repo) == [repo / "docs/kept.md", repo / "docs/new.md", repo / "docs/work/added.md"]
+    assert git(hook_repo, "ls-files") == ""
