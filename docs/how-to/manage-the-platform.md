@@ -151,6 +151,6 @@ cd hello-world && polyris-destroy      # each pipeline first, from its directory
 polyris-down                           # then the platform
 ```
 
-Destroy the pipelines first: `polyris-down` refuses while pipelines are still deployed on the platform, and CloudFormation can't delete the platform's schedule role while a scheduled pipeline's stack imports it. Then `polyris-down` lists what it deletes and asks you to type the stack name. The DynamoDB tables (run history, pipeline registry) are always deleted. If `ResultsBucket` still holds task results it stops; re-run with `--delete-data` once you have what you need. It also deletes the artifacts bucket when no other platform is left in the region.
+Destroy the pipelines first: `polyris-down` refuses while pipelines are still deployed on the platform, and CloudFormation can't delete the platform's schedule role while a scheduled pipeline's stack imports it. Then `polyris-down` lists what it deletes and asks you to type the stack name. The DynamoDB tables (run history, pipeline registry) are always deleted. If `ResultsBucket` still holds objects (the templates `polyris-deploy` uploads for large pipelines, each kept 30 days) it stops; re-run with `--delete-data`. It also deletes the artifacts bucket when no other platform is left in the region.
 
 > **Warning:** deletion is permanent.

@@ -88,8 +88,10 @@ def create_change_set(
     if status == "UPDATE_ROLLBACK_FAILED":
         raise ChangeSetError(
             f"Stack {stack_name} is UPDATE_ROLLBACK_FAILED: its last update failed, and so did the rollback. "
-            f"Finish the rollback with aws cloudformation continue-update-rollback --stack-name {stack_name} "
-            f"(add --resources-to-skip with the resources its events name), then deploy again."
+            f"The infrastructure engineer finishes the rollback under the install permissions, since the pipeline "
+            f"deploy policy does not grant cloudformation:ContinueUpdateRollback: "
+            f"aws cloudformation continue-update-rollback --stack-name {stack_name} "
+            f"(add --resources-to-skip with the resources its events name). Then deploy again."
         )
     if status and status.endswith("_IN_PROGRESS") and status != "REVIEW_IN_PROGRESS":
         raise ChangeSetError(f"Stack {stack_name} is busy ({status}). Try again when it finishes.")

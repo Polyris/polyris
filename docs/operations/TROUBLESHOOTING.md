@@ -39,7 +39,7 @@ Then start a run from the console. After an upgrade, redeploy every pipeline.
    aws dynamodb get-item --table-name "${NAMESPACE}-${STAGE}-polyris-pipeline-registry" --key '{"pipeline_name": {"S": "my-pipeline"}}'
    ```
 
-**Fix:** run `polyris-deploy` again, or `polyris-register --name my-pipeline` ([REGISTRATION.md](../features/REGISTRATION.md#manual-registration-cli)). Each run also registers its pipeline as its first step, so a run started in the AWS console brings it back too.
+**Fix:** run `polyris-deploy` again, or `polyris-register` with the pipeline's state machine ARN, `arn:aws:states:<region>:<account>:stateMachine:<namespace>-<stage>-polyris-my-pipeline` ([REGISTRATION.md](../features/REGISTRATION.md#manual-registration-cli)). Each run also registers its pipeline as its first step, so a run started in the AWS console brings it back too.
 
 ---
 
@@ -229,7 +229,7 @@ aws iam simulate-principal-policy --policy-source-arn "arn:aws:iam::123456789012
 
 **Cause:** the deploy ran under the deploy policy alone, after the old deploy permissions were detached. Only those, or the infrastructure engineer's credentials, may pass the pipeline's own scheduler role back to its schedule ([Upgrade to 1.4.0](../how-to/manage-the-platform.md#upgrade-to-140)).
 
-**Fix:** finish the rollback without that step, as the author: `aws cloudformation continue-update-rollback --stack-name <pipeline stack> --resources-to-skip PipelineSchedule`. The schedule keeps the platform's schedule role, which works. Fix the first failure the stack's events name, before the rollback, and deploy again. The old scheduler role is then left behind: the infrastructure engineer deletes it as in step 5 of the upgrade. Don't attach the old permissions again to recover: they let an author make any role.
+**Fix:** the infrastructure engineer finishes the rollback without that step, under the install permissions, since the deploy policy does not grant `cloudformation:ContinueUpdateRollback`: `aws cloudformation continue-update-rollback --stack-name <pipeline stack> --resources-to-skip PipelineSchedule`. The schedule keeps the platform's schedule role, which works. Fix the first failure the stack's events name, before the rollback, and deploy again. The old scheduler role is then left behind: the infrastructure engineer deletes it as in step 5 of the upgrade. Don't attach the old permissions again to recover: they let an author make any role.
 
 ---
 
@@ -295,7 +295,7 @@ See [CONFIGURATION.md](../reference/CONFIGURATION.md).
 
 To import polyris in your own Python (tests, CI):
 ```bash
-pip install "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.3.0.tar.gz"
+pip install "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.0.tar.gz"
 ```
 Use the tag of your platform's version.
 
@@ -309,7 +309,16 @@ Use the tag of your platform's version.
 1. Open `<console URL>/config.js`: its `API_URL` should be the `ConsoleApiUrl` stack output followed by `/api`.
 2. The browser's console (F12 → Console) for errors.
 
-**Fix:** run `polyris-up` again; it rewrites `config.js` from the stack's outputs.
+**Fix:** the stack writes `config.js` itself (its `UiBootstrap` resource), when it is created and when an update changes the release or a value the file holds. `polyris-up` of the release the stack already runs prints `already up to date` and rewrites nothing. To correct the file on an unchanged stack, fix it by hand with the stack's `ConsoleUiBucket` and `ConsoleUiDistributionId` outputs:
+
+```bash
+aws s3 cp s3://<ConsoleUiBucket>/config.js config.js
+# set API_URL in config.js to the ConsoleApiUrl output followed by /api
+aws s3 cp config.js s3://<ConsoleUiBucket>/config.js --content-type application/javascript --cache-control "public, max-age=0, must-revalidate"
+aws cloudfront create-invalidation --distribution-id <ConsoleUiDistributionId> --paths /config.js
+```
+
+On a stack deployed from a checkout, run `ui/deploy.sh` again instead ([FROM_SOURCE.md](../deployment/FROM_SOURCE.md)).
 
 ---
 

@@ -95,7 +95,7 @@ The check runs in the `console-api` Lambda, not in an API Gateway authorizer: it
 | User pool | `<namespace>-<stage>-polyris-console`, app client `<namespace>-<stage>-polyris-console-client` |
 | Password | 12+ characters with upper- and lowercase letters and a number; a temporary password expires after 7 days |
 | Tokens | Access token 1 hour, refresh token 30 days; the console refreshes the access token on its own. Sign-out clears the tokens from this browser |
-| MFA | Off when the pool is created (`MfaConfiguration` in `sam/template.yaml`). If you turn it on in Cognito, the login page asks for a code from a TOTP app |
+| MFA | Off when the pool is created (`MfaConfiguration` in `sam/template.yaml`). If you turn on TOTP MFA in Cognito, the login page accepts a code from an authenticator app already registered for the user. It cannot register one: it shows no secret or QR code. With MFA required, a user without a registered authenticator cannot sign in |
 
 The user pool carries the tags `polyris:namespace`, `polyris:stage` and `polyris:component`.
 

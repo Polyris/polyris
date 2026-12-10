@@ -1008,8 +1008,10 @@ def deploy_pipeline(
             # The pipeline's own scheduler role from before 1.4: only the deploy permissions of 1.3, or the
             # infrastructure engineer's, may pass it back to its schedule (ADR #142 §7).
             print("   The rollback could not give the schedule back the pipeline's own scheduler role from before "
-                  f"1.4. Finish it with {_c(f'aws cloudformation continue-update-rollback --stack-name {stack_name} --resources-to-skip PipelineSchedule', CYAN)}, "
-                  "fix the first failure its events name, and deploy again (docs/operations/TROUBLESHOOTING.md).")
+                  "1.4. The infrastructure engineer finishes it under the install permissions, since the deploy "
+                  "policy does not grant cloudformation:ContinueUpdateRollback: "
+                  f"{_c(f'aws cloudformation continue-update-rollback --stack-name {stack_name} --resources-to-skip PipelineSchedule', CYAN)}. "
+                  "Then fix the first failure its events name, and deploy again (docs/operations/TROUBLESHOOTING.md).")
         elif denied:
             policy = outputs.get(OUTPUT_DEPLOY_POLICY)
             print(f"   The role that runs polyris-deploy may not pass the platform's roles. Attach the platform's "

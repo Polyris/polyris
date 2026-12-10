@@ -1055,7 +1055,7 @@ def run_down(args: argparse.Namespace) -> None:
     results = buckets.get("ResultsBucket")
     if results and counts.get("ResultsBucket") and not args.delete_data:
         raise UpError(
-            f"{results} holds {counts['ResultsBucket']} task results. Nothing was deleted.",
+            f"{results} holds {counts['ResultsBucket']} files: templates polyris-deploy uploaded. Nothing was deleted.",
             "Back them up if you need them, then re-run with --delete-data.",
         )
     if not args.yes:
@@ -1161,7 +1161,7 @@ def build_down_parser() -> argparse.ArgumentParser:
     )
     _common_args(parser)
     parser.add_argument("--delete-data", action="store_true",
-                        help="Also delete task results in ResultsBucket (refused without this flag)")
+                        help="Also delete the templates polyris-deploy uploaded to ResultsBucket (refused without this flag)")
     colorize_parser(parser)
     return parser
 

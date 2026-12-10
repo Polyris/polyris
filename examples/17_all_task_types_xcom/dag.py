@@ -27,7 +27,7 @@ Per-task xcom pattern:
   aggregates; publishes ``{"silver_count", "s3_silver"}`` via ``xcom.push()``.
 * ``summary_athena`` — Athena SQL. Its threshold is baked into the query **at
   DAG-definition time** (``SILVER_THRESHOLD``; Athena SQL can't call xcom at
-  runtime; see DATA_PASSING.md#emr-and-athena--reads-yes-xcompush-no). The
+  runtime; see DATA_PASSING.md#emr-and-athena--no-xcom). The
   task's xcom output is the ``run_task``-captured ``{QueryExecution: {QueryExecutionId: ...}}``
   AWS metadata — Athena has no SDK hook for ``xcom.push()``. Downstream reads
   that metadata and unpacks it.
@@ -158,7 +158,7 @@ with DAG(
     # -----------------------------------------------------------------------
     #
     # This is the documented "Lambda-after-Athena" pattern
-    # (docs/features/DATA_PASSING.md#emr-and-athena) that gives Athena results
+    # (docs/features/DATA_PASSING.md#emr-and-athena--no-xcom) that gives Athena results
     # a real xcom payload for anything downstream. The handler carries polyris
     # SDK (needed for xcom.get to unpack the metadata deterministically).
     #

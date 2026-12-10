@@ -12,7 +12,7 @@ raw ``s3://`` URIs from ``--additional-python-modules`` for arbitrary wheels
 (pip has no native s3 scheme). Use ``--extra-py-files`` which is s3-aware
 and accepts .whl/.egg/.py:
     DefaultArguments:
-      "--extra-py-files": "s3://<bucket>/polyris-1.0.0-py3-none-any.whl"
+      "--extra-py-files": "s3://<bucket>/polyris-1.4.0-py3-none-any.whl"
 
 IAM (identical to transform_spark):
     - AWSGlueServiceRole

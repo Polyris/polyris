@@ -1,6 +1,6 @@
 # Notifications in the console
 
-When a task fails, waits for your [decision](../../GLOSSARY.md#decision), or polyris could not carry out part of a run, the console shows a notification under the bell in its header. There is nothing to configure: the bell and its panel are always on. This page lists what makes a notification, how to act on one, and how to read them from a script.
+When a task fails, waits for your [decision](../../GLOSSARY.md#decision), or polyris could not carry out part of a run, the console shows a notification under the bell in its header. polyris sends no alert outside the console: no email, no Slack message, no page. While the console is open, it also shows unread notifications as pop-ups and, if you allow it, new ones as your browser's notifications; the toggle at the top of the bell's panel turns those and the bell's badge off for you in this browser, and the panel's list stays. This page lists what makes a notification, how to act on one, and how to read them from a script.
 
 ## What triggers a notification
 

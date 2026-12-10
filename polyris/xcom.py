@@ -643,11 +643,11 @@ def push(
         ClientError: DDB UpdateItem failed (permission / throttling).
 
     Note (Lambda):
-        Calling ``xcom.push()`` from a Lambda handler races with run_task's
-        record of the success. If the push finishes AFTER the handler returns,
-        run_task may or may not see the marker depending on timing. Prefer
-        ``return value`` from Lambda. This function emits a ``UserWarning`` if
-        ``AWS_LAMBDA_FUNCTION_NAME`` is set. See DATA_PASSING.md.
+        A Lambda passes data by returning it. run_task keeps a push only from
+        the run_id of its own execution, which a Lambda's event does not carry,
+        and records the handler's return value as the output. This function
+        emits a ``UserWarning`` if ``AWS_LAMBDA_FUNCTION_NAME`` is set. See
+        DATA_PASSING.md, *Lambda write pattern*.
 
     Note (cross-account):
         Cross-account tasks (task role in a different AWS account than the
@@ -661,14 +661,14 @@ def push(
     """
     import warnings
 
-    # Lambda-runtime warning — the race with run_task's record of the success is real. Emit
+    # Lambda-runtime warning — run_task records a Lambda's return value, never its push. Emit
     # once per call so users see it in CloudWatch logs; stacklevel=2 points the
     # warning at the caller's line, not this module.
     if os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
         warnings.warn(
-            "xcom.push() called from a Lambda handler. Prefer `return value` — "
-            "an async push after the handler returns may race with run_task's "
-            "record of the success. See docs/features/DATA_PASSING.md#lambda-write-pattern.",
+            "xcom.push() called from a Lambda handler: run_task records the handler's "
+            "return value as the output, not a push. Return the value instead. "
+            "See docs/features/DATA_PASSING.md#lambda-write-pattern.",
             UserWarning,
             stacklevel=2,
         )

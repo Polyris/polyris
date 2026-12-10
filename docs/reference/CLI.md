@@ -26,7 +26,7 @@ Prints the list of commands and exits.
 
 ```bash
 polyris              # print the command index
-polyris --version    # print the installed version, e.g. "polyris 1.3.0"
+polyris --version    # print the installed version, e.g. "polyris 1.4.0"
 ```
 
 The installed version is also the platform version `polyris-up` installs, so quote it in a bug report.
@@ -51,7 +51,7 @@ polyris-up --namespace acme --stage prod     # a second stage next to an existin
 | `--admin-email` | First console admin; Cognito emails a temporary password |
 | `--param KEY=VALUE` | Set a template parameter (repeatable). Unset parameters keep their current value. `Namespace`, `Stage`, `ArtifactsBucket`, `UiArtifactsPrefix` are refused |
 | `--stack` | Platform stack name (default: the one stack tagged as a polyris platform, or `<namespace>-<stage>` when those flags are given). Naming a platform stack created with `sam deploy` switches it to `polyris-up` (asks to confirm); a stack that isn't a polyris platform is refused |
-| `--profile`, `--region` | AWS profile / region (default: `AWS_REGION`, then the standard credential chain; no region anywhere is an error) |
+| `--profile`, `--region` | AWS profile / region (default profile: the standard credential chain, `AWS_PROFILE` included; default region: `POLYRIS_REGION`, then `AWS_REGION`, then the profile's; no region anywhere is an error) |
 | `--archive` | Deploy a local release archive (from `scripts/build_platform_release.py`) instead of downloading one |
 | `--yes` | Don't ask for confirmation |
 | `--accept-data-loss` | Allow a change that replaces or removes a DynamoDB table, S3 bucket, the Cognito user pool or the admin user. `--yes` never does |
@@ -69,13 +69,13 @@ The release archive is cached in `~/.cache/polyris/<version>/`; artifacts go to 
 Deletes the platform stack. Lists the DynamoDB tables (always deleted) and buckets with their object counts, then asks you to type the stack name.
 
 ```bash
-polyris-down                    # refuses while ResultsBucket holds task results
-polyris-down --delete-data      # also delete task results
+polyris-down                    # refuses while ResultsBucket holds objects
+polyris-down --delete-data      # also empty and delete ResultsBucket
 ```
 
 | Option | Description |
 |--------|-------------|
-| `--delete-data` | Empty and delete `ResultsBucket` too |
+| `--delete-data` | Empty and delete `ResultsBucket` too. It holds the templates `polyris-deploy` uploads for large pipelines, each kept 30 days |
 | `--stack`, `--profile`, `--region` | As for `polyris-up` |
 | `--yes` | Don't ask for confirmation |
 
@@ -178,7 +178,7 @@ Prints what polyris generates from a pipeline file, without AWS.
 polyris-output --json                       # the Step Functions definition and its task specs
 polyris-output --mermaid                    # a Mermaid diagram
 polyris-output --graph                      # an ASCII graph
-polyris-output --assets                     # the assets this file declares
+polyris-output --assets                     # the assets of the file's outlets, inlets and schedules
 polyris-output --json --file my_pipeline.py
 polyris-output --json --select my-dag-id    # one DAG of a file with several
 ```
@@ -188,7 +188,7 @@ polyris-output --json --select my-dag-id    # one DAG of a file with several
 | `--json` | The Step Functions definition (`definition`) and the task specs `polyris-deploy` writes (`specs`: `spec_id`, `task_count`, `format_version` and each task's spec) |
 | `--mermaid` | A Mermaid diagram |
 | `--graph` | An ASCII graph |
-| `--assets` | The assets this pipeline file declares, with their producers and consumers within the file, as JSON |
+| `--assets` | The assets of the file's `outlets` and `inlets`, with their producers and consumers within the file, and those that schedule its pipelines, as JSON. A `wait_for` is not shown |
 | `--file`, `-f` | Pipeline file (default: `dag.py`) |
 | `--select` | One DAG by its ID, for a file with several |
 
@@ -207,9 +207,9 @@ polyris-deploy --all                  # every pipeline folder in this folder
 
 | Option | Description |
 |--------|-------------|
-| `--stage` | Stage (default: `config.py`'s `DEFAULT_STAGE`). The pipeline file reads it as `POLYRIS_STAGE` |
-| `--stack` | The platform stack to read outputs from (default: `config.py`'s `ENVIRONMENTS[stage].stack_name`, or the one `polyris-up` platform in the region) |
-| `--profile` | AWS profile (default: from `config.py`, or the standard credential chain) |
+| `--stage` | Stage (default: `POLYRIS_STAGE`, then `config.py`'s `DEFAULT_STAGE`). The pipeline file reads it as `POLYRIS_STAGE` |
+| `--stack` | The platform stack to read outputs from (default: `POLYRIS_STACK` or `POLYRIS_STACK_NAME`, then `config.py`'s `ENVIRONMENTS[stage].stack_name`, then the one `polyris-up` platform in the region) |
+| `--profile` | AWS profile (default: `POLYRIS_PROFILE`, then `AWS_PROFILE`, then `config.py`'s `profile`, then the standard credential chain). A variable wins over `config.py` without a warning ([CONFIGURATION.md](CONFIGURATION.md#which-configpy-and-what-wins)) |
 | `--region` | AWS region (default: `POLYRIS_REGION` / `AWS_REGION`, then `config.py`, then your profile's region) |
 | `--file` | Pipeline file (default: `dag.py`). Not used with `--all`/`--only` |
 | `--select` | One DAG by its ID, for a file with several; with `--all`/`--only`, the DAG to deploy from each folder |
@@ -228,7 +228,7 @@ The stack holds no IAM role.
 
 **Before the stack.** `polyris-deploy` refuses a task whose `role=` names a role of the platform's account outside the path `/polyris-tasks/` ([give-a-task-a-role-of-its-own.md](../how-to/give-a-task-a-role-of-its-own.md)). It checks that the AWS resources your tasks name exist, and stops if one does not. It writes each task's spec to the platform's `pipeline-specs` table, reads the version back and checks it; a spec it cannot write or confirm stops the deploy before the stack changes. A pipeline beyond a limit of [DSL.md → Pipeline limits](../features/DSL.md#pipeline-limits) is refused before anything reaches AWS. After the stack deploys, it records the pipeline in the console's registry and prints `✅ <dag_id> deployed successfully!`.
 
-**Which platform.** The stack: `--stack`, then `stack_name` in `config.py`, then the one stack `polyris-up` tagged in the region; several tagged stacks and no name is an error that asks for `--stack`. Without a `config.py`, the namespace and the stage come from that platform stack.
+**Which platform.** The stack: `--stack`, then `POLYRIS_STACK` or `POLYRIS_STACK_NAME`, then `stack_name` in `config.py`, then the one stack `polyris-up` tagged in the region; several tagged stacks and no name is an error that asks for `--stack`. Without a `config.py`, the namespace and the stage come from that platform stack.
 
 **Needs:** the platform, installed with `polyris-up` ([QUICKSTART.md](../getting-started/QUICKSTART.md)), and AWS credentials for its account and region with the deploy permissions of [IAM_PERMISSIONS.md](../deployment/IAM_PERMISSIONS.md#deploy--per-pipeline-polyris-deploy).
 
@@ -268,7 +268,7 @@ It stops the pipeline's running runs until the stack is gone; a task already run
 
 ## polyris-register
 
-Registers a deployed pipeline in the console's registry, without running it. Use it when a deployed pipeline is missing from the console ([REGISTRATION.md](../features/REGISTRATION.md)).
+Registers a deployed pipeline in the console's registry, without running it. Use it when a deployed pipeline is missing from the console ([REGISTRATION.md](../features/REGISTRATION.md)). Pipeline authors pass the ARN: it needs only `states:StartExecution`, which the deploy policy grants. `--name` also lists the account's state machines (`states:ListStateMachines`), which the deploy policy does not grant.
 
 ```bash
 polyris-register arn:aws:states:us-east-1:123456789012:stateMachine:mycompany-dev-polyris-my-pipeline
@@ -281,7 +281,7 @@ polyris-register --name my-pipeline --json
 | Option | Description |
 |--------|-------------|
 | `arn` | The pipeline's state machine ARN (positional, optional) |
-| `--name`, `-n` | Pipeline name (instead of the ARN) |
+| `--name`, `-n` | Pipeline name (instead of the ARN); needs `states:ListStateMachines` |
 | `--region`, `-r` | AWS region (default: the region of the ARN, or of your AWS profile) |
 | `--profile`, `-p` | AWS profile |
 | `--namespace` | Namespace prefix for the search by name |

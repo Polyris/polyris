@@ -2,6 +2,8 @@
 
 ### Fixed
 
+- **The docs and the examples installed polyris 1.3.0.** Every install command, the CI example of *Project structure* among them, now installs the current release: a 1.3 `polyris-deploy` cannot deploy a scheduled pipeline under the 1.4 deploy policy. `scripts/release.sh` sets these versions at each release (`scripts/docs_version.py`), and a docs test fails on one left behind.
+- **Statements of the docs that the code contradicts**, found by a review of polyris.io/docs: point-in-time recovery is off by default; the console sets no Content-Security-Policy; EMR and Athena tasks read no xcom, and a Lambda passes data by returning it, not with `xcom.push()`; a redeploy leaves the tasks of a running run on their version; polyris sends no alert outside the console; and more, listed in the pull request.
 - A test of `polyris-up` took a fixed version for one newer than the installed polyris, and failed on `main` once the release raised the version to 1.4.0; it now derives that version from the installed one.
 
 ### Documentation

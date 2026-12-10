@@ -82,6 +82,11 @@ echo "→ bumping the polyris pin of the console and coordination Lambdas"
 sed -i "s|polyris @ git+https://github.com/Polyris/polyris@v[0-9]*\.[0-9]*\.[0-9]*|polyris @ git+https://github.com/Polyris/polyris@$VERSION|" \
   sam/lambdas/console_api/requirements.txt sam/lambdas/coordination/requirements.txt
 
+echo "→ bumping the polyris version the docs and examples install"
+DOC_PIN_FILES=()
+while IFS= read -r f; do DOC_PIN_FILES+=("$f"); done < <(python3 scripts/docs_version.py files)
+python3 scripts/docs_version.py set "$VERSION"
+
 make check-versions
 
 echo "→ CHANGELOG.md: Unreleased → $VERSION - $(date +%F)"
@@ -90,7 +95,8 @@ python3 scripts/changelog_release.py cut "$VERSION" "$(date +%F)"
 # ── Commit + tag ───────────────────────────────────────────────────────────────
 
 RELEASE_FILES=(pyproject.toml polyris/__init__.py ui/package.json CHANGELOG.md
-               sam/lambdas/console_api/requirements.txt sam/lambdas/coordination/requirements.txt)
+               sam/lambdas/console_api/requirements.txt sam/lambdas/coordination/requirements.txt
+               "${DOC_PIN_FILES[@]}")
 # The tree was clean at the start: put back what this run bumped and cut, so a re-run starts clean.
 restore_release_files() { git restore --staged --worktree "${RELEASE_FILES[@]}"; }
 

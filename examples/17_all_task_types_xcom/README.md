@@ -30,8 +30,8 @@ The chain terminates at `publish_sfn`; its Output contains the final
 
 ## What's excluded and why
 
-- **EMR** — `xcom.push()` is not supported for EMR (see
-  [DATA_PASSING.md](../../docs/features/DATA_PASSING.md#emr-and-athena--reads-yes-xcompush-no)).
+- **EMR** — an EMR step can neither read nor push xcom (see
+  [DATA_PASSING.md](../../docs/features/DATA_PASSING.md#emr-and-athena--no-xcom)).
   A pipeline requiring "every task fully participates" cannot include EMR.
 
 ## Athena's asymmetric role
@@ -105,8 +105,8 @@ New (add to `testing-infra/test-resources.yaml` or a companion stack):
 | Task | Resource | Notes |
 |------|----------|-------|
 | `seed_lambda` | Lambda `polyris-test-xcom-all-seed` | inline handler — see `lambda_handlers/seed.py`; no SDK |
-| `transform_spark` | Glue Spark job `polyris-test-xcom-all-transform-spark` | `Command.Name = glueetl`, `GlueVersion = 5.0` (Python 3.11, matches polyris `requires-python`), `DefaultArguments: --extra-py-files: s3://…/polyris-1.3.0-*.whl`, PolyrisTaskRead/Write policies |
-| `aggregate_pyshell` | Glue pythonshell job `polyris-test-xcom-all-aggregate-pyshell` | `Command.Name = pythonshell`, `DefaultArguments: --extra-py-files: s3://…/polyris-1.3.0-*.whl`, PolyrisTaskRead/Write |
+| `transform_spark` | Glue Spark job `polyris-test-xcom-all-transform-spark` | `Command.Name = glueetl`, `GlueVersion = 5.0` (Python 3.11, matches polyris `requires-python`), `DefaultArguments: --extra-py-files: s3://…/polyris-*.whl`, PolyrisTaskRead/Write policies |
+| `aggregate_pyshell` | Glue pythonshell job `polyris-test-xcom-all-aggregate-pyshell` | `Command.Name = pythonshell`, `DefaultArguments: --extra-py-files: s3://…/polyris-*.whl`, PolyrisTaskRead/Write |
 | `summary_athena` | Table `analytics.silver_stats` with column `silver_count` | pre-populated for the demo; the query is deterministic |
 | `resolve_athena` | Lambda `polyris-test-xcom-all-resolve-athena` | the SDK in its zip (`polyris-build-lambda`), PolyrisTaskRead + `athena:GetQueryResults` + `s3:GetObject` on workgroup output |
 | `compute_ecs` | ECS TaskDefinition `polyris-test-xcom-all-compute` | Python-capable image (see `ecs_task_code/compute.py` docstring for Dockerfile sketch), PolyrisTaskRead/Write on the task role |
@@ -156,7 +156,7 @@ renders each hop as one row with a green stripe.
 ## This is a smoke test — not a production pattern
 
 The ECS / Batch containers in this example use a **runtime install** pattern:
-`python:3.12` base image → `pip install 'polyris @ git+https://github.com/Polyris/polyris@v1.3.0'`
+`python:3.12` base image → `pip install 'polyris @ git+https://github.com/Polyris/polyris@v1.4.0'`
 at container start → run inline `xcom.get()` / `xcom.push()` code. This is
 fine for smoke-testing that `run_task` injects `POLYRIS_*` env vars and
 `xcom.push()` reaches DDB end-to-end, but it has multiple runtime failure
@@ -180,15 +180,15 @@ Sketch:
 
 ```dockerfile
 FROM python:3.12-slim
-RUN pip install --no-cache-dir 'polyris @ git+https://github.com/Polyris/polyris@v1.3.0'
+RUN pip install --no-cache-dir 'polyris @ git+https://github.com/Polyris/polyris@v1.4.0'
 COPY compute.py /app/compute.py
 CMD ["python", "/app/compute.py"]
 ```
 
 ```bash
-docker build -t <your-account>.dkr.ecr.<region>.amazonaws.com/polyris-compute:1.3.0 .
+docker build -t <your-account>.dkr.ecr.<region>.amazonaws.com/polyris-compute:latest .
 aws ecr get-login-password ... | docker login ...
-docker push <your-account>.dkr.ecr.<region>.amazonaws.com/polyris-compute:1.3.0
+docker push <your-account>.dkr.ecr.<region>.amazonaws.com/polyris-compute:latest
 ```
 
 Then point `AWS::ECS::TaskDefinition.ContainerDefinitions[].Image` at that

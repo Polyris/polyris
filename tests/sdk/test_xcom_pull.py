@@ -738,7 +738,7 @@ def test_push_missing_run_id_env_gives_actionable_error(monkeypatch):
 
 
 def test_push_from_lambda_emits_userwarning(monkeypatch):
-    """B2: warn when called from Lambda runtime — race with wrapper Save_Success."""
+    """B2: warn when called from Lambda runtime — run_task records the return value, not a push."""
     _set_push_env(monkeypatch)
     monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "my-lambda")
     ddb = FakePushDDB()

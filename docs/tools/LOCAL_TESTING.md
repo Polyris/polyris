@@ -51,7 +51,7 @@ polyris-local --mock
 The same functions, for your tests. Install polyris into your test environment (the CLI's own environment is separate):
 
 ```bash
-pip install "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.3.0.tar.gz"
+pip install "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.0.tar.gz"
 ```
 
 Then, from the pipeline folder:

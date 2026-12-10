@@ -2,13 +2,13 @@
 
 How to run polyris from a checkout of this repo — to test a change to the template, a Lambda or the UI before it is released. To install a released version, use [QUICKSTART.md](../getting-started/QUICKSTART.md) instead.
 
-You need the AWS SAM CLI, Node.js 20.19+, Python 3.11+ and AWS credentials.
+You need the AWS SAM CLI, the AWS CLI (`ui/deploy.sh` calls it), Node.js 20.19+, Python 3.11+ and AWS credentials.
 
 ## Deploy with SAM
 
 ```bash
 git clone https://github.com/Polyris/polyris.git && cd polyris
-pip install -e .
+pip install -e ".[dev]"   # the dev extra brings PyYAML, which scripts/build_platform_release.py needs
 
 # The console and coordination Lambdas install polyris from their requirements.txt,
 # pinned to the last release: point both at this checkout. Don't commit this change;
