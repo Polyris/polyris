@@ -21,6 +21,10 @@
 
 - A test of `polyris-up` took a fixed version for one newer than the installed polyris, and failed on `main` once the release raised the version to 1.4.0; it now derives that version from the installed one.
 
+### Documentation
+
+- `docs/CLAUDE.md` states the rules polyris.io reads the docs by: `docs/README.md` is the site's index, every page has one `# Title`, section and file names make the URLs, and relative links and anchors must resolve. `tests/docs/test_docs_index.py` fails a pull request that adds a `.md` under `docs/` that is neither in the index nor internal, which would stop the website's build at the release. A published page names another tool only to map its concepts for a reader moving from it; comparisons stay in the README.
+
 ## v1.4.0 - 2026-11-29
 
 1.4.0 separates who installs the platform from who deploys pipelines, closes the IAM holes of 1.3.2 (ADR #142), and ends support for 1.2.

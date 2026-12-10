@@ -309,8 +309,8 @@ One-line inventory — for what each one does see
 
 ## Cost Model
 
-Full breakdown (per-run cost per AWS service, small-deployment total,
-MWAA comparison) is in the root [README § Cost](../../README.md#cost).
+Full breakdown (per-run cost per AWS service, small-deployment total)
+is in the root [README § Cost](../../README.md#cost).
 The runtime primitives — Step Functions transitions, Lambda invocations,
 DynamoDB read/write units, CloudWatch Logs GB — are all pay-per-request.
 No always-on control plane, so idle cost is near zero.
