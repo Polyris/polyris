@@ -329,12 +329,17 @@ def test_the_install_day_is_the_stacks_creation_day_in_utc():
 
 
 def test_the_notice_says_what_where_why_how_to_turn_it_off_and_links_the_page():
-    text = "\n".join(telemetry.notice())
+    lines = telemetry.notice()
+    assert len(lines) <= 7 and all(len(line) <= telemetry.NOTICE_WIDTH for line in lines)
+    text = " ".join(lines)
     host = str(urllib.parse.urlparse(telemetry.RECEIVER_URL).hostname)     # where it goes: whatever the release sets
     for part in ("once a day", host, "Why:", "polyris-up --telemetry disable",
                  "DO_NOT_TRACK=1", "Settings → Telemetry", telemetry.LINK):
         assert part in text
     assert "`" not in text      # plain terminal text (polyris/CLAUDE.md, CLI color output)
+    marked = " ".join(telemetry.notice(mark=lambda part: f"<{part}>"))
+    assert "<polyris-up --telemetry disable>" in marked and f"<{telemetry.LINK}>" in marked
+    assert marked.replace("<", "").replace(">", "") == text      # the mark adds nothing but itself
 
 
 def test_the_bulk_backfill_state_machine_starts_its_runs_as_a_backfill():

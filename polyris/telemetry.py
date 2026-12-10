@@ -20,13 +20,14 @@ import hashlib
 import http.client
 import json
 import statistics
+import textwrap
 import urllib.error
 import urllib.request
 import uuid
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Mapping, Optional, Sequence, Tuple, get_args
+from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple, get_args
 
 from . import __version__
 from .constants import ExecutionStatus, TaskSpecKey, TaskTypeLiteral, TelemetryOutcome, TelemetrySetting
@@ -71,6 +72,8 @@ ANSWER = "answer"                      # the answer's text, cut to ANSWER_MAX ch
 OUTCOME = "outcome"                    # TelemetryOutcome
 BODY = "body"                          # the JSON as sent; empty when the ping could not be built
 ANSWER_MAX = 500
+#: The notice's lines, whatever the receiver's host: as wide as the other lines polyris-up prints.
+NOTICE_WIDTH = 96
 
 
 class RowError(ValueError):
@@ -374,16 +377,16 @@ def install_day(created: datetime) -> str:
     return _day(created if created.tzinfo else created.replace(tzinfo=timezone.utc))
 
 
-def notice() -> Tuple[str, ...]:
-    """What ``polyris-up`` prints when it first turns telemetry on (ADR #143 §4): it asks nothing."""
+def notice(mark: Callable[[str], str] = lambda text: text) -> Tuple[str, ...]:
+    """What ``polyris-up`` prints when it first turns telemetry on (ADR #143 §4): it asks nothing. ``mark`` sets off
+    what the reader acts on, the command that turns it off and the link, as the rest of the output shows commands."""
     host = RECEIVER_URL.split("//", 1)[-1].rstrip("/")
+    what = (f"Telemetry is on: starting in 24 hours, once a day, this platform sends an anonymous ping to the "
+            f"Polyris maintainers ({host}): the version, the AWS region, counts of pipelines, tasks, schedules and "
+            "runs, and features used. Never names, ARNs, account ids or your data.")
     return (
-        "Telemetry is on. Starting 24 hours from now, once a day, this platform sends one anonymous ping",
-        f"to the Polyris maintainers ({host}): the polyris version, the AWS region, counts of pipelines,",
-        "tasks by type, schedules and the last day's runs, and which features are used, under a random",
-        "installation id. Never a name, an ARN, an account id or any data of your pipelines.",
-        "Why: to learn how many platforms run, whether they reach a first successful run, and what to improve.",
-        "See every ping as sent in the console: Settings → Telemetry.",
-        "Turn it off there, or with: polyris-up --telemetry disable (DO_NOT_TRACK=1 does the same).",
-        f"What we collect: {LINK}",
+        *textwrap.wrap(what, width=NOTICE_WIDTH, break_on_hyphens=False),
+        "Why: to learn how many platforms run and what to improve. See each ping in Settings → Telemetry.",
+        f"Turn it off there, or with {mark('polyris-up --telemetry disable')} (or DO_NOT_TRACK=1).",
+        f"What we collect: {mark(LINK)}",
     )

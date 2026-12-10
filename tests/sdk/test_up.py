@@ -1518,7 +1518,7 @@ def test_a_choice_survives_upgrades_without_the_flag(fake_cfn, s3, tmp_path, cap
     # Turned on later: the notice then, and an id.
     assert up._run(up.run_up, _up_args(archive=str(_write_archive(tmp_path / "a.zip")), telemetry="enable")) == 0
     assert _telemetry_row()["setting"] == "enable" and _telemetry_row()["installation_id"]
-    assert "Telemetry is on." in capsys.readouterr().out
+    assert "── Telemetry" in capsys.readouterr().out       # the notice, at the first enable
 
 
 @pytest.mark.parametrize("value,flag,setting", [("1", None, "disable"), ("true", None, "disable"),

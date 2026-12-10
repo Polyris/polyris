@@ -911,7 +911,7 @@ def _write_telemetry(session: boto3.Session, stack: Dict[str, Any], choice: Opti
                       "(docs/deployment/IAM_PERMISSIONS.md), or set it in the console: Settings → Telemetry.") from e
     if telemetry.first_enable(setting, old):
         _header("Telemetry")
-        for line in telemetry.notice():
+        for line in telemetry.notice(mark=lambda text: _c(text, CYAN)):
             print(f"   {line}")
         return
     print(f"   Telemetry: {_telemetry_word(setting)}")
