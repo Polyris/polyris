@@ -12,6 +12,9 @@ from datetime import datetime, timezone
 from polyris import telemetry
 from tests.docs._helpers import REPO_ROOT
 
+#: https://polyris.io/telemetry, the link every release prints (``telemetry.LINK``), redirects to this file on
+#: ``main`` (the website, Polyris/Polyris.github.io: ``siteConfig.telemetry``). Moving or renaming it breaks that
+#: link in every release until the website's redirect moves too.
 DOC = REPO_ROOT / "docs" / "reference" / "TELEMETRY.md"
 
 
