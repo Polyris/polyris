@@ -10,6 +10,18 @@ Two violations that sneak in most often:
 - **Comparison phrases** — "X is not yet in OSS", "OSS build has no Y", "compared to the paid version" — the comparison itself is the violation, even if X and Y are OSS concepts.
 - **Experimental OSS features are OSS.** Say "experimental, API may change" and stop. Don't add "the full version will ship a UI".
 
+## polyris.io publishes these docs
+
+polyris.io/docs is built from `docs/` at the latest release tag: the website checks for a new release every hour. A change that breaks one of these rules stops the website's build, and that release's docs never reach the site.
+
+- **`docs/README.md` is the index the site reads.** Each `## Section` with a table is a sidebar group, in order, and each table row is a page: the first link in the first column is the page, the second column is the description the site shows on its cards. Only table rows count: a link in prose adds no page. The Contributing section stays on GitHub only.
+- **Every page has one `# Title`:** its name on the site. The site drops a `## Contents` section and builds its own.
+- **Every `.md` under `docs/` is in the index, or internal.** Internal Markdown lives only in `docs/design/`, `docs/decisions/`, `docs/CLAUDE.md` and `docs/reference/STATE.md`. Anything else fails the website build; `tests/docs/test_docs_index.py` fails on it first, in the pull request.
+- **The site's URLs are `/docs/<section>/<file-name>/`**, each lowercased, every run of characters other than letters and digits turned into a hyphen: `## How-to guides` and `configure-retries.md` make `/docs/how-to-guides/configure-retries/`. Renaming a section or a file breaks its URL, and the website's build stops when a page its own header or landing page links to is gone. Two pages of one section cannot share a file name.
+- **Relative links and `#anchors` must resolve at the tag.** In the index and every page it publishes, a link or image to a missing file, an anchor to a heading the page lacks, an absolute link (`/docs/...`) or one that leaves the repository fails the website build. A link to a file that is not a page leads to GitHub at the same tag.
+
+Check before a pull request, with the website repository checked out next to this one: `cd ../Polyris.github.io && POLYRIS_DOCS_DIR=../polyris npm run docs:prepare`. It prints `docs: N pages ...`, or the problems.
+
 ## Writing tenets (root Principle #25) — Clear, Concise, Structured
 
 - **Clear:** second person, present tense. "You deploy the pipeline" — not "the pipeline will be deployed". No filler (`simply`, `just`, `easy`, `obviously`).
