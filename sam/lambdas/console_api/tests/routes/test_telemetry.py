@@ -76,6 +76,22 @@ def test_the_next_ping_counts_the_platform(tables):
     assert ping["first_success_at"] == "2026-11-21" and ping["features"]["backfill"] is True
 
 
+def test_the_next_ping_is_built_for_its_own_time(tables):
+    """Sent today, the next ping goes after midnight and counts today's runs: the preview shows them so far."""
+    _, tokens, _ = tables
+    tokens.put_item(Item={"execution_name": telemetry.ROW_KEY, "setting": "enable", "installation_id": ID,
+                          "installed_at": "2026-11-01", "enabled_at": "2026-11-01T00:00:00.000Z",
+                          "last_ping": telemetry.last_ping(body=b"{}", answer=telemetry.Answer(202, ""),
+                                                           now=NOW - timedelta(hours=11))})
+    put_run(tokens, "orders", "2026-11-22", NOW - timedelta(hours=2), summary={"success": 1}, suffix="today000")
+    put_run(tokens, "orders", "2026-11-21", NOW - timedelta(hours=26), summary={"failed": 1}, suffix="yday0000")
+
+    body = _get()[1]
+
+    assert body["next_ping_at"] == "2026-11-23T00:00:00.000Z"
+    assert body["next_ping"]["runs_24h"] == {"running": 0, "success": 1, "failed": 0, "aborted": 0}
+
+
 def test_every_page_of_the_registry_is_counted(tables, mocker):
     """The sweeper reads every page; a preview that read one would show a ping other than the one sent."""
     from dal import pipelines_repo

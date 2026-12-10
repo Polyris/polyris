@@ -49,8 +49,8 @@ def _tasks_of(item: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def next_ping(row: Dict[str, Any], now: datetime) -> Dict[str, Any]:
-    """The ping the sweeper would send now, built from the same reads as its own: every page of the registry, and
-    the run rows of ``telemetry.runs_day``."""
+    """The ping the sweeper would send at ``now``, built from the same reads as its own: every page of the registry,
+    and the run rows of ``telemetry.runs_day``."""
     pipelines = [telemetry.pipeline(item, _tasks_of(item))
                  for item in pipelines_repo.list_all(max_items=Limits.MAX_SCAN_ITEMS) if telemetry.is_pipeline(item)]
     runs = executions_repo.runs_started(telemetry.runs_day(now))
@@ -64,7 +64,7 @@ def _state(row: Dict[str, Any], now: datetime) -> Dict[str, Any]:
     preview, at, error = None, None, None
     try:
         at = telemetry.next_ping_at(row, now)
-        preview = next_ping(row, now)
+        preview = next_ping(row, at or now)       # for its own time: the runs of the day before it, so far
     except (ClientError, BotoCoreError, IndexBuilding, telemetry.RowError) as e:
         log.error('telemetry', 'Could not build the next ping', error=str(e))
         error = f'{type(e).__name__}: {e}'

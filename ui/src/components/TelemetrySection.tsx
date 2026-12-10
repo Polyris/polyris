@@ -22,10 +22,12 @@ function formatUtc(iso: string): string {
     return `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
 }
 
-/** When the next ping goes. On, with no time, the row could not be read: the error shows below, never "off". */
-function nextPingLabel(setting: TelemetryState['setting'], nextPingAt: string | null): string {
-    if (nextPingAt !== null) return `Not before ${formatUtc(nextPingAt)}`;
-    return setting === 'enable' ? 'Unknown: the time of the next ping could not be worked out.' : 'None: telemetry is off.';
+/** When the next ping goes. On, with no time and an error, the row could not be read: the error shows below. */
+function nextPingLabel(data: Pick<TelemetryState, 'setting' | 'next_ping_at' | 'next_ping_error'>): string {
+    if (data.next_ping_at !== null) return `Not before ${formatUtc(data.next_ping_at)}`;
+    return data.setting === 'enable' && data.next_ping_error
+        ? 'Unknown: the time of the next ping could not be worked out.'
+        : 'None: telemetry is off.';
 }
 
 function outcomeLabel(outcome: TelemetryOutcome): string {
@@ -133,7 +135,7 @@ export function TelemetrySection() {
 
                     <div className="settings-subsection">
                         <h4>Next ping</h4>
-                        <p>{nextPingLabel(data.setting, data.next_ping_at)}</p>
+                        <p>{nextPingLabel(data)}</p>
                         {data.next_ping !== null ? (
                             <CollapsibleJsonBlock value={data.next_ping} ariaLabel="Next ping" />
                         ) : (

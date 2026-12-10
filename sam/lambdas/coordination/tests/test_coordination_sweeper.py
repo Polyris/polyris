@@ -1160,6 +1160,27 @@ def test_a_disable_written_during_the_reads_stops_the_ping(make, ddb, tokens, cl
     assert "last_ping" not in _row(tokens, telemetry.ROW_KEY)
 
 
+def test_a_setting_that_cannot_be_read_again_sends_nothing_and_the_next_sweep_tries_again(make, tokens, clock,
+                                                                                         receiver, mocker):
+    from polyris import telemetry
+
+    _enabled(tokens, clock)
+    sweeper_run = make()
+    real_get = sweeper_run.tasks.get_item
+
+    def get(**kwargs: Any) -> Dict[str, Any]:
+        if "ProjectionExpression" in kwargs and kwargs["Key"]["execution_name"] == telemetry.ROW_KEY:
+            raise client_error("ProvisionedThroughputExceededException", "GetItem")
+        return real_get(**kwargs)
+
+    mocker.patch.object(sweeper_run.tasks, "get_item", side_effect=get)
+
+    assert sweeper_run.run()["telemetry"] == "unread"
+    receiver.assert_not_called()
+    assert "last_ping" not in _row(tokens, telemetry.ROW_KEY)
+    assert make().run()["telemetry"] == "delivered"          # still due: the next sweep sends it
+
+
 @pytest.mark.parametrize("left", [35.0, -1.0])
 def test_a_ping_waits_for_a_sweep_with_time_for_its_request(make, tokens, clock, receiver, left):
     """The steps go first; a sweep whose steps left less than its reads and its request sends it at a later one."""
