@@ -30,7 +30,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple, get_args
 
 from . import __version__
-from .constants import ExecutionStatus, TaskSpecKey, TaskTypeLiteral, TelemetryOutcome, TelemetrySetting
+from .constants import SCHEDULE_PRESETS, ExecutionStatus, TaskSpecKey, TaskTypeLiteral, TelemetryOutcome, TelemetrySetting
 from .coordination import run_end, run_row
 from .coordination.times import format_utc, parse_utc
 from .granularity import infer_cron_cadence
@@ -53,8 +53,6 @@ READ_BUDGET = timedelta(seconds=30)
 # ── When (ADR #143 §1) ──────────────────────────────────────────────────────
 #: The first ping goes no earlier than this long after the first ``enable``, the notice's time.
 FIRST_PING_AFTER = timedelta(hours=24)
-#: ``runs_24h`` counts the runs that started this long before the ping.
-RUNS_WINDOW = timedelta(hours=24)
 
 # ── The ``_telemetry`` row of ``pipeline-tokens`` (ADR #143 §2) ──────────────
 #: Its key. ``_``-prefixed rows are internal: every console loop skips them (``should_skip_token_row``).
@@ -125,12 +123,13 @@ def pipeline(registry_item: Mapping[str, Any], tasks: Sequence[Mapping[str, Any]
 
 
 def schedule_kind(p: Pipeline) -> str:
-    """The key of ``schedules`` that counts the pipeline."""
+    """The key of ``schedules`` that counts the pipeline. A preset that sets no schedule (``@once``) is ``manual``."""
     if _pushed(p):
         return "event"
-    if not p.schedule.strip():
+    expression = p.schedule.strip()
+    if not expression or (expression in SCHEDULE_PRESETS and SCHEDULE_PRESETS[expression] is None):
         return "manual"
-    return infer_cron_cadence(p.schedule) or "other"
+    return infer_cron_cadence(expression) or "other"
 
 
 def _pushed(p: Pipeline) -> bool:
@@ -139,11 +138,6 @@ def _pushed(p: Pipeline) -> bool:
     except ValueError:
         return False
     return isinstance(parsed, dict) and bool(parsed.get("assets"))
-
-
-def _started_since(run: Mapping[str, Any], since: str) -> bool:
-    # run-start-index's sort key is a timestamp whose string order is time order (run_row.index_keys).
-    return str(run.get(run_row.STARTED_AT) or "") >= since
 
 
 def run_status(run: Mapping[str, Any]) -> str:
@@ -168,12 +162,13 @@ def build(*, row: Optional[Mapping[str, Any]], pipelines: Sequence[Pipeline], ru
     """The ping, schema version 1, of a platform whose ``_telemetry`` row is ``row``.
 
     ``pipelines`` are its pipelines (``is_pipeline``), and ``runs`` its run rows of
-    at least the last ``RUNS_WINDOW``, as ``run-start-index`` projects them; older
-    ones are left out. A row without an installation id gives ``null``: the
-    sweeper never sends such a ping (``due``), and the console shows it as is.
+    ``runs_day(now)``, as ``run-start-index`` projects them; any of another day is
+    left out. A row without an installation id gives ``null``: the sweeper never
+    sends such a ping (``due``), and the console shows it as is.
     """
     row = row or {}
-    window = [run for run in runs if _started_since(run, format_utc(now - RUNS_WINDOW))]
+    day = runs_day(now)
+    window = [run for run in runs if str(run.get(run_row.STARTED_AT) or "")[:10] == day]
     counts = [p.task_count for p in pipelines]
     median = statistics.median(counts) if counts else 0
     types = Counter(str(task.get(TaskSpecKey.TASK_TYPE.value)) for p in pipelines for task in p.tasks)
@@ -251,9 +246,11 @@ def next_ping_at(row: Optional[Mapping[str, Any]], now: datetime) -> Optional[da
     return at
 
 
-def run_days(now: datetime) -> Tuple[str, ...]:
-    """The start days (``run_row.START_DAY``) that hold the runs ``runs_24h`` counts: the window's first and today."""
-    return tuple(sorted({_day(now - RUNS_WINDOW), _day(now)}))
+def runs_day(now: datetime) -> str:
+    """The start day (``run_row.START_DAY``) whose runs ``runs_24h`` counts: the whole UTC day before the ping's
+    (ADR #143 §8). Pings go minutes after midnight, when a run of the default ``@daily`` schedule has just started:
+    a window of the last 24 hours saw it running every day, and never saw it end."""
+    return _day(now - timedelta(days=1))
 
 
 # ── Sending and recording ───────────────────────────────────────────────────

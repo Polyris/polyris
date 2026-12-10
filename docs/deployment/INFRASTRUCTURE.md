@@ -68,7 +68,7 @@ The names below leave out the prefix of your install. Every resource is named `<
 | `polyris-console-api` | API Gateway | Serves the REST API behind the console: pipelines, runs, tasks, operator actions |
 | `polyris-reconcile` | The tasks table's stream; the rule `polyris-execution-end` | The dispatcher: decides each waiting task of a run (trigger rule, `wait_for` assets, pause), starts its `run_task`, and ends the run once every task is final |
 | `polyris-asset-fanout` | `asset-events` stream | Wakes the tasks waiting on new asset data and starts the pipelines scheduled on that asset |
-| `polyris-sweeper` | EventBridge Scheduler, every 5 minutes | Re-checks every run that is due, so a lost wake-up delays a task instead of losing it; fails a task whose work ended without an outcome; retries failed asset-triggered starts; reports the engine's health to the console |
+| `polyris-sweeper` | EventBridge Scheduler, every 5 minutes | Re-checks every run that is due, so a lost wake-up delays a task instead of losing it; fails a task whose work ended without an outcome; retries failed asset-triggered starts; reports the engine's health to the console; once a day, while telemetry is on, sends the anonymous telemetry ping ([TELEMETRY.md](../reference/TELEMETRY.md)) |
 | `polyris-start-run` | Each pipeline run, as its first step | Writes the run's rows: one for the run and one per task |
 | `polyris-notify` | `run_task` | Reserved for alert delivery; no route of this console configures it |
 | `polyris-ui-bootstrap` | CustomResource, stacks installed by `polyris-up` | Installs the prebuilt console UI into `ConsoleUiBucket`, writes its `config.js` and invalidates CloudFront |

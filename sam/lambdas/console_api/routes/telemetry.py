@@ -8,7 +8,7 @@ on (PUT needs the ``write`` scope, like every console action). Neither route
 calls the receiver: only the sweeper sends (§1). The next ping is built when the
 page opens, by the code that builds the sweeper's (``polyris.telemetry.build``),
 from the same reads: every pipeline of the registry with its spec version, and
-the run rows of the last 24 hours.
+the run rows of the UTC day before (``telemetry.runs_day``).
 """
 import os
 from datetime import datetime, timezone
@@ -50,10 +50,10 @@ def _tasks_of(item: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 def next_ping(row: Dict[str, Any], now: datetime) -> Dict[str, Any]:
     """The ping the sweeper would send now, built from the same reads as its own: every page of the registry, and
-    the run rows of ``telemetry.run_days``."""
+    the run rows of ``telemetry.runs_day``."""
     pipelines = [telemetry.pipeline(item, _tasks_of(item))
                  for item in pipelines_repo.list_all(max_items=Limits.MAX_SCAN_ITEMS) if telemetry.is_pipeline(item)]
-    runs = [run for day in telemetry.run_days(now) for run in executions_repo.runs_started(day)]
+    runs = executions_repo.runs_started(telemetry.runs_day(now))
     return telemetry.build(row=row, pipelines=pipelines, runs=runs, now=now, region=os.environ.get('AWS_REGION', ''))
 
 

@@ -93,6 +93,18 @@ describe('TelemetrySection', () => {
     expect(screen.queryByText(/Not set/)).toBeNull();
   });
 
+  it('says the next ping is unknown, not that telemetry is off, when its row cannot be read', async () => {
+    answers(state({
+      next_ping_at: null, next_ping: null, next_ping_error: 'RowError: enabled_at is not a UTC time',
+    }));
+    renderSection();
+    const toggle = await loaded();
+    expect(toggle.checked).toBe(true);
+    expect(screen.getByText('Unknown: the time of the next ping could not be worked out.')).toBeInTheDocument();
+    expect(screen.queryByText('None: telemetry is off.')).toBeNull();
+    expect(screen.getByText(/RowError: enabled_at is not a UTC time/)).toBeInTheDocument();
+  });
+
   it('shows a setting never made: off, the hint, no id and no ping yet', async () => {
     answers(state({ setting: null, installation_id: null, last_ping: null, next_ping_at: null }));
     renderSection();

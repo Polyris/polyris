@@ -1,6 +1,7 @@
 ---
 area: deploy
 accepted: 2026-12-09
+amends: "#130"
 ---
 # ADR #143 — Telemetry: the platform sends one anonymous ping a day, on by default and off in one step
 
@@ -14,13 +15,13 @@ The maintainers need to know how many platforms are installed, whether they reac
 
 The sweeper sends at most one ping per UTC day, and only while the setting is `enable` (§2); the first goes no earlier than 24 hours after the first `enable`. `polyris-up`, `polyris-deploy` and the console never call the receiver, and nothing is sent from the user's computer. The ping is `POST` JSON of at most 4 KB with `Content-Type: application/json` and `x-amz-content-sha256`, the hex SHA-256 of the body.
 
-Each network operation of the request gives up after 10 seconds. The ping is the last thing a sweep does, after the engine's steps and the self-check, on the time they leave: it goes only when that time holds its reads, at most 30 seconds checked per pipeline, and its request (Principle #52). Nothing it raises reaches the steps or the self-check; a busy sweep sends it at a later one. Pinned by `test_a_due_ping_counts_the_platform_and_is_recorded_as_sent`, `test_the_first_ping_waits_24_hours_after_the_first_enable`, `test_one_ping_a_utc_day_whatever_its_answer`, `test_a_ping_posts_its_body_and_headers_to_the_receiver`, `test_a_ping_waits_for_a_sweep_with_time_for_its_request`, `test_reads_that_outlast_their_budget_record_the_ping_as_not_built` and `test_a_ping_that_raises_leaves_the_engines_steps_and_self_check_whole`; the sweeper's grants for its reads by `test_sweeper_role_allows_every_call_and_its_own_grants_are_all_used`.
+Each network operation of the request gives up after 10 seconds. The ping is the last thing a sweep does, after the engine's steps and the self-check, on the time they leave: it goes only when that time holds its reads, at most 30 seconds checked per pipeline, and its request (Principle #52). Nothing it raises reaches the steps or the self-check; a busy sweep sends it at a later one. Pinned by `test_a_due_ping_counts_the_platform_and_is_recorded_as_sent`, `test_the_first_ping_waits_24_hours_after_the_first_enable`, `test_one_ping_a_utc_day_whatever_its_answer`, `test_a_ping_posts_its_body_and_headers_to_the_receiver`, `test_a_ping_waits_for_a_sweep_with_time_for_its_request`, `test_reads_that_outlast_their_budget_record_the_ping_as_not_built`, `test_a_ping_that_raises_leaves_the_engines_steps_and_self_check_whole` and `test_the_ping_goes_after_the_self_check`; the sweeper's grants for its reads by `test_sweeper_role_allows_every_call_and_its_own_grants_are_all_used`.
 
 ### 2. One setting, in the row `_telemetry`
 
 The row `_telemetry` of `pipeline-tokens` holds the setting (`enable` or `disable`), the installation id, `installed_at`, the time of the first `enable`, `first_success_at`, and the last ping: its time, the receiver's answer and the body as sent. Only the last ping is kept. `polyris-up` and the console write the setting, and the last write wins; the sweeper writes only `first_success_at` and the last ping. The installation id and each time that marks a beginning are written once (`if_not_exists`, Principle #50).
 
-A platform whose row holds no setting sends nothing: the default rests on the notice of §4, which a platform deployed without `polyris-up` never printed. The `_` prefix keeps the row out of every console list (`should_skip_token_row`), and the dispatcher's stream filters do not match it. Pinned by `test_nothing_is_sent_without_an_enabled_setting_an_id_and_the_notices_time`, `test_enable_writes_the_id_install_day_and_notice_time_once`, `test_the_telemetry_row_is_in_no_console_list` and `test_the_fixture_records_of_section_7`.
+The sweeper reads the setting again right before the request, so a disable written during its reads stops that ping. A platform whose row holds no setting sends nothing: the default rests on the notice of §4, which a platform deployed without `polyris-up` never printed. The `_` prefix keeps the row out of every console list (`should_skip_token_row`), and the dispatcher's stream filters do not match it. Pinned by `test_nothing_is_sent_without_an_enabled_setting_an_id_and_the_notices_time`, `test_enable_writes_the_id_install_day_and_notice_time_once`, `test_the_telemetry_row_is_in_no_console_list` `test_the_fixture_records_of_section_7` and `test_a_disable_written_during_the_reads_stops_the_ping`.
 
 ### 3. One installation id per platform, for good
 
@@ -44,18 +45,20 @@ A ping raises no warning in the bell and no failed step in the sweeper's self-ch
 
 ### 7. The receiver's address and the link are constants of the SDK
 
-Both are constants of the SDK, next to the code that builds the ping, and change only with a release; no stack parameter or setting changes where pings go (Principle #18). The link is a stable address on the project's own domain that leads to `docs/reference/TELEMETRY.md`, never the path of a file on a code host: every release prints it for good. The receiver sits behind the same domain, and `scripts/release.sh` refuses a release whose receiver is not on the link's domain, or either address is not https. Pinned by `test_a_receiver_off_the_domain_or_without_https_refuses_the_release` and `test_release_sh_runs_it_before_the_gates`.
+Both are constants of the SDK, next to the code that builds the ping, and change only with a release; no stack parameter or setting changes where pings go (Principle #18). The link is a stable address on the project's own domain that leads to `docs/reference/TELEMETRY.md`, never the path of a file on a code host: every release prints it for good. The receiver sits behind the same domain, and `scripts/release.sh`, and the release workflow before it publishes, refuse a release whose receiver is not on the link's domain, or either address is not https. Pinned by `test_a_receiver_off_the_domain_or_without_https_refuses_the_release`, `test_release_sh_runs_it_before_the_gates` and `test_the_release_workflow_runs_it_before_it_publishes`.
 
 ### 8. `TELEMETRY.md` names every field the ping carries
 
 `docs/reference/TELEMETRY.md` lists every field of the ping, when it is sent and how to turn it off, and a test compares its list with the ping the code builds (Principle #28). The ping carries counts, dates, the version, the AWS region, the installation id and values from fixed lists; never a name, a free text, an ARN or an account id. Pinned by `test_the_field_table_lists_every_field_of_the_ping_in_order` and `test_the_ping_is_what_the_receivers_schema_1_keeps`.
+
+The runs it counts, in `runs_24h`, `first_success_at` and `features.backfill`, are those that started on the UTC day before the ping, by their status when it goes. A ping goes minutes after midnight, when a run of the default `@daily` schedule has just started: a window of the last 24 hours saw that run running every day and never saw it end. Pinned by `test_a_daily_run_that_starts_at_midnight_is_counted_by_the_next_days_ping` and `test_the_console_shows_the_ping_the_sweeper_sends`.
 
 ## Consequences
 
 - A release sends to the address compiled into it, for good: the receiver can move only behind its domain.
 - A platform deployed without `polyris-up` sends nothing until someone turns telemetry on in its console.
 - The pings of one platform are linked across days by the installation id, and by nothing else.
-- The `first_success_at` of a platform that is only upgraded is its first success after the upgrade.
+- The `first_success_at` of a platform that is only upgraded, or whose telemetry was off for a while, is the first success a ping counted after that.
 - A pipeline whose schedule is none of `hourly`, `daily`, `weekly`, `monthly`, `event` and `manual` counts under `other`, which the receiver must take.
 
 ## Alternatives

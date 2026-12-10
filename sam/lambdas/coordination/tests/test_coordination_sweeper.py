@@ -966,6 +966,9 @@ def test_a_due_ping_counts_the_platform_and_is_recorded_as_sent(make, run, rows,
                          ExpressionAttributeNames={"#sc": "schedule"},
                          ExpressionAttributeValues={":s": version.spec_id, ":n": 2, ":sc": "@daily"})
     registry.put_item(Item={"pipeline_name": "__global_settings__", "decision_timeout_seconds": 60})
+    yesterday = format_utc(clock.now - timedelta(days=1))
+    tokens.put_item(Item={"execution_name": "_run_orders-run-yesterday", run_row.START_DAY: yesterday[:10],
+                          run_row.STARTED_AT: yesterday, run_row.SUMMARY: {"failed": 1}})
     _enabled(tokens, clock)
 
     result = make().run()
@@ -978,7 +981,8 @@ def test_a_due_ping_counts_the_platform_and_is_recorded_as_sent(make, run, rows,
     assert (ping["installation_id"], ping["aws_region"], ping["pipelines"]) == (
         "3f2c1a4e-8b7d-4c6e-9a1f-2d3b4c5e6f70", "eu-west-1", 1)
     assert ping["tasks_by_type"]["sfn"] == 2 and ping["schedules"]["daily"] == 1
-    assert ping["runs_24h"] == {"running": 1, "success": 0, "failed": 0, "aborted": 0}
+    # The run of the UTC day before counts; today's, which run() started, does not (ADR #143 §8).
+    assert ping["runs_24h"] == {"running": 0, "success": 0, "failed": 1, "aborted": 0}
     last = _row(tokens, telemetry.ROW_KEY)["last_ping"]
     assert (last["status"], last["outcome"], last["body"]) == (202, "delivered", request.data.decode())
     assert last["sent_at"] == format_utc(clock.now)
@@ -1027,18 +1031,18 @@ def test_the_first_success_is_written_once_and_sent_from_then_on(make, tokens, c
 
     from polyris import telemetry
 
-    started = format_utc(clock.now - timedelta(hours=2))      # a run that ended: no step of the sweep touches it
+    started = format_utc(clock.now - timedelta(days=1))       # a run of the day before that ended
     tokens.put_item(Item={"execution_name": "_run_orders-run-done", run_row.START_DAY: started[:10],
                           run_row.STARTED_AT: started, run_row.SUMMARY: {"success": 2},
-                          run_row.FINISHED_AT: "2026-11-12T05:20:00.000Z"})
+                          run_row.FINISHED_AT: "2026-11-11T05:20:00.000Z"})
     _enabled(tokens, clock)
     make().run()
-    assert _row(tokens, telemetry.ROW_KEY)["first_success_at"] == "2026-11-12"
-    assert json.loads(receiver.call_args.args[0].data)["first_success_at"] == "2026-11-12"
+    assert _row(tokens, telemetry.ROW_KEY)["first_success_at"] == "2026-11-11"
+    assert json.loads(receiver.call_args.args[0].data)["first_success_at"] == "2026-11-11"
 
     clock.now += timedelta(days=3)                          # the run is out of the window, the day stays
     make().run()
-    assert json.loads(receiver.call_args.args[0].data)["first_success_at"] == "2026-11-12"
+    assert json.loads(receiver.call_args.args[0].data)["first_success_at"] == "2026-11-11"
 
 
 def test_a_pipeline_whose_specs_cannot_be_read_counts_no_task(make, registry, tokens, clock, receiver, capsys):
@@ -1063,7 +1067,7 @@ def test_every_page_of_the_registry_and_of_the_runs_is_read(make, ddb, tokens, c
     for name in ("a", "b", "c"):
         registry.put_item(Item={"pipeline_name": name})
     for minutes in (10, 20, 30):
-        started = format_utc(clock.now - timedelta(minutes=minutes))
+        started = format_utc(clock.now - timedelta(days=1, minutes=minutes))
         tokens.put_item(Item={"execution_name": f"_run_r{minutes}", run_row.START_DAY: started[:10],
                               run_row.STARTED_AT: started})
     _enabled(tokens, clock)
@@ -1119,6 +1123,41 @@ def test_a_ping_that_raises_leaves_the_engines_steps_and_self_check_whole(make, 
     assert result["telemetry"] == "error" and result["healthy"] is True
     assert _row(tokens, sweep.HEALTH_KEY)["failed_steps"] == []
     assert "last_ping" not in _row(tokens, "_telemetry")
+
+
+def test_the_ping_goes_after_the_self_check(make, tokens, clock, mocker):
+    """ADR #143 §1: the engine's steps and its self-check are written before the receiver is called."""
+    _enabled(tokens, clock)
+    seen = []
+
+    def urlopen(request: Any, timeout: float) -> _Answer:
+        seen.append(_row(tokens, sweep.HEALTH_KEY))
+        return _Answer(202)
+
+    mocker.patch("urllib.request.urlopen", side_effect=urlopen)
+    assert make().run()["telemetry"] == "delivered"
+    assert seen and seen[0] is not None and seen[0]["failed_steps"] == []
+
+
+def test_a_disable_written_during_the_reads_stops_the_ping(make, ddb, tokens, clock, receiver, mocker):
+    """ADR #143 §2: the setting is read again right before the request; nothing is sent, and nothing recorded."""
+    from polyris import telemetry
+
+    _enabled(tokens, clock)
+    sweeper_run = make()
+
+    def scan(real: Any) -> Any:
+        def disable_then_scan(**kwargs: Any) -> Any:
+            tokens.update_item(Key={"execution_name": telemetry.ROW_KEY}, UpdateExpression="SET setting = :d",
+                               ExpressionAttributeValues={":d": "disable"})
+            return real(**kwargs)
+        return disable_then_scan
+
+    _registry_with(mocker, ddb, scan=scan)
+
+    assert sweeper_run.run()["telemetry"] == "turned off"
+    receiver.assert_not_called()
+    assert "last_ping" not in _row(tokens, telemetry.ROW_KEY)
 
 
 @pytest.mark.parametrize("left", [35.0, -1.0])

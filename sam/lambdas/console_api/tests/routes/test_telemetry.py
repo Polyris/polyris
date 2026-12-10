@@ -60,9 +60,10 @@ def test_the_next_ping_counts_the_platform(tables):
     registry.put_item(Item={"pipeline_name": "orders", "schedule": "@hourly",
                             **deploy_specs(resource, "orders", [spec("a", task_type="glue"), spec("b")])})
     registry.put_item(Item={"pipeline_name": "__global_settings__", "decision_timeout_seconds": 60})
-    put_run(tokens, "orders", "2026-11-22", NOW - timedelta(hours=2), summary={"success": 2},
-            finished=NOW - timedelta(hours=1), triggered_by="backfill")
-    put_run(tokens, "orders", "2026-11-21", NOW - timedelta(hours=30), summary={"failed": 2}, suffix="old00000")
+    put_run(tokens, "orders", "2026-11-21", NOW - timedelta(hours=26), summary={"success": 2},
+            finished=NOW - timedelta(hours=25), triggered_by="backfill")                  # the UTC day before
+    put_run(tokens, "orders", "2026-11-22", NOW - timedelta(hours=2), summary={"failed": 2}, suffix="today000")
+    put_run(tokens, "orders", "2026-11-20", NOW - timedelta(hours=50), summary={"failed": 2}, suffix="old00000")
 
     status, body = _get()
 
@@ -72,7 +73,7 @@ def test_the_next_ping_counts_the_platform(tables):
     assert ping["tasks_by_type"]["glue"] == 1 and ping["tasks_by_type"]["sfn"] == 1
     assert ping["schedules"]["hourly"] == 1
     assert ping["runs_24h"] == {"running": 0, "success": 1, "failed": 0, "aborted": 0}
-    assert ping["first_success_at"] == "2026-11-22" and ping["features"]["backfill"] is True
+    assert ping["first_success_at"] == "2026-11-21" and ping["features"]["backfill"] is True
 
 
 def test_every_page_of_the_registry_is_counted(tables, mocker):

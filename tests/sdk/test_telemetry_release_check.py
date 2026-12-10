@@ -43,3 +43,9 @@ def test_the_check_reads_this_checkouts_constants(capsys):
 def test_release_sh_runs_it_before_the_gates():
     release = (REPO_ROOT / "scripts" / "release.sh").read_text(encoding="utf-8")
     assert release.index("python3 scripts/telemetry_release_check.py") < release.index("make check\n")
+
+
+def test_the_release_workflow_runs_it_before_it_publishes():
+    """A tag pushed without release.sh still meets the check: the workflow publishes an immutable release."""
+    workflow = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert workflow.index("python scripts/telemetry_release_check.py") < workflow.index("name: Create draft release")

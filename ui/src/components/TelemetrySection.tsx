@@ -10,7 +10,7 @@
 
 import React from 'react';
 import { useSetTelemetryMutation, useTelemetryQuery } from '@/hooks/queries/useTelemetry';
-import type { TelemetryLastPing } from '@/hooks/queries/useTelemetry';
+import type { TelemetryLastPing, TelemetryState } from '@/hooks/queries/useTelemetry';
 import type { TelemetryOutcome, TelemetrySetting } from '@/generated/enums';
 import { CollapsibleJsonBlock } from '@/components/TaskDetailModal/CollapsibleJsonBlock';
 import { BarChart3, ExternalLink, Loader2 } from '@/utils/icons';
@@ -20,6 +20,12 @@ function formatUtc(iso: string): string {
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return iso;
     return `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+}
+
+/** When the next ping goes. On, with no time, the row could not be read: the error shows below, never "off". */
+function nextPingLabel(setting: TelemetryState['setting'], nextPingAt: string | null): string {
+    if (nextPingAt !== null) return `Not before ${formatUtc(nextPingAt)}`;
+    return setting === 'enable' ? 'Unknown: the time of the next ping could not be worked out.' : 'None: telemetry is off.';
 }
 
 function outcomeLabel(outcome: TelemetryOutcome): string {
@@ -127,7 +133,7 @@ export function TelemetrySection() {
 
                     <div className="settings-subsection">
                         <h4>Next ping</h4>
-                        <p>{data.next_ping_at === null ? 'None: telemetry is off.' : `Not before ${formatUtc(data.next_ping_at)}`}</p>
+                        <p>{nextPingLabel(data.setting, data.next_ping_at)}</p>
                         {data.next_ping !== null ? (
                             <CollapsibleJsonBlock value={data.next_ping} ariaLabel="Next ping" />
                         ) : (

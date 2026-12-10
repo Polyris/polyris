@@ -45,7 +45,7 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import BotoCoreError, ClientError
 
 from polyris import telemetry
-from polyris.constants import TelemetryOutcome, WarningKind
+from polyris.constants import TelemetryOutcome, TelemetrySetting, WarningKind
 from polyris.coordination import attention as att
 from polyris.coordination import dispatch_writes, run_row, spec_store, sweep, task_row
 from polyris.coordination.records import warning_item
@@ -500,6 +500,9 @@ class Sweeper:
             log.error("sweeper", "the telemetry ping could not be built; the next UTC day tries again", error=str(exc))
             record = telemetry.not_built(error=f"{type(exc).__name__}: {exc}", now=now)
         else:
+            enabled = self._still_enabled()
+            if not enabled:
+                return {"telemetry": "unread" if enabled is None else "turned off"}   # nothing sent, nothing recorded
             answer = telemetry.send(body)
             record, first = telemetry.last_ping(body=body, answer=answer, now=now), ping["first_success_at"]
             if record[telemetry.OUTCOME] == TelemetryOutcome.DELIVERED:
@@ -548,21 +551,28 @@ class Sweeper:
         return [dict(specs[task_id].fields) for task_id in sorted(specs)]
 
     def _recent_runs(self, now: datetime) -> List[Dict[str, Any]]:
-        """The run rows that started within the ping's window, from run-start-index (ADR #137 §5)."""
-        since = format_utc(now - telemetry.RUNS_WINDOW)
+        """The run rows of the UTC day before the ping (``telemetry.runs_day``), from run-start-index (ADR #137 §5)."""
+        kwargs: Dict[str, Any] = {"IndexName": run_row.START_INDEX,
+                                  "KeyConditionExpression": Key(run_row.START_DAY).eq(telemetry.runs_day(now))}
         runs: List[Dict[str, Any]] = []
-        for day in telemetry.run_days(now):
-            kwargs: Dict[str, Any] = {
-                "IndexName": run_row.START_INDEX,
-                "KeyConditionExpression": Key(run_row.START_DAY).eq(day) & Key(run_row.STARTED_AT).gte(since),
-            }
-            while True:
-                response = self.tasks.query(**kwargs)
-                runs += response.get("Items", [])
-                if "LastEvaluatedKey" not in response:
-                    break
-                kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
-        return runs
+        while True:
+            response = self.tasks.query(**kwargs)
+            runs += response.get("Items", [])
+            if "LastEvaluatedKey" not in response:
+                return runs
+            kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+
+    def _still_enabled(self) -> Optional[bool]:
+        """Whether the setting is still ``enable`` right before the request: a disable written during the ping's
+        reads stops it (ADR #143 §2). None when the row cannot be read."""
+        try:
+            item = self.tasks.get_item(Key={run_row.TABLE_KEY: telemetry.ROW_KEY}, ConsistentRead=True,
+                                       ProjectionExpression="#s",
+                                       ExpressionAttributeNames={"#s": telemetry.SETTING}).get("Item") or {}
+        except (ClientError, BotoCoreError) as exc:
+            log.error("sweeper", "the telemetry row could not be read again; nothing is sent", error=str(exc))
+            return None
+        return item.get(telemetry.SETTING) == TelemetrySetting.ENABLE
 
     # ── self-check ──────────────────────────────────────────────────────
 

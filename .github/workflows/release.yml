@@ -55,6 +55,11 @@ jobs:
           grep -q "^version = \"$VERSION\"$" pyproject.toml \
             || { echo "::error::pyproject.toml version is not $VERSION"; exit 1; }
 
+      # A release sends its pings to the receiver built into it, for good (ADR #143 §7). release.sh checks this
+      # too; this step holds a tag pushed without it.
+      - name: Check the telemetry receiver is on the project's domain
+        run: python scripts/telemetry_release_check.py
+
       - name: Install build tools
         run: pip install aws-sam-cli pyyaml boto3
 

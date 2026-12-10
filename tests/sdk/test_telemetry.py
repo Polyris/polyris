@@ -51,18 +51,20 @@ def test_a_ping_counts_pipelines_tasks_schedules_runs_and_features():
         telemetry.Pipeline(schedule="rate(6 hours)", task_count=6),
         telemetry.Pipeline(task_count=2),
     ]
-    runs = [run(NOW - timedelta(hours=1), summary={"success": 2}, finished=NOW - timedelta(minutes=50)),
-            run(NOW - timedelta(hours=2), summary={"failed": 1, "success": 1}),
-            run(NOW - timedelta(hours=3), summary={"success": 1}, step_failure={"step": "s"}),
-            run(NOW - timedelta(hours=4), summary={"stopped": 1}),
-            run(NOW - timedelta(hours=5)),
-            run(NOW - timedelta(hours=6), summary={"running": 1, "success": 1}, triggered_by="backfill"),
-            run(NOW - timedelta(hours=25), summary={"success": 1}, triggered_by="backfill")]   # outside the window
+    runs = [run(NOW - timedelta(hours=13), summary={"success": 2}, finished=NOW - timedelta(hours=12, minutes=50)),
+            run(NOW - timedelta(hours=14), summary={"failed": 1, "success": 1}),
+            run(NOW - timedelta(hours=15), summary={"success": 1}, step_failure={"step": "s"}),
+            run(NOW - timedelta(hours=16), summary={"stopped": 1}),
+            run(NOW - timedelta(hours=17)),
+            run(NOW - timedelta(hours=18), summary={"running": 1, "success": 1}, triggered_by="backfill"),
+            # Not of the UTC day before the ping: today's, and the day before that.
+            run(NOW - timedelta(hours=1), summary={"success": 1}, triggered_by="backfill"),
+            run(NOW - timedelta(hours=37), summary={"success": 1}, triggered_by="backfill")]
     ping = telemetry.build(row=ROW, pipelines=pipelines, runs=runs, now=NOW, region="eu-central-1")
     assert list(ping) == list(telemetry.FIELDS)
     assert ping == {
         "schema_version": 1, "installation_id": ROW[telemetry.INSTALLATION_ID], "version": __version__,
-        "aws_region": "eu-central-1", "installed_at": "2026-11-20", "first_success_at": "2026-12-10",
+        "aws_region": "eu-central-1", "installed_at": "2026-11-20", "first_success_at": "2026-12-09",
         "pipelines": 5, "tasks_per_pipeline": {"median": 3, "max": 6},
         "schedules": {"hourly": 1, "daily": 1, "weekly": 0, "monthly": 0, "event": 1, "manual": 1, "other": 1},
         "tasks_by_type": {"sfn": 1, "lambda": 2, "glue": 1, "ecs": 0, "athena": 0, "emr": 0, "batch": 0},
@@ -96,7 +98,7 @@ def test_the_stored_first_success_wins_over_the_window():
 @pytest.mark.parametrize("schedule,asset_schedule,kind", [
     ("@hourly", "", "hourly"), ("@weekly", "", "weekly"), ("@monthly", "", "monthly"), ("  ", "", "manual"),
     ("", '{"assets": []}', "manual"), ("", "not json", "manual"), ("", '["a"]', "manual"),
-    ("@daily", '{"assets": ["ns/a"]}', "event"), ("rate(6 hours)", "", "other"),
+    ("@daily", '{"assets": ["ns/a"]}', "event"), ("rate(6 hours)", "", "other"), ("@once", "", "manual"),
 ])
 def test_each_pipeline_counts_under_one_schedule(schedule, asset_schedule, kind):
     assert telemetry.schedule_kind(telemetry.Pipeline(schedule=schedule, asset_schedule=asset_schedule)) == kind
@@ -262,9 +264,20 @@ def test_a_row_that_cannot_be_parsed_raises_a_row_error(fields):
         telemetry.next_ping_at({**ROW, **fields}, NOW)
 
 
-def test_the_runs_of_the_window_lie_on_its_first_day_and_today():
-    assert telemetry.run_days(NOW) == ("2026-12-09", "2026-12-10")
-    assert telemetry.run_days(datetime(2026, 12, 10, 0, 0, tzinfo=timezone.utc)) == ("2026-12-09", "2026-12-10")
+def test_the_runs_a_ping_counts_are_those_of_the_utc_day_before_it():
+    assert telemetry.runs_day(NOW) == "2026-12-09"
+    assert telemetry.runs_day(datetime(2026, 12, 10, 0, 5, tzinfo=timezone.utc)) == "2026-12-09"
+
+
+def test_a_daily_run_that_starts_at_midnight_is_counted_by_the_next_days_ping():
+    """ADR #143 §8: pings go minutes after midnight, when a run of the default @daily schedule has just started. A
+    window of the last 24 hours saw it running every day, and first_success_at stayed null (review of PR #69)."""
+    midnight = datetime(2026, 12, 9, 0, 0, 2, tzinfo=timezone.utc)
+    runs = [run(midnight, summary={"success": 3}, finished=midnight + timedelta(minutes=40)),
+            run(midnight + timedelta(days=1))]                          # today's, still running
+    ping = telemetry.build(row=ROW, pipelines=[], runs=runs, now=midnight + timedelta(days=1, minutes=5), region="x")
+    assert ping["runs_24h"] == {"running": 0, "success": 1, "failed": 0, "aborted": 0}
+    assert ping["first_success_at"] == "2026-12-09"
 
 
 def test_the_first_ping_waits_24_hours_after_the_first_enable():

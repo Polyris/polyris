@@ -6,7 +6,7 @@
 
 ### Added
 
-- **Telemetry: the platform sends one anonymous ping a day** (ADR #143). It holds counts and fixed values (the version, the AWS region, pipelines, tasks by type, schedules, the runs of the last 24 hours, the features used) under a random installation id; never a name, an ARN, an account id or any data of your pipelines. Every field: [TELEMETRY.md](docs/reference/TELEMETRY.md).
+- **Telemetry: the platform sends one anonymous ping a day** (ADR #143). It holds counts and fixed values (the version, the AWS region, pipelines, tasks by type, schedules, the runs of the day before, the features used) under a random installation id; never a name, an ARN, an account id or any data of your pipelines. Every field: [TELEMETRY.md](docs/reference/TELEMETRY.md).
   - `polyris-up` turns it on at a new install, or at the first upgrade to this version, and prints what is sent and how to turn it off. The first ping goes 24 hours later. `polyris-up --telemetry disable` turns it off, and `DO_NOT_TRACK=1` does the same. `polyris-up` without the flag keeps your choice through upgrades. A choice `polyris-up` cannot write fails the command after the deploy, and says how to fix it.
   - The console's **Settings → Telemetry** turns it off or on, and shows the installation id, the last ping as sent with the receiver's answer, and the next ping. Two free routes serve it: `GET` and `PUT /api/telemetry`. The free console now serves 26 routes.
   - The sweeper sends the ping once a UTC day. A ping that fails shows in Settings → Telemetry alone, and the next day tries again: no warning in the bell, and the System status stays green.

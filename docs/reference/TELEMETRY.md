@@ -37,13 +37,13 @@ Schema version 1. Every field:
 | `version` | The platform's polyris version, e.g. `1.5.0` |
 | `aws_region` | The platform's AWS region, e.g. `eu-central-1` |
 | `installed_at` | The day the platform was installed (UTC), e.g. `2026-11-20`: the day its stack was created |
-| `first_success_at` | The day of the first successful run the platform reported (UTC), or `null`. On a platform that is only upgraded, it is the first success after the upgrade |
+| `first_success_at` | The day of the first successful run a ping counted (UTC), or `null`. On a platform that is only upgraded, or whose telemetry was off for a while, it is the first success counted after that |
 | `pipelines` | The number of pipelines |
 | `tasks_per_pipeline` | `median` and `max` of the tasks per pipeline |
-| `schedules` | The number of pipelines by schedule: `hourly`, `daily`, `weekly`, `monthly`, `event` (started by an asset), `manual` (no schedule), `other` (any other schedule, e.g. `rate(6 hours)`). The seven add up to `pipelines` |
-| `tasks_by_type` | The number of tasks by type: `sfn`, `lambda`, `glue`, `ecs`, `athena`, `emr`, `batch` |
-| `runs_24h` | The runs that started in the last 24 hours, by status: `running`, `success`, `failed`, `aborted` |
-| `features` | `true` or `false` for each: `assets` (a task has `outlets`), `wait_for` (a task has `wait_for`), `push` (a pipeline is scheduled on an asset), `backfill` (a run of the last 24 hours was started by the platform's `bulk-backfill` state machine, `triggered_by` = `backfill`) |
+| `schedules` | The number of pipelines by schedule: `hourly`, `daily`, `weekly`, `monthly`, `event` (started by an asset), `manual` (no schedule, or `@once`), `other` (any other schedule, e.g. `rate(6 hours)`). The seven add up to `pipelines` |
+| `tasks_by_type` | The number of tasks by type: `sfn`, `lambda`, `glue`, `ecs`, `athena`, `emr`, `batch`. Direct steps (`polyris.steps`, such as an HTTP call or a wait) count in `tasks_per_pipeline` only |
+| `runs_24h` | The runs that started on the UTC day before the ping, by their status when it is sent: `running`, `success`, `failed`, `aborted` |
+| `features` | `true` or `false` for each: `assets` (a task has `outlets`), `wait_for` (a task has `wait_for`), `push` (a pipeline is scheduled on an asset), `backfill` (a run of that day was started by the platform's `bulk-backfill` state machine, `triggered_by` = `backfill`) |
 
 An example:
 

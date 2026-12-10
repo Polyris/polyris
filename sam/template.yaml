@@ -1914,7 +1914,7 @@ Resources:
                   - dynamodb:Scan
                 Resource:
                   - !GetAtt PipelineRegistryTable.Arn
-              # The telemetry ping: the runs of its last 24 hours, and the task types of each pipeline's
+              # The telemetry ping: the runs of the UTC day before it, and the task types of each pipeline's
               # spec version (ADR #143 §1); the policy above allows the spec version's Query.
               - Effect: Allow
                 Action:
