@@ -183,7 +183,7 @@ GET /api/task-events?name={execution_name}
 ```
 
 - `task-config`: the task's `timeout_seconds` (`null` when the work has no limit) and `max_retries`, from the version its run ran with; 503 with the cause when that version cannot be read.
-- `task-output`: the task's stored return value in `output`, and its `input`. Large values stored in S3 are read back for you ([DATA_PASSING.md](../features/DATA_PASSING.md)). Both are stored once per pipeline, task and date, so every run of that date shares them, and they may hold an earlier run's values. `output_row_run_id` and `input_row_run_id` name the work execution that stored each; `expected_run_id` names the task's latest work execution, `null` when its work never started. A value comes from this task's work only when its run id equals `expected_run_id`.
+- `task-output`: the task's stored return value in `output`, and its `input`. An output that is an `_s3_ref` pointer ([Claim Check](../features/DATA_PASSING.md#large-outputs--claim-check-pattern)) is read back only from a bucket the console's role may read, the platform's results bucket; from any other bucket the answer keeps the pointer and adds `_retrieval_error`. Both are stored once per pipeline, task and date, so every run of that date shares them, and they may hold an earlier run's values. `output_row_run_id` and `input_row_run_id` name the work execution that stored each; `expected_run_id` names the task's latest work execution, `null` when its work never started. A value comes from this task's work only when its run id equals `expected_run_id`.
 - `task-events`: the task's timeline in `events`, oldest first, each with `event_type`, `event_time`, `status` and `reason`.
 
 ### Task actions

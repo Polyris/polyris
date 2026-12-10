@@ -87,7 +87,7 @@ An EventBridge schedule runs it every 5 minutes (ADR #130 §8, ADR #137 §7). On
 
 ### 6. notify
 
-Reserved for alert delivery: `run_task` invokes it when a task fails or recovers, and no route of this console configures a channel for it.
+Invoked by `run_task` when a task waits for a decision or a later attempt succeeds, and by the console after an operator's action on a task. It logs the call and sends nothing: polyris sends no alert outside the console.
 
 ---
 

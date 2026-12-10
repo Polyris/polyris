@@ -83,8 +83,9 @@ sed -i "s|polyris @ git+https://github.com/Polyris/polyris@v[0-9]*\.[0-9]*\.[0-9
   sam/lambdas/console_api/requirements.txt sam/lambdas/coordination/requirements.txt
 
 echo "→ bumping the polyris version the docs and examples install"
+DOC_PIN_LIST="$(python3 scripts/docs_version.py files)"   # an assignment: set -e stops on its failure
 DOC_PIN_FILES=()
-while IFS= read -r f; do DOC_PIN_FILES+=("$f"); done < <(python3 scripts/docs_version.py files)
+while IFS= read -r f; do DOC_PIN_FILES+=("$f"); done <<< "$DOC_PIN_LIST"
 python3 scripts/docs_version.py set "$VERSION"
 
 make check-versions

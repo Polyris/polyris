@@ -45,9 +45,9 @@ Per-task xcom pattern:
   output``; the nested SM returns ``{"published_url"}`` as its Output, which
   ``run_task`` stores as this task's xcom.
 
-EMR is intentionally omitted: ``xcom.push()`` is not supported for EMR
-(``addStep.sync`` has no Environment field to inject POLYRIS_* env vars, and
-injecting via ``HadoopJarStep.Args`` would risk breaking user Spark parsers).
+EMR is intentionally omitted: an EMR step can neither read nor push xcom.
+``run_task`` gives a step no run context: ``addStep.sync`` has no Environment
+field, and the step's ``Args`` are the ones written at deploy.
 See docs/features/DATA_PASSING.md.
 
 The resource names follow the ``polyris-test-*`` style of

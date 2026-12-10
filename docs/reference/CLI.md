@@ -272,10 +272,9 @@ Registers a deployed pipeline in the console's registry, without running it. Use
 
 ```bash
 polyris-register arn:aws:states:us-east-1:123456789012:stateMachine:mycompany-dev-polyris-my-pipeline
-polyris-register --name my-pipeline
-polyris-register --name my-pipeline --profile prod --region us-east-1
-polyris-register --name my-pipeline --role-arn arn:aws:iam::123456789012:role/deploy
-polyris-register --name my-pipeline --json
+polyris-register arn:aws:states:us-east-1:123456789012:stateMachine:mycompany-dev-polyris-my-pipeline --profile prod
+polyris-register arn:aws:states:us-east-1:123456789012:stateMachine:mycompany-dev-polyris-my-pipeline --json
+polyris-register --name my-pipeline --region us-east-1   # needs states:ListStateMachines
 ```
 
 | Option | Description |

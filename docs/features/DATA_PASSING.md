@@ -350,7 +350,7 @@ grants nothing on your buckets ([IAM](#iam)).
 
 `xcom.get()` / `xcom.push()` live in the `polyris` package, which your task code imports. Install the release your platform runs; the snippets below install the current one. polyris needs Python 3.11 or newer: run the task on a runtime on Python 3.11 or newer.
 
-**Glue (Spark ETL and Python Shell)**: choose a Glue version whose runtime is on Python 3.11 or newer. `--additional-python-modules` splits a `polyris @ https://...` requirement on its spaces and the job fails at launch. Build a wheel and pass it via `--extra-py-files`, which both job types accept:
+**Glue (Spark ETL)**: choose a Glue version whose runtime is on Python 3.11 or newer. A Python Shell job runs Python 3.9 and cannot import polyris: use a Spark ETL job, or a Lambda, for a task that calls xcom. `--additional-python-modules` splits a `polyris @ https://...` requirement on its spaces and the job fails at launch. Build a wheel and pass it via `--extra-py-files`, which both job types accept:
 
 ```yaml
 DefaultArguments:

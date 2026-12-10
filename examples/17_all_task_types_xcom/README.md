@@ -113,6 +113,8 @@ New (add to `testing-infra/test-resources.yaml` or a companion stack):
 | `render_batch` | Batch JobDefinition `polyris-test-xcom-all-render` | Python-capable image (same Dockerfile pattern as ECS), PolyrisTaskRead/Write |
 | `publish_sfn` | Nested state machine `polyris-test-xcom-all-publish` | definition from `sfn_definitions/publish.json` |
 
+> **Note:** `aggregate_pyshell` cannot import polyris: a Glue Python Shell job runs Python 3.9, and polyris needs Python 3.11 or newer. The task fails until it moves to a Spark ETL job.
+
 Every task's IAM contract is documented in its handler file's docstring.
 
 ## Deploy

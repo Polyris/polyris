@@ -26,8 +26,8 @@ Authentication:
 Usage:
     polyris-register <sfn-arn>
     polyris-register arn:aws:states:us-east-1:123456789:stateMachine:my-pipeline
-    polyris-register --name my-pipeline --profile prod
-    polyris-register --name my-pipeline --role-arn arn:aws:iam::123:role/deploy-role
+    polyris-register arn:aws:states:us-east-1:123456789:stateMachine:my-pipeline --profile prod
+    polyris-register --name my-pipeline   # needs states:ListStateMachines, which the deploy policy lacks
 """
 
 import argparse
@@ -260,14 +260,14 @@ Examples:
     # Register by ARN (uses default credentials)
     polyris-register arn:aws:states:us-east-1:123456789:stateMachine:my-pipeline
     
-    # Register by name with AWS profile
-    polyris-register --name my-pipeline --profile prod
+    # Register by ARN with an AWS profile (a pipeline author's deploy policy allows it)
+    polyris-register arn:aws:states:us-east-1:123:stateMachine:my-pipeline --profile prod
     
     # Use AWS_PROFILE environment variable
-    AWS_PROFILE=prod polyris-register --name my-pipeline
+    AWS_PROFILE=prod polyris-register arn:aws:states:us-east-1:123:stateMachine:my-pipeline
     
     # Register by assuming IAM role
-    polyris-register --name my-pipeline --role-arn arn:aws:iam::123:role/deploy-role
+    polyris-register arn:aws:states:us-east-1:123:stateMachine:my-pipeline --role-arn arn:aws:iam::123:role/deploy-role
     
     # Cross-account: use profile to assume role in another account
     polyris-register --name my-pipeline --profile dev --role-arn arn:aws:iam::456:role/prod-deploy

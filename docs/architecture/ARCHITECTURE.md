@@ -303,7 +303,7 @@ One-line inventory — for what each one does see
 | `asset-fanout` | Takes new facts to the runs that wait for them, and starts the pipelines scheduled on them |
 | `sweeper` | Every 5 minutes: a pass over each due run, push retries and catch-up, the engine's self-check |
 | `console-api` | The console's REST API |
-| `notify` | Reserved for alert delivery: `run_task` invokes it when a task fails or recovers, and no route of this console configures a channel for it |
+| `notify` | Invoked by `run_task` when a task waits for a decision or a later attempt succeeds, and by the console after an operator's action; it logs the call and sends nothing: polyris sends no alert outside the console |
 
 ---
 

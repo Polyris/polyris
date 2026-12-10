@@ -6,8 +6,8 @@ Two roles:
   used to wire dependencies at pipeline-definition time.
 * :func:`pull` — the runtime helper a task calls to fetch the whole output a
   dependency produced. It reads the canonical DynamoDB output store (key
-  ``output#pipeline#task#date``); outputs offloaded to S3 are resolved
-  transparently. The same call works in every task type (Lambda, SFN, ECS, Glue,
+  ``output#pipeline#task#date``); an ``_s3_ref`` pointer a task returned to an
+  object it wrote to S3 (the Claim Check pattern) is resolved. The same call works in every task type (Lambda, SFN, ECS, Glue,
   Batch).
 
 The context ``pull("A")`` needs — pipeline name, run date, table — defaults to
@@ -98,7 +98,7 @@ class XComTruncatedError(XComError):
             msg += f" ({size_bytes} bytes)"
         msg += (
             " — use Claim Check pattern: write to S3 and return "
-            "{'_s3_ref': 's3://...'}. See docs/features/DATA_PASSING.md#large-outputs."
+            "{'_s3_ref': 's3://...'}. See docs/features/DATA_PASSING.md#large-outputs--claim-check-pattern."
         )
         super().__init__(msg)
 
@@ -436,7 +436,7 @@ def pull(
         # A 1.2 run_task stored a string result as it was ("ok", not "\"ok\""); that string is the output.
         data = text
 
-    # Large outputs are offloaded to S3 and stored as an _s3_ref pointer — resolve it (matches console_api's retrieve_result).
+    # A task that wrote its output to S3 returns an _s3_ref pointer (the Claim Check pattern) — resolve it (as console_api's retrieve_result does).
     if isinstance(data, dict) and "_s3_ref" in data:
         if s3_client is None:
             import boto3  # pragma: no cover - boto3 client factory; tests inject a client
@@ -446,7 +446,7 @@ def pull(
     if isinstance(data, dict) and data.get("_truncated"):
         raise PullError(
             f"output for task '{task_name}' was truncated and is unavailable "
-            "(this build predates transparent S3 offload for large outputs)."
+            "(write a large output to S3 and return an _s3_ref pointer: the Claim Check pattern)."
         )
 
     # Manual-resolution marker check runs LAST — after _s3_ref resolution and
@@ -483,7 +483,7 @@ def get(
        inject), use it. Auto-resolves ``{"_s3_ref": "s3://..."}`` pointers.
        On a ``{"_truncated": true}`` marker, falls back to DDB (which may hold
        the full value up to 350KB).
-    2. Otherwise (Glue / ECS / Batch / EMR, or an undeclared Lambda dep),
+    2. Otherwise (Glue / ECS / Batch, or an undeclared Lambda dep),
        reads DDB directly via :func:`pull`.
 
     Args:
@@ -622,7 +622,7 @@ def push(
 ) -> None:
     """Store this task's output for downstream reading.
 
-    Required for service tasks (Glue / ECS / Batch / EMR) whose run_task only
+    Required for service tasks (Glue / ECS / Batch) whose run_task only
     sees the AWS API response (JobRunId / TaskArn / QueryExecutionId / etc.) —
     without this call, downstream tasks receive that AWS metadata instead of
     the actual work output.
@@ -689,7 +689,7 @@ def push(
             f"{_PUSH_MAX_BYTES} byte DDB item limit. Write the payload to S3 and "
             "push {'_s3_ref': 's3://your-bucket/your-key.json'} instead — the "
             "downstream xcom.get() / pull() will resolve the pointer "
-            "transparently. See docs/features/DATA_PASSING.md#large-outputs."
+            "transparently. See docs/features/DATA_PASSING.md#large-outputs--claim-check-pattern."
         )
 
     ctx: dict = {}

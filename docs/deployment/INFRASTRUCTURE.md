@@ -70,7 +70,7 @@ The names below leave out the prefix of your install. Every resource is named `<
 | `polyris-asset-fanout` | `asset-events` stream | Wakes the tasks waiting on new asset data and starts the pipelines scheduled on that asset |
 | `polyris-sweeper` | EventBridge Scheduler, every 5 minutes | Re-checks every run that is due, so a lost wake-up delays a task instead of losing it; fails a task whose work ended without an outcome; retries failed asset-triggered starts; reports the engine's health to the console |
 | `polyris-start-run` | Each pipeline run, as its first step | Writes the run's rows: one for the run and one per task |
-| `polyris-notify` | `run_task`, when a task waits for a decision; `polyris-console-api`, after an operator's action on a task | Logs the call and sends nothing. Polyris sends no alert outside the console (the bell) |
+| `polyris-notify` | `run_task`, when a task waits for a decision or a later attempt succeeds; `polyris-console-api`, after an operator's action on a task | Logs the call and sends nothing. Polyris sends no alert outside the console (the bell) |
 | `polyris-ui-bootstrap` | CustomResource, stacks installed by `polyris-up` | Installs the prebuilt console UI into `ConsoleUiBucket`, writes its `config.js` and invalidates CloudFront |
 | `polyris-bucket-cleanup` | CustomResource on stack delete; exists only with `AutoEmptyBucketsOnDelete=true` (default `false`) | Empties `ResultsBucket` + `ConsoleUiBucket` so CFN can delete them |
 

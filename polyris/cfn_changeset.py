@@ -88,8 +88,8 @@ def create_change_set(
     if status == "UPDATE_ROLLBACK_FAILED":
         raise ChangeSetError(
             f"Stack {stack_name} is UPDATE_ROLLBACK_FAILED: its last update failed, and so did the rollback. "
-            f"The infrastructure engineer finishes the rollback under the install permissions, since the pipeline "
-            f"deploy policy does not grant cloudformation:ContinueUpdateRollback: "
+            f"Finish the rollback with the install permissions (a pipeline author's deploy policy does not grant "
+            f"cloudformation:ContinueUpdateRollback): "
             f"aws cloudformation continue-update-rollback --stack-name {stack_name} "
             f"(add --resources-to-skip with the resources its events name). Then deploy again."
         )
