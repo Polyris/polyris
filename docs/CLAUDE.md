@@ -20,6 +20,8 @@ polyris.io/docs is built from `docs/` at the latest release tag: the website che
 - **The site's URLs are `/docs/<section>/<file-name>/`**, each lowercased, every run of characters other than letters and digits turned into a hyphen: `## How-to guides` and `configure-retries.md` make `/docs/how-to-guides/configure-retries/`. Renaming a section or a file breaks its URL, and the website's build stops when a page its own header or landing page links to is gone. Two pages of one section cannot share a file name.
 - **Relative links and `#anchors` must resolve at the tag.** In the index and every page it publishes, a link or image to a missing file, an anchor to a heading the page lacks, an absolute link (`/docs/...`) or one that leaves the repository fails the website build. A link to a file that is not a page leads to GitHub at the same tag.
 
+One rule the build does not check: a published page names another tool only to map its concepts for a reader moving from it, as the *Coming from Airflow* note in `features/DSL.md` does. Comparisons, such as what costs less or what another tool lacks, live in the root README only.
+
 Check before a pull request, with the website repository checked out next to this one: `cd ../Polyris.github.io && POLYRIS_DOCS_DIR=../polyris npm run docs:prepare`. It prints `docs: N pages ...`, or the problems.
 
 ## Writing tenets (root Principle #25) — Clear, Concise, Structured

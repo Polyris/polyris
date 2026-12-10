@@ -6,7 +6,7 @@
 
 ### Documentation
 
-- `docs/CLAUDE.md` states the rules polyris.io reads the docs by: `docs/README.md` is the site's index, every page has one `# Title`, section and file names make the URLs, and relative links and anchors must resolve. `tests/docs/test_docs_index.py` fails a pull request that adds a `.md` under `docs/` that is neither in the index nor internal, which would stop the website's build at the release.
+- `docs/CLAUDE.md` states the rules polyris.io reads the docs by: `docs/README.md` is the site's index, every page has one `# Title`, section and file names make the URLs, and relative links and anchors must resolve. `tests/docs/test_docs_index.py` fails a pull request that adds a `.md` under `docs/` that is neither in the index nor internal, which would stop the website's build at the release. A published page names another tool only to map its concepts for a reader moving from it; comparisons stay in the README.
 
 ## v1.4.0 - 2026-11-29
 
