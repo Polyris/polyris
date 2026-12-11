@@ -89,6 +89,7 @@ Or browse [examples/](examples/) — 17 self-contained pipelines from hello-worl
 | I want to... | Go to |
 |---|---|
 | Set up polyris from a blank AWS account | [QUICKSTART.md](docs/getting-started/QUICKSTART.md) |
+| Build a first real pipeline, step by step | [FIRST_PIPELINE.md](docs/getting-started/FIRST_PIPELINE.md) |
 | Learn the Python DSL — every task type, parameter, trigger rule | [DSL.md](docs/features/DSL.md) |
 | Try polyris without AWS | [TRY_LOCALLY.md](docs/getting-started/TRY_LOCALLY.md) |
 | Handle a failed task | [handle-a-failed-task.md](docs/how-to/handle-a-failed-task.md) |

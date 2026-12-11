@@ -6,7 +6,7 @@ Where to start:
 
 - **[Try it without AWS](getting-started/TRY_LOCALLY.md)**: write a pipeline and simulate a run on your machine, in five minutes.
 - **[Install it in AWS](getting-started/QUICKSTART.md)**: from an empty account to a first run, in about 20 minutes.
-- **[Write your own pipeline](features/DSL.md)**: every task type, schedule and parameter.
+- **[Write your first real pipeline](getting-started/FIRST_PIPELINE.md)**: two functions of your own, a schedule, and a failure to fix, step by step.
 
 [What it costs](getting-started/COST.md): about $2–4 a month for ten small daily pipelines. The words these docs use: [GLOSSARY.md](../GLOSSARY.md).
 
@@ -16,6 +16,7 @@ Where to start:
 |----------|---------|
 | [TRY_LOCALLY.md](getting-started/TRY_LOCALLY.md) | Write a pipeline, check it and simulate a run on your machine, in five minutes |
 | [QUICKSTART.md](getting-started/QUICKSTART.md) | Install the platform and run a first pipeline in about 20 minutes |
+| [FIRST_PIPELINE.md](getting-started/FIRST_PIPELINE.md) | A tutorial: your own work in a daily pipeline, data passed between tasks, a failed task fixed |
 | [COST.md](getting-started/COST.md) | What AWS charges per task, what an idle platform costs, and how to estimate your bill |
 | [PROJECT_STRUCTURE.md](getting-started/PROJECT_STRUCTURE.md) | How to lay out your pipelines in a repository, and CI/CD patterns |
 
@@ -35,7 +36,7 @@ Where to start:
 
 | Document | Description |
 |----------|-------------|
-| [DSL.md](features/DSL.md) | The Python DSL: `DAG`, task types, trigger rules |
+| [DSL.md](features/DSL.md) | The Python DSL: schedules, the seven task types with examples, trigger rules |
 | [DATA_PASSING.md](features/DATA_PASSING.md) | Passing data between tasks |
 | [ASSETS.md](features/ASSETS.md) | Assets: schedule a pipeline on data, and `wait_for` |
 | [notifications.md](features/notifications.md) | The console's bell: failures, decisions, warnings |

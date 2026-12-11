@@ -13,10 +13,9 @@ Task Detail Output tab after run:
 
 
 def handler(event, _context):
-    # `event` carries pipeline context (pipeline_name, date, variables, upstream).
-    # Producers at the head of the DAG don't have upstream — the auto-inject is
-    # just an empty {} dict.
-    run_date = event.get("date", "unknown")
+    # `event` carries the run's date, pipeline_name, the DAG's variables as keys
+    # of their own, and upstream, which a producer at the head of the DAG lacks.
+    run_date = event["current_date"]
     return {
         "rows": 1240,
         "path": f"s3://polyris-demo-lake/{run_date}/events.parquet",

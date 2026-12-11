@@ -107,6 +107,7 @@ Run `polyris-local --mock` again:
 | I want to... | Go to |
 |---|---|
 | Install polyris and run a pipeline in AWS | [QUICKSTART.md](QUICKSTART.md) |
+| Build a real pipeline, step by step | [FIRST_PIPELINE.md](FIRST_PIPELINE.md) |
 | See every task type and parameter | [DSL.md](../features/DSL.md) |
 | Test a pipeline in CI, with mocked outputs | [LOCAL_TESTING.md](../tools/LOCAL_TESTING.md) |
 | Read more pipelines | [17 examples](../../examples/README.md), from one task to assets |

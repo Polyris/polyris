@@ -34,7 +34,7 @@ Check before a pull request, with the website repository checked out next to thi
 
 | Category | Purpose | This repo lives in |
 |---|---|---|
-| Tutorial | Learning-oriented, zero context assumed | `docs/getting-started/TRY_LOCALLY.md` |
+| Tutorial | Learning-oriented, zero context assumed | `docs/getting-started/TRY_LOCALLY.md`, `docs/getting-started/FIRST_PIPELINE.md` |
 | How-to | Goal-oriented, "how do I do X" | `docs/getting-started/QUICKSTART.md`, `docs/deployment/*` |
 | Reference | Lookup, technical spec | `docs/features/DSL.md`, `docs/features/DATA_PASSING.md`, `docs/reference/*` |
 | Explanation | Understanding-oriented, "why this design" | `docs/architecture/*`; for contributors, the ADRs in `docs/decisions/` |

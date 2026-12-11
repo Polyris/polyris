@@ -71,7 +71,8 @@ It runs only when you press **Run**. To remove it, run `polyris-destroy` in its 
 
 | I want to... | Go to |
 |---|---|
-| Write a real pipeline | [DSL.md](../features/DSL.md) |
+| Write a real pipeline, step by step | [FIRST_PIPELINE.md](FIRST_PIPELINE.md) |
+| Look up a task type or a parameter | [DSL.md](../features/DSL.md) |
 | Know what to do when a task fails | [handle-a-failed-task.md](../how-to/handle-a-failed-task.md) |
 | Let teammates deploy their pipelines | [IAM_PERMISSIONS.md](../deployment/IAM_PERMISSIONS.md#deploy--per-pipeline-polyris-deploy) |
 | Upgrade, change settings, add users or stages, remove polyris | [manage-the-platform.md](../how-to/manage-the-platform.md) |

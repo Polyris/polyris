@@ -37,7 +37,7 @@ with DAG(
         Head of the pipeline — reads only the injected run context::
 
             def handler(event, _c):
-                date = event["variables"]["current_date"]
+                date = event["previous_date"]
                 return {"path": f"s3://raw/{date}/", "rows": 48000}
         """
         pass
