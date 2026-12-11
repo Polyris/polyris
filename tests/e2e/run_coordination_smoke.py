@@ -12,10 +12,15 @@ in as a temporary console user, which it deletes again at the end; and runs
 test_coordination_smoke.py. The pipelines stay, so a second run only updates
 them; --clean removes them (polyris-down refuses a platform that still has
 pipelines). Run data needs no clean-up: every scenario uses its own date in the
-1900s, and the rows expire with the tables' TTL. The caller's AWS credentials need
+1900s, but the schedule's, whose run takes the day it fires for, and the rows expire
+with the tables' TTL. The caller's AWS credentials need
 cloudformation:DescribeStacks, what polyris-deploy needs
-(docs/deployment/IAM_PERMISSIONS.md), and cognito-idp:AdminCreateUser,
-AdminSetUserPassword, AdminInitiateAuth and AdminDeleteUser on the pool.
+(docs/deployment/IAM_PERMISSIONS.md), cognito-idp:AdminCreateUser,
+AdminSetUserPassword, AdminInitiateAuth and AdminDeleteUser on the pool, and
+scheduler:GetSchedule, CreateSchedule and DeleteSchedule with iam:PassRole on the
+platform's schedule role, and states:DescribeExecution: one scenario makes a schedule
+that fires once. test_definitions.py, which it runs too, needs
+states:ValidateStateMachineDefinition.
 """
 from __future__ import annotations
 
@@ -33,7 +38,8 @@ import boto3
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[1]
 SMOKE_PIPELINES = HERE / "coordination_smoke"
-SMOKE_TESTS = HERE / "test_coordination_smoke.py"
+#: The definitions first: they take seconds, and need no pipeline.
+SMOKE_TESTS = (HERE / "test_definitions.py", HERE / "test_coordination_smoke.py")
 
 #: Stack outputs the run reads (sam/template.yaml; tests/sdk/test_coordination_smoke_runner.py).
 REQUIRED_OUTPUTS = ("ConsoleApiUrl", "TestQuickSfnArn")
@@ -95,11 +101,15 @@ def temporary_sign_in(cognito: Any, pool_id: str, client_id: str) -> Iterator[st
         cognito.admin_delete_user(UserPoolId=pool_id, Username=username)
 
 
-def run_tests(api_url: str, token: Optional[str], pytest_args: List[str]) -> int:
-    env = dict(os.environ, POLYRIS_API_URL=api_url)
+def run_tests(api_url: str, token: Optional[str], pytest_args: List[str], *, profile: Optional[str], region: str) -> int:
+    env = dict(os.environ, POLYRIS_API_URL=api_url, AWS_REGION=region, AWS_DEFAULT_REGION=region, POLYRIS_SMOKE_AWS="1")
+    env["PYTHONPATH"] = os.pathsep.join(p for p in (str(REPO_ROOT), os.environ.get("PYTHONPATH", "")) if p)
+    if profile:  # the profile that polyris-deploy got: keys in the environment would win over it
+        env = {k: v for k, v in env.items() if k not in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN")}
+        env["AWS_PROFILE"] = profile
     if token:
         env["POLYRIS_ID_TOKEN"] = token
-    command = [sys.executable, "-m", "pytest", str(SMOKE_TESTS), "-v", *pytest_args]
+    command = [sys.executable, "-m", "pytest", *map(str, SMOKE_TESTS), "-v", *pytest_args]
     return subprocess.run(command, cwd=REPO_ROOT, env=env).returncode
 
 
@@ -126,11 +136,11 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if not all(key in outputs for key in COGNITO_OUTPUTS):
         print("→ The platform has no Cognito auth: running without a token")
-        return run_tests(outputs["ConsoleApiUrl"], None, pytest_args)
+        return run_tests(outputs["ConsoleApiUrl"], None, pytest_args, profile=args.profile, region=region)
     cognito = session.client("cognito-idp")
     with temporary_sign_in(cognito, outputs["CognitoUserPoolId"], outputs["CognitoClientId"]) as token:
         print("→ Running the smoke as a temporary console user (deleted afterwards)")
-        return run_tests(outputs["ConsoleApiUrl"], token, pytest_args)
+        return run_tests(outputs["ConsoleApiUrl"], token, pytest_args, profile=args.profile, region=region)
 
 
 if __name__ == "__main__":

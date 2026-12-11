@@ -46,8 +46,14 @@ class TestControlFlowStates:
         assert s["Timestamp"] == "2024-01-01T09:00:00Z"
 
     def test_wait_timestamp_path(self):
+        """As JSONata: AWS refuses TimestampPath in a JSONata state machine, so every deploy with one failed."""
         s = _generate_step_state(Wait(timestamp_path="$.scheduled_time"))
-        assert s["TimestampPath"] == "$.scheduled_time"
+        assert s == {"Type": "Wait", "Timestamp": "{% $states.input.scheduled_time %}"}
+        assert _generate_step_state(Wait(timestamp_path="$.dates[0]"))["Timestamp"] == "{% $states.input.dates[0] %}"
+        assert Wait(timestamp="{% $states.input.current_date & 'T09:00:00Z' %}").step_id == "Wait_until"
+        for path in ("scheduled_time", "$.", "$..a", "$.a-b", "$.a b", "$.a['b']", "$.a[*]", "$.*", "$$.Execution.StartTime"):
+            with pytest.raises(ValueError, match="a path of names and indexes"):
+                Wait(timestamp_path=path)
 
     def test_wait_with_no_duration_raises(self):
         """Regression test: Wait() with none of seconds/timestamp/
