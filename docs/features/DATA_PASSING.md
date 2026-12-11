@@ -241,7 +241,7 @@ in this exact order for a dep that exists in `event.upstream`:
 |-------------------|---------|-------------------------|--------------------------|
 | Mark Successful, Skip | `XComManuallyResolvedError` | returns the marker dict (`{"_manually_resolved": True, "_resolution": "skip", …}`) | `XComManuallyResolvedError` |
 | Mark Successful, Skip, with real output of the date already stored | returns that output | returns that output | returns that output |
-| Fail, Stop | `XComUpstreamFailedError` | `XComUpstreamFailedError` | returns `None` |
+| Mark Failed, Stop | `XComUpstreamFailedError` | `XComUpstreamFailedError` | returns `None` |
 
 ## `XComManuallyResolvedError` — reading the marker for diagnostics
 

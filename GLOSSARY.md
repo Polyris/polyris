@@ -40,7 +40,7 @@ The condition on a task's direct upstream tasks that decides when it runs; `all_
 
 ## Decision
 
-A task that failed after its retries waits for you, shown as **Needs decision** (`waiting_decision`): restart it, mark it successful, skip it or fail it in the console. Without a decision, it fails after 5 hours. See [Notifications](docs/features/notifications.md#what-to-do-with-one).
+A task that failed after its retries waits for you, shown as **Needs decision** (`waiting_decision`): restart it, skip it, mark it successful or mark it failed in the console. Without a decision, it fails after 5 hours by default. See [Handle a failed task](docs/how-to/handle-a-failed-task.md).
 
 ## Direct step
 

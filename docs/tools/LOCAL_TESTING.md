@@ -4,6 +4,8 @@ Check and simulate a pipeline on your machine, without AWS: `polyris-local` from
 
 ## Quick start
 
+No pipeline yet? [Try polyris without AWS](../getting-started/TRY_LOCALLY.md) creates one.
+
 ```bash
 cd my-pipeline/
 

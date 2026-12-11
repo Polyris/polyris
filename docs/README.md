@@ -1,18 +1,29 @@
 # polyris Documentation
 
-Start with the [README](../README.md): what polyris is, how to install it, and [Try it locally](../README.md#try-it-locally-no-aws) without AWS. Then follow the [Quickstart](getting-started/QUICKSTART.md). Terms such as run, asset or stage: [GLOSSARY.md](../GLOSSARY.md).
+polyris runs scheduled data pipelines in your AWS account. You describe a pipeline in Python: which Glue jobs, Lambda functions, containers or queries to run, in what order and when. AWS Step Functions runs them, so there is no server to keep running. When a task fails, its run waits for you to restart it, skip it or mark it done in the web console, and goes on from there.
+
+Where to start:
+
+- **[Try it without AWS](getting-started/TRY_LOCALLY.md)**: write a pipeline and simulate a run on your machine, in five minutes.
+- **[Install it in AWS](getting-started/QUICKSTART.md)**: from an empty account to a first run, in about 20 minutes.
+- **[Write your own pipeline](features/DSL.md)**: every task type, schedule and parameter.
+
+[What it costs](getting-started/COST.md): about $2–4 a month for ten small daily pipelines. The words these docs use: [GLOSSARY.md](../GLOSSARY.md).
 
 ## Getting started
 
 | Document | What you get |
 |----------|---------|
-| [QUICKSTART.md](getting-started/QUICKSTART.md) | Install the platform and run a first pipeline in about 15 minutes |
+| [TRY_LOCALLY.md](getting-started/TRY_LOCALLY.md) | Write a pipeline, check it and simulate a run on your machine, in five minutes |
+| [QUICKSTART.md](getting-started/QUICKSTART.md) | Install the platform and run a first pipeline in about 20 minutes |
+| [COST.md](getting-started/COST.md) | What AWS charges per task, what an idle platform costs, and how to estimate your bill |
 | [PROJECT_STRUCTURE.md](getting-started/PROJECT_STRUCTURE.md) | How to lay out your pipelines in a repository, and CI/CD patterns |
 
 ## How-to guides
 
 | Document | Question it answers |
 |----------|---------------------|
+| [handle-a-failed-task.md](how-to/handle-a-failed-task.md) | A task failed: how do I find the cause, and should I restart it, skip it or mark it successful? |
 | [configure-retries.md](how-to/configure-retries.md) | How do I set retries, backoff and jitter for a task? |
 | [schedule-and-redeploy.md](how-to/schedule-and-redeploy.md) | When does the first run fire? How do I pause a schedule? What happens to running runs when I redeploy? |
 | [manage-the-platform.md](how-to/manage-the-platform.md) | How do I upgrade polyris, change a setting, add users or a stage, or remove it? |

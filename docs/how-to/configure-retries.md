@@ -19,12 +19,7 @@ When AWS reports that the work itself failed (the Lambda handler raised, the Glu
 
 ## Retries pause the task, they don't erase the failure
 
-After the last retry fails, polyris does **not** fail the task's dependants at once. The task waits for your decision in the console (`waiting_decision`), under the bell ([notifications.md](../features/notifications.md)). If nobody decides within the platform's decision timeout (5 hours by default; a pipeline cannot change it), the task fails. Your decision:
-
-- **Restart** — try the whole retry sequence again: the retries count from the first again, and the task's ↻ goes up by one
-- **Skip** — mark the task `skipped`; downstream rules honor it
-- **Mark Successful** — mark the task `success`; downstream continues
-- **Fail** — mark the task `failed`; downstream `all_success` chains propagate `upstream_failed`
+After the last retry fails, polyris does **not** fail the task's dependants at once. The task waits for your decision in the console (`waiting_decision`), under the bell ([notifications.md](../features/notifications.md)). If nobody decides within the platform's decision timeout (5 hours by default; a pipeline cannot change it), the task fails. Restart it, skip it, mark it successful or mark it failed: [Handle a failed task](handle-a-failed-task.md). A restart counts the retries from the first again, and the task's ↻ goes up by one.
 
 This matters when you pick a retry count: **retries buy the task a chance to self-heal before it waits for a person.** More retries leave fewer decisions to make, but delay the decision when the failure is genuinely stuck. polyris sends no alert outside the console, so the decision waits until someone looks at the console.
 
