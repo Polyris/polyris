@@ -1,5 +1,7 @@
 ## Unreleased
 
+## v1.4.1 - 2026-12-11
+
 ### Fixed
 
 - **A pipeline whose tasks depend on each other in a circle passed `polyris-validate` and `polyris-deploy`**, and its tasks waited for each other: the run stayed open until a timeout or someone in the console ended them. Both now refuse a circle of tasks and steps and name it, as they refuse a dependency on a task of another `DAG`. A pipeline that is already deployed with one keeps running as it is, and its next deploy is refused. That includes one whose runs do finish, because a rule such as `one_success` starts a task of the circle before the rest of it: remove the dependency that closes the circle.

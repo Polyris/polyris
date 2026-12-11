@@ -347,16 +347,16 @@ grants nothing on your buckets ([IAM](#iam)).
 
 ```yaml
 DefaultArguments:
-  "--extra-py-files": "s3://<your-bucket>/wheels/polyris-1.4.0-py3-none-any.whl"
+  "--extra-py-files": "s3://<your-bucket>/wheels/polyris-1.4.1-py3-none-any.whl"
 ```
 
-Build the wheel once: `pip wheel --no-deps "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.0.tar.gz" -w dist/`, then `aws s3 cp dist/polyris-*.whl s3://<your-bucket>/wheels/`.
+Build the wheel once: `pip wheel --no-deps "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.1.tar.gz" -w dist/`, then `aws s3 cp dist/polyris-*.whl s3://<your-bucket>/wheels/`.
 
 **ECS / Batch**: install into your container image:
 
 ```dockerfile
 FROM python:3.12-slim
-RUN pip install "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.0.tar.gz"
+RUN pip install "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.1.tar.gz"
 ```
 
 **Lambda** — two options:
@@ -376,7 +376,7 @@ overwrite an existing `polyris/` directory.
 
 Add one line to your Lambda's `requirements.txt`:
 ```
-polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.0.tar.gz
+polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.1.tar.gz
 ```
 Then `pip install -r requirements.txt -t .` before zipping.
 

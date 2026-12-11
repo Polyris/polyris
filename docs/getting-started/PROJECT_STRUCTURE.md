@@ -7,7 +7,7 @@ How to lay out a repository of pipelines, keep one `config.py` for your stages, 
 For the CLI on your machine, use install.sh ([README → Install](../../README.md#install)). For CI, or to import polyris in your own Python environment:
 
 ```bash
-pip install "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.0.tar.gz"
+pip install "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.1.tar.gz"
 ```
 
 Use the version your platform runs.
@@ -112,7 +112,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.0.tar.gz"
+      - run: pip install "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.1.tar.gz"
       - name: Validate every pipeline
         working-directory: pipelines
         run: polyris-validate --all
@@ -129,7 +129,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.0.tar.gz"
+      - run: pip install "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.1.tar.gz"
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: arn:aws:iam::123456789012:role/acme-pipelines-deploy

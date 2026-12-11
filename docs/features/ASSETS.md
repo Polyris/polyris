@@ -247,7 +247,7 @@ orders = Asset.from_pyarrow(
 ```
 
 Requires the `pyarrow` extra:
-`pip install "polyris[pyarrow] @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.0.tar.gz"`.
+`pip install "polyris[pyarrow] @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.1.tar.gz"`.
 The bridge to all six formats above goes through pyarrow as a hub — one
 optional dependency, many integrations.
 
@@ -289,7 +289,7 @@ orders = Asset.from_pydantic(Order, name="retail/orders")
 ```
 
 Requires the `pydantic` extra:
-`pip install "polyris[pydantic] @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.0.tar.gz"`.
+`pip install "polyris[pydantic] @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.1.tar.gz"`.
 Pydantic field descriptions, defaults, and `Optional[...]` markers all
 carry over.
 

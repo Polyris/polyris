@@ -27,7 +27,7 @@ polyris-up
 It asks for a **namespace** (a prefix unique to you, e.g. your org), a **stage** (default `dev`) and an **admin email**, then installs everything (10–15 minutes). It ends with the console's address, the deploy policy for your teammates, and your login:
 
 ```text
-✅ Polyris v1.4.0 is up: acme-dev
+✅ Polyris v1.4.1 is up: acme-dev
    Console:  https://d1234abcd.cloudfront.net
    …
    Login:    you@acme.com — Cognito has emailed a temporary password.

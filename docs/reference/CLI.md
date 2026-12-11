@@ -26,7 +26,7 @@ Prints the list of commands and exits.
 
 ```bash
 polyris              # print the command index
-polyris --version    # print the installed version, e.g. "polyris 1.4.0"
+polyris --version    # print the installed version, e.g. "polyris 1.4.1"
 ```
 
 The installed version is also the platform version `polyris-up` installs, so quote it in a bug report.

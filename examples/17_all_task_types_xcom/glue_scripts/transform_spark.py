@@ -14,7 +14,7 @@ pointing at an S3 wheel — the same mechanism ``aggregate_glue`` uses.
 requirement). See ``polyris/CLAUDE.md`` "Glue Python install" rule::
 
     DefaultArguments:
-      "--extra-py-files": "s3://<bucket>/polyris-1.4.0-py3-none-any.whl"
+      "--extra-py-files": "s3://<bucket>/polyris-1.4.1-py3-none-any.whl"
 
 IAM:
     - AWSGlueServiceRole

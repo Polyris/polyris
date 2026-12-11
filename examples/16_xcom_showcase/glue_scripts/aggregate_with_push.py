@@ -10,7 +10,7 @@ Requires:
     polyris>=1.0.0
         Build a wheel and pass it in Glue Job details → --extra-py-files
         (docs/features/DATA_PASSING.md, Installing the polyris SDK):
-            --extra-py-files s3://<your-bucket>/wheels/polyris-1.4.0-py3-none-any.whl
+            --extra-py-files s3://<your-bucket>/wheels/polyris-1.4.1-py3-none-any.whl
 
     IAM: Glue role needs BOTH policies from the polyris SAM stack:
         PolyrisTaskReadPolicy   — for the (not used here) xcom.get() fallback path

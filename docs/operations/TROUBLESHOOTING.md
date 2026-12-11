@@ -299,7 +299,7 @@ See [CONFIGURATION.md](../reference/CONFIGURATION.md).
 
 To import polyris in your own Python (tests, CI):
 ```bash
-pip install "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.0.tar.gz"
+pip install "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.1.tar.gz"
 ```
 Use the tag of your platform's version.
 
