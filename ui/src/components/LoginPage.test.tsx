@@ -208,6 +208,16 @@ describe('LoginPage', () => {
             expect(screen.getByText('Set Your Password')).toBeInTheDocument();
         });
 
+        it('takes a new password the user pool takes: no special character needed', async () => {
+            mockAuthState = 'newPasswordRequired';
+            render(<LoginPage />);
+            const [password, again] = Array.from(document.querySelectorAll('input[type="password"]'));
+            fireEvent.change(password, { target: { value: 'Abcdefgh1234' } });
+            fireEvent.change(again, { target: { value: 'Abcdefgh1234' } });
+            fireEvent.submit(password.closest('form')!);
+            await waitFor(() => expect(mockCompleteNewPassword).toHaveBeenCalledWith('Abcdefgh1234', expect.anything()));
+        });
+
         it('shows MFA form when auth state is mfaRequired', () => {
             mockAuthState = 'mfaRequired';
             render(<LoginPage />);

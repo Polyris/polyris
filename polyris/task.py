@@ -480,6 +480,10 @@ class CommonTaskKwargs(TypedDict, total=False):
 
 _COMMON_TASK_PARAMS = frozenset(CommonTaskKwargs.__annotations__)
 
+#: The keys of an EMR StepConfig that run_task sends (Run_Task_EMR in run_task/sfn.tpl.json).
+EMR_STEP_KEYS = frozenset({"Name", "ActionOnFailure", "HadoopJarStep"})
+EMR_JAR_STEP_KEYS = frozenset({"Jar", "Args", "Properties"})
+
 #: The keys of a DAG's ``default_args`` that polyris applies: each sets the common parameter of that name for every
 #: task of the DAG that does not set its own, and a task that sets neither gets the value here. ``_create_task``
 #: applies these and no others; ``polyris-deploy`` and ``polyris-validate -v`` warn about any other key (Airflow's
@@ -1114,10 +1118,8 @@ class TaskDecorator:
                 "@task.emr_step emr_cluster_id must not be empty — "
                 "pass the EMR cluster ID, e.g. emr_cluster_id='j-2A3BC4D5EF6G'."
             )
-        # emr_step is passed through verbatim as the addStep `Step` argument, so
-        # it must be a valid StepConfig. HadoopJarStep.Jar is required by the EMR
-        # API — enforce it here (the decorator is the validation boundary) rather
-        # than failing opaquely at runtime with an empty Jar.
+        # run_task sends these keys of the StepConfig and no other (Run_Task_EMR), so the decorator
+        # refuses the rest: a MainClass was dropped without a word. Name and Jar are required there.
         if not isinstance(emr_step, dict):
             raise ValueError(
                 f"@task.emr_step emr_step must be a dict (AWS StepConfig), got "
@@ -1129,11 +1131,23 @@ class TaskDecorator:
                 "not a list. Pass one step, e.g. "
                 "emr_step={'Name': ..., 'HadoopJarStep': {'Jar': ...}}."
             )
-        if not emr_step.get("HadoopJarStep", {}).get("Jar"):
+        jar_step = emr_step.get("HadoopJarStep")
+        if not isinstance(jar_step, dict) or not jar_step.get("Jar"):
             raise ValueError(
                 "@task.emr_step emr_step requires HadoopJarStep.Jar (e.g. "
                 "'command-runner.jar' or an s3:// jar). Got HadoopJarStep="
-                f"{emr_step.get('HadoopJarStep')!r}."
+                f"{jar_step!r}."
+            )
+        if not str(emr_step.get("Name") or "").strip():
+            raise ValueError("@task.emr_step emr_step requires a Name, e.g. emr_step={'Name': 'sessions', ...}.")
+        unsent = sorted(set(emr_step) - EMR_STEP_KEYS) + sorted(
+            f"HadoopJarStep.{key}" for key in set(jar_step) - EMR_JAR_STEP_KEYS)
+        if unsent:
+            raise ValueError(
+                f"@task.emr_step emr_step: polyris does not send {', '.join(unsent)}. "
+                f"A step takes {', '.join(sorted(EMR_STEP_KEYS))}, and HadoopJarStep takes "
+                f"{', '.join(sorted(EMR_JAR_STEP_KEYS))}. For a main class, use 'command-runner.jar' with "
+                f"Args ['spark-submit', '--class', '<class>', 's3://…/app.jar']."
             )
         _validate_common_kwargs("emr_step", common)
         return self._create_task(

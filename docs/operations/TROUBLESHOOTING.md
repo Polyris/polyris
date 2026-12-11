@@ -277,7 +277,7 @@ It refuses a `dag_id` such as `schedule-role` or `orchestration-role` in the sam
 
 ### `Unknown stage 'dev'`
 
-`polyris-deploy` stops with `Unknown stage 'dev'. Configured stages: [...]`, the last line of a Python traceback, when your `config.py` has no such stage. Nothing was deployed. Correct `--stage` or `DEFAULT_STAGE`, or add the stage to `ENVIRONMENTS`; the key is the stage name:
+`polyris-deploy` stops with `Unknown stage 'dev'. Configured stages: [...]` when your `config.py` has no such stage. Nothing was deployed. Correct `--stage` or `DEFAULT_STAGE`, or add the stage to `ENVIRONMENTS`; the key is the stage name:
 
 ```python
 ENVIRONMENTS = {

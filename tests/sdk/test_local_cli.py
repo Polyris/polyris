@@ -206,15 +206,20 @@ with DAG("blank-arn", schedule=None) as dag:
             _load_dag_from_file(str(f))
         assert exc.value.code == 1
 
-    def test_cyclic_dag_returns_valid_false(self, mocker):
+    def test_cyclic_dag_returns_valid_false(self):
         """validate() must detect cycles — generate_step_function_json never
         calls topological_sort(), so the cycle check must be explicit."""
         with DAG("cycle-check", schedule=None) as dag:
             @task.sfn(arn="arn:aws:states:us-east-1:123456789012:stateMachine:x")
-            def t(): pass
-            t()
+            def a(): pass
 
-        mocker.patch.object(dag, 'topological_sort', side_effect=ValueError("Cycle detected: a → b → a"))
+            @task.sfn(arn="arn:aws:states:us-east-1:123456789012:stateMachine:x")
+            def b(): pass
+
+            first, second = a(), b()
+            first >> second
+            second >> first
+
         result = validate(dag, verbose=False)
         assert result['valid'] is False
         assert any("Cycle" in e for e in result['errors'])

@@ -370,8 +370,6 @@ An error of authentication, routing or a missing parameter has a code:
 {"error": "ERROR_CODE", "message": "Human readable message", "request_id": "abc123"}
 ```
 
-A missing-parameter error (`MISSING_PARAM`) has no `request_id`.
-
 A route's own error carries the message in `error`, sometimes with more fields: `{"error": "Pipeline my-pipeline not found"}`.
 
 | Status | Meaning |

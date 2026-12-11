@@ -38,7 +38,7 @@ Exits 0 if valid, 1 if not.
 polyris-local --validate
 ```
 
-In CI, use [`polyris-validate --all`](../reference/CLI.md#polyris-validate): it checks the pipelines of every folder in the current one, and checks them against each other, while `polyris-local` reads one file and its last `DAG`. Only `polyris-local` finds a circle of tasks, so run it, or the test below, for each pipeline too.
+In CI, use [`polyris-validate --all`](../reference/CLI.md#polyris-validate): it checks the pipelines of every folder in the current one, and checks them against each other, while `polyris-local` reads one file and its last `DAG`.
 
 ### Mock execution
 

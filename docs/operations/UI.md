@@ -48,11 +48,10 @@ The sidebar lists every registered pipeline, one line each. It reads the runs of
 | `cron(0 10 ? * MON *)` | `Mon @ 10:00` |
 | `rate(6 hours)` | `every 6h` |
 | `@daily`, `@hourly`, … (presets) | `daily`, `hourly`, … |
-| A cron without one fixed time of day, e.g. `cron(0/15 * * * ? *)` | as written, cut to fit the row |
+| `cron(0 9 ? * MON-FRI *)` | `Mon-Fri @ 09:00` |
+| Any other cron, e.g. `cron(0 8 1 * ? *)` | as written, cut to fit the row |
 | `schedule=[asset]` | `on` and the asset, e.g. `on raw_orders`; with several, `on 3 assets` (hover for them, e.g. `on (a & b) \| c`) |
 | `@once`, or no schedule | `manual` |
-
-The label of a cron gives its time, not always its days: the schedule in `dag.py` is the one that counts.
 
 ---
 

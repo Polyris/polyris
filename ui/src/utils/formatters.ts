@@ -384,15 +384,16 @@ export function formatSchedule(
         return `every ${val}${abbr[unit.toLowerCase()] || unit}`;
     }
 
-    // Cron: cron(min hour dom month dow year)
-    const cronMatch = schedule.match(/cron\((\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\)/);
+    // Cron: cron(min hour dom month dow year). Words only for one time a day, every day or on named
+    // weekdays; a schedule limited by a day of the month, a month or a year reads as written.
+    const cronMatch = schedule.match(/^cron\((\d+)\s+(\d+)\s+[*?]\s+\*\s+(\S+)\s+\*\)$/);
     if (cronMatch) {
-        const [, min, hour, , , dow] = cronMatch;
+        const [, min, hour, dow] = cronMatch;
         const time = `${hour.padStart(2, '0')}:${min.padStart(2, '0')}`;
-        const dayNames: Record<string, string> = { MON: 'Mon', TUE: 'Tue', WED: 'Wed', THU: 'Thu', FRI: 'Fri', SAT: 'Sat', SUN: 'Sun' };
         if (dow === '*' || dow === '?') return `daily @ ${time}`;
-        if (dayNames[dow]) return `${dayNames[dow]} @ ${time}`;
-        return `@ ${time}`;
+        if (/^(MON|TUE|WED|THU|FRI|SAT|SUN)([-,](MON|TUE|WED|THU|FRI|SAT|SUN))*$/.test(dow)) {
+            return `${dow.replace(/[A-Z]{3}/g, day => day[0] + day.slice(1).toLowerCase())} @ ${time}`;
+        }
     }
 
     // Fallback: the expression as written

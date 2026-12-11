@@ -1360,6 +1360,10 @@ def main(force_destroy: bool = False) -> None:
 def _dispatch(args: argparse.Namespace, destroy: bool) -> None:
     """Deploy or destroy what the arguments name: the listed directories, or one pipeline file."""
 
+    # Before any pipeline file runs: a stage that config.py lacks has no roles either, so a file or a task that
+    # names one was blamed for the stage.
+    polyris_config.for_stage(args.stage or polyris_config.stage).check()
+
     if args.all or args.only:
         if args.file is not None:
             print("❌ --file is not used with --all/--only — each directory's .py files are discovered automatically")

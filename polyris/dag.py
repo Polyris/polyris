@@ -2,7 +2,7 @@
 DAG class for SFN-DSL.
 """
 
-from typing import List, Optional, Dict, Any, TYPE_CHECKING, Tuple
+from typing import List, Optional, Dict, Any, TYPE_CHECKING, Tuple, Union
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -220,55 +220,57 @@ class DAG:
     
     def topological_sort(self) -> List['Task']:
         """
-        Return tasks in topological order.
-        Raises ValueError if cycle detected.
+        Return the tasks, each after everything it depends on.
+        Raises ValueError naming the circle if tasks and steps depend on each other in one.
 
-        Note: Only considers Task dependencies, not Step dependencies.
-        Steps are inline and don't affect task ordering.
+        Steps take part: a Glue, Lambda, Athena or ECS step runs as a row of the run, as a task
+        does, so ``a >> step >> b`` puts ``b`` after ``a``, and a circle can pass through a step.
         """
         from .task import Task
 
-        # States: 0 = unvisited, 1 = in progress, 2 = done
-        state = {t.task_id: 0 for t in self.tasks}
-        result: List['Task'] = []
+        nodes: List[Union['Task', 'Step']] = [*self.tasks, *self.steps]
+        # States: 0 = unvisited, 1 = in progress, 2 = done. By object, not by id: a task and a
+        # step that share an id are refused elsewhere, with a message of their own.
+        state = {id(node): 0 for node in nodes}
+        result: List[Union['Task', 'Step']] = []
         # path is always empty at the start of each root's traversal: every
         # append on first visit is matched by a pop in the finalizing branch.
-        path: List[str] = []
+        path: List[Union['Task', 'Step']] = []
 
-        for start in self.tasks:
-            if state[start.task_id] != 0:
+        for start in nodes:
+            if state[id(start)] != 0:
                 continue
-            stack: List[Tuple['Task', bool]] = [(start, False)]
+            stack: List[Tuple[Union['Task', 'Step'], bool]] = [(start, False)]
             while stack:
-                task, finalizing = stack[-1]
-                tid = task.task_id
+                node, finalizing = stack[-1]
+                key = id(node)
                 if finalizing:
                     stack.pop()
                     path.pop()
-                    state[tid] = 2
-                    result.append(task)
+                    state[key] = 2
+                    result.append(node)
                     continue
-                if tid not in state:
+                if key not in state:
                     raise ValueError(
-                        f"Task '{tid}' is referenced as a dependency but was "
+                        f"'{node.node_id}' is referenced as a dependency but was "
                         f"not added to this DAG"
                     )
-                if state[tid] == 2:
+                if state[key] == 2:
                     stack.pop()
                     continue
-                if state[tid] == 1:
-                    cycle_path = path[path.index(tid):] + [tid]
-                    raise ValueError(f"Cycle detected in DAG: {' -> '.join(cycle_path)}")
-                state[tid] = 1
-                path.append(tid)
-                stack[-1] = (task, True)
+                if state[key] == 1:
+                    # The walk goes from a node to what it depends on: turned round, it reads as `>>` does
+                    circle = [node, *reversed(path[[id(n) for n in path].index(key):])]
+                    raise ValueError(f"Cycle detected in DAG: {' -> '.join(n.node_id for n in circle)}")
+                state[key] = 1
+                path.append(node)
+                stack[-1] = (node, True)
                 # reversed so first dep is pushed last → processed first (LIFO)
-                for dep in reversed(task.dependencies):
-                    if isinstance(dep, Task):
-                        stack.append((dep, False))
+                for dep in reversed(node.dependencies):
+                    stack.append((dep, False))
 
-        return result
-    
+        return [node for node in result if isinstance(node, Task)]
+
     def roots(self) -> List['Task']:
         """Get tasks with no Task dependencies (Steps don't count)."""
         from .task import Task
