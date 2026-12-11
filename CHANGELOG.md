@@ -21,6 +21,7 @@
 
 ### Documentation
 
+- *Before your team adopts polyris* answers whoever decides for a team in one place: what happens when a task fails at night, which AWS account polyris needs, who can do what, where data is and for how long, limits, versions and help. `SECURITY.md` says which version gets fixes; it still called polyris pre-1.0.
 - The docs site's menu holds what a user needs: the release process, the deploy from source and the backend's internals are for contributors and stay on GitHub; *Upgrade to 1.4* has a page of its own; titles have one style. About 80 minor statements were checked against the code and corrected. New: how long each kind of data is kept, how to wait for data from outside polyris, what a run's date is in an hourly pipeline.
 - A tutorial, *Your first real pipeline*, and fuller task types in the DSL reference: when to choose each, how its work gets the run's date, what its dependants get, and the code on both sides. Examples 04, 08 and 17 read the run's date from `event["variables"]`, a key the event does not have: a Lambda's `event` carries the date and the DAG's variables as keys of their own.
 - The docs site has a way in for a newcomer: its home page says what polyris is and where to start, and three pages are new: *Try polyris without AWS*, *What polyris costs* and *Handle a failed task*. The Quickstart shows the pipeline it deploys and names the permissions and the region it needs. The actions on a failed task carry the console's button labels on every page.

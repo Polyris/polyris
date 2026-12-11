@@ -525,7 +525,7 @@ def my_task():
 
 | Limit | Value | Why |
 |---|---|---|
-| Tasks per pipeline | 2,000 | The declared maximum the platform is tested at |
+| Tasks per pipeline | 2,000 | Set from simulated runs and AWS's quotas, not from a live run of that size |
 | Outlets per task | 97 | A task's success is recorded in one DynamoDB transaction of at most 100 items |
 | A task's spec | 256 KB | A task starts with its spec as its input, which Step Functions caps at 256 KB |
 | A task's spec with its upstreams' statuses | 256 KB | The input also carries each upstream's status, about 50 bytes and its name per upstream, so a wide fan-in counts |

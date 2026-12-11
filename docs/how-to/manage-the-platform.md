@@ -18,6 +18,8 @@ It updates the stack in place and keeps its settings:
 - **A failed update** rolls itself back.
 - **An older polyris** won't roll back a newer platform unless you pass `--allow-downgrade`. The `polyris-up` of 1.4 or newer never takes a platform on 1.4 or newer below 1.4 ([why](upgrade-to-1.4.md#no-way-back-below-14)).
 
+Go one minor version at a time. If you are further behind, install the next one first: name its tag with `POLYRIS_REF`, as [Upgrade to 1.4](upgrade-to-1.4.md#steps) does.
+
 When the release notes ask for it, add `--disable-rollback`. A failed update then keeps what it already changed instead of rolling back; fix the cause its events name and run the same command again.
 
 If a change would replace or remove a DynamoDB table, S3 bucket, the Cognito user pool or the admin user, `polyris-up` lists it and asks before continuing. Without a terminal (CI) it stops unless you pass `--accept-data-loss`; `--yes` never covers data loss.

@@ -143,6 +143,7 @@ Everything under `docs/`, plus: `README.md`, `CHANGELOG.md`, docstrings on publi
 - **"The docstring mentions a parameter only paid uses."** No. OSS docstring describes what OSS users can do.
 - **"I'll write a stub `docs/features/Z.md` that says 'planned'."** No. A stub is an advertisement.
 - **"I'll leave `foo`/`bar` in the example."** No. The reader copies verbatim, gets an error, loses faith.
+- **"The audit says 3 high, 0 critical, so I'll write that."** No. A count that a tool printed is wrong by the next advisory: `SECURITY.md` said 0 critical while `npm audit` listed two. Say what the findings mean for the reader, and leave the count out.
 - **"I'll use 'workflow' here and 'pipeline' there."** No. Two words = two concepts to the reader.
 - **"The console renders it, so I'll document it."** Check where it comes from first. A view, tab or button that the free UI reaches through `@/ee-active.generated` (`paidSurface`) is not in this build: describe only what `ui/src` outside `src/ee` renders, and only the routes `console_api/main.py` registers. The docs audit after 1.3 removed several such descriptions.
 
