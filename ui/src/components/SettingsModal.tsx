@@ -2,18 +2,20 @@
  * SettingsModal — container for user/account settings, opened from UserMenu.
  *
  * Settings are organised into sections shown in a left sidebar. Decision Timeout
- * is a free section present in every build (it self-gates to read-only off Team);
- * API Tokens and Alerts are Team-tier and come from the paid surface (absent in
- * the OSS build, ADR #99). The SECTIONS array is the single place to register more
- * — add an entry and it appears in the nav with no other wiring. Each section
+ * and Telemetry are free sections present in every build: Decision Timeout
+ * self-gates to read-only off Team, Telemetry is editable everywhere (ADR #143
+ * §5). API Tokens and Alerts are Team-tier and come from the paid surface
+ * (absent in the OSS build, ADR #99). The SECTIONS array is the single place to
+ * register more — add an entry and it appears in the nav with no other wiring. Each section
  * renders its own self-contained component.
  */
 
 import React, { useState } from 'react';
 import { BaseModal, ModalHeader, ModalFooter } from './BaseModal';
 import { paidSurface } from '@/ee-active.generated';
-import { KeyRound, Settings, Bell, Clock } from 'lucide-react';
+import { KeyRound, Settings, Bell, Clock, BarChart3 } from 'lucide-react';
 import { DecisionTimeoutSection } from './DecisionTimeoutSection';
+import { TelemetrySection } from './TelemetrySection';
 
 interface SettingsSection {
     id: string;
@@ -35,6 +37,13 @@ const SECTIONS: SettingsSection[] = [
         label: 'Decision Timeout',
         icon: <Clock size={16} />,
         render: () => <DecisionTimeoutSection />,
+    },
+    // Free: present and editable in every build (ADR #143 §5).
+    {
+        id: 'telemetry',
+        label: 'Telemetry',
+        icon: <BarChart3 size={16} />,
+        render: () => <TelemetrySection />,
     },
     ...(ApiTokensSection
         ? [{

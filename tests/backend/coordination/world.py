@@ -460,6 +460,18 @@ class World:
         self.settle()
         return json.loads(response["body"])
 
+    def console_get(self, path: str, *, query: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+        """GET from the console API through its real handler, as the UI does."""
+        event = {
+            "rawPath": path, "headers": {}, "queryStringParameters": query or {}, "body": None,
+            "requestContext": {"http": {"method": "GET"}, "requestId": "harness", "stage": "$default"},
+        }
+        with acting_as("console"):
+            response = self._console.handler(event, None)
+        if response["statusCode"] >= 300:
+            raise AssertionError(f"GET {path} → {response['statusCode']}: {response.get('body')}")
+        return json.loads(response["body"])
+
     def _task_action(self, path: str, run: Run, task: str) -> Dict[str, Any]:
         return self._call_console(path, query={"name": task}, body={"date": run.date, "pipeline_execution": run.name})
 

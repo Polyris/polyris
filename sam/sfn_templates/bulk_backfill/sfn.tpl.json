@@ -281,6 +281,7 @@
                       "partition_key": "{% $states.input.partition_key %}",
                       "current_date": "{% $states.input.partition_key %}",
                       "is_backfill": true,
+                      "triggered_by": "backfill",
                       "skip_tasks": "{% $exists($states.input.skip_task_ids) ? $states.input.skip_task_ids : [] %}",
                       "variables": "{% $states.input.variables %}",
                       "cascade_all": "{% $states.input.cascade = 'all' %}",

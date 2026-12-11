@@ -338,6 +338,8 @@ CODE_WRITERS = {
     ("coordination/sweeper.py", "_drop"): "push retry rows",
     ("coordination/sweeper.py", "_save_catch_up"): "the engine health row",
     ("coordination/sweeper.py", "_save_health"): "the engine health row",
+    ("coordination/sweeper.py", "ping"): "the telemetry row: the last ping and first_success_at (telemetry.record_update)",
+    ("console_api/routes/telemetry.py", "put_telemetry"): "the telemetry row: the setting (telemetry.setting_update)",
     ("coordination/asset_fanout.py", "_run_of"): "another table: a pointer whose row is gone",
     ("coordination/asset_fanout.py", "_drop_subscription"): "another table: a push consumer's subscription",
     ("coordination/asset_fanout.py", "_retry_later"): "push retry rows",

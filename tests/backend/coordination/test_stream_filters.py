@@ -163,6 +163,8 @@ def test_each_transition_of_the_table_passes_the_filters_exactly_when_it_wakes()
     (record("_notify_warn_coordination_x", "INSERT", None, "warn", gen=None), False),
     (record("t", "MODIFY", "waiting", "waiting"), False),                    # a TTL or a due time
     (record("_run_p-run-d-h", "MODIFY", "active", "active", gen=None), True),  # a summary: through, then dropped
+    (record("_telemetry", "INSERT", None, None, gen=None), False),             # the setting (ADR #143 §2)
+    (record("_telemetry", "MODIFY", None, None, gen=None), False),             # a ping recorded
 ])
 def test_the_fixture_records_of_section_7(item, passes):
     assert matches_any(GENERATED, item) is passes

@@ -65,7 +65,7 @@ polyris-init hello-world --hello    # a first pipeline that deploys and runs wit
 cd hello-world && polyris-deploy    # then press Run on hello-world in the console
 ```
 
-`polyris-up` deploys the prebuilt release of your polyris version. Step by step: [QUICKSTART.md](docs/getting-started/QUICKSTART.md); upgrading, stages, users and removal: [manage-the-platform.md](docs/how-to/manage-the-platform.md).
+`polyris-up` deploys the prebuilt release of your polyris version. The platform then sends one anonymous ping a day, with counts and no names; `polyris-up --telemetry disable` turns it off ([what it sends](docs/reference/TELEMETRY.md)). Step by step: [QUICKSTART.md](docs/getting-started/QUICKSTART.md); upgrading, stages, users and removal: [manage-the-platform.md](docs/how-to/manage-the-platform.md).
 
 ## Try it locally (no AWS)
 

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 
 // Minimal modal chrome (open => dialog).
 vi.mock('./BaseModal', () => ({
@@ -17,8 +17,12 @@ vi.mock('./DecisionTimeoutSection', () => ({
     DecisionTimeoutSection: () => <div data-testid="decision-timeout-section">decision</div>,
 }));
 
+vi.mock('./TelemetrySection', () => ({
+    TelemetrySection: () => <div data-testid="telemetry-section">telemetry</div>,
+}));
+
 vi.mock('lucide-react', () => ({
-    KeyRound: () => null, Settings: () => null, Bell: () => null, Clock: () => null,
+    KeyRound: () => null, Settings: () => null, Bell: () => null, Clock: () => null, BarChart3: () => null,
 }));
 
 import { SettingsModal } from './SettingsModal';
@@ -38,5 +42,15 @@ describe('SettingsModal', () => {
         // No Team-tier sections in the OSS build.
         expect(screen.queryByText('API Tokens')).toBeNull();
         expect(screen.queryByText('Alerts')).toBeNull();
+    });
+
+    it('lists the free Telemetry section after Decision Timeout and opens it (ADR #143 §5)', () => {
+        render(<SettingsModal isOpen onClose={() => {}} />);
+        const nav = screen.getByRole('navigation', { name: 'Settings sections' });
+        const labels = Array.from(nav.querySelectorAll('button')).map((b) => b.textContent);
+        expect(labels).toEqual(['Decision Timeout', 'Telemetry']);
+        fireEvent.click(screen.getByText('Telemetry'));
+        expect(screen.getByTestId('telemetry-section')).toBeTruthy();
+        expect(screen.queryByTestId('decision-timeout-section')).toBeNull();
     });
 });

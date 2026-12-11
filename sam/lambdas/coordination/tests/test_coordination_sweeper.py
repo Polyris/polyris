@@ -893,3 +893,319 @@ def test_the_handler_runs_a_sweeper_over_the_environments_dispatcher(make, mocke
 
     assert sweeper.handler({}, Context()) == {"runs_checked": 0}
     sweep_run.assert_called_once()
+
+
+# ── telemetry (ADR #143) ────────────────────────────────────────────────
+
+
+class _Answer:
+    """What urllib.request.urlopen returns: a status and a body, used as a context manager."""
+
+    def __init__(self, status: int, body: bytes = b'{"result": "stored"}'):
+        self.status, self.body = status, body
+
+    def __enter__(self) -> "_Answer":
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        return None
+
+    def read(self) -> bytes:
+        return self.body
+
+
+def _enabled(tokens, clock, **fields: Any) -> None:
+    from polyris import telemetry
+
+    tokens.put_item(Item={"execution_name": telemetry.ROW_KEY, "setting": "enable",
+                          "installation_id": "3f2c1a4e-8b7d-4c6e-9a1f-2d3b4c5e6f70", "installed_at": "2026-11-01",
+                          "enabled_at": format_utc(clock.now - timedelta(days=2)), **fields})
+
+
+def _registry_with(mocker, ddb, *, scan: Any) -> None:
+    """The registry table the sweeper opens, with its scan raising ``scan`` or wrapped by ``scan(real)``."""
+    real_table = ddb.Table
+
+    def table(name: str) -> Any:
+        opened = real_table(name)
+        if name == TABLES["PIPELINES_TABLE"][1]:
+            effect = scan if isinstance(scan, Exception) else scan(opened.scan)
+            mocker.patch.object(opened, "scan", side_effect=effect)
+        return opened
+
+    mocker.patch.object(ddb, "Table", side_effect=table)
+
+
+@pytest.fixture
+def receiver(mocker):
+    return mocker.patch("urllib.request.urlopen", return_value=_Answer(202))
+
+
+def test_no_ping_goes_from_a_platform_without_the_setting_or_with_it_disabled(make, tokens, clock, receiver):
+    from polyris import telemetry
+
+    assert make().run()["telemetry"] == "not due"
+    _enabled(tokens, clock, setting="disable")
+    assert make().run()["telemetry"] == "not due"
+    receiver.assert_not_called()
+    assert "last_ping" not in _row(tokens, telemetry.ROW_KEY)
+
+
+def test_a_due_ping_counts_the_platform_and_is_recorded_as_sent(make, run, rows, registry, tokens, clock, receiver,
+                                                                lambda_env):
+    import hashlib
+    import json
+
+    from polyris import telemetry
+    from polyris.coordination import task_spec
+
+    version = task_spec.build_version("orders", CHAIN)
+    run()
+    registry.update_item(Key={"pipeline_name": "orders"},
+                         UpdateExpression="SET spec_id = :s, task_count = :n, #sc = :sc",
+                         ExpressionAttributeNames={"#sc": "schedule"},
+                         ExpressionAttributeValues={":s": version.spec_id, ":n": 2, ":sc": "@daily"})
+    registry.put_item(Item={"pipeline_name": "__global_settings__", "decision_timeout_seconds": 60})
+    yesterday = format_utc(clock.now - timedelta(days=1))
+    tokens.put_item(Item={"execution_name": "_run_orders-run-yesterday", run_row.START_DAY: yesterday[:10],
+                          run_row.STARTED_AT: yesterday, run_row.SUMMARY: {"failed": 1}})
+    _enabled(tokens, clock)
+
+    result = make().run()
+
+    assert result["telemetry"] == "delivered" and result["healthy"] is True
+    request = receiver.call_args.args[0]
+    ping = json.loads(request.data)
+    assert request.full_url == telemetry.RECEIVER_URL
+    assert request.get_header("X-amz-content-sha256") == hashlib.sha256(request.data).hexdigest()
+    assert (ping["installation_id"], ping["aws_region"], ping["pipelines"]) == (
+        "3f2c1a4e-8b7d-4c6e-9a1f-2d3b4c5e6f70", "eu-west-1", 1)
+    assert ping["tasks_by_type"]["sfn"] == 2 and ping["schedules"]["daily"] == 1
+    # The run of the UTC day before counts; today's, which run() started, does not (ADR #143 §8).
+    assert ping["runs_24h"] == {"running": 0, "success": 0, "failed": 1, "aborted": 0}
+    last = _row(tokens, telemetry.ROW_KEY)["last_ping"]
+    assert (last["status"], last["outcome"], last["body"]) == (202, "delivered", request.data.decode())
+    assert last["sent_at"] == format_utc(clock.now)
+    # One ping a UTC day: the next sweep sends nothing.
+    assert make().run()["telemetry"] == "not due" and receiver.call_count == 1
+
+
+def test_a_failed_ping_is_recorded_and_raises_no_warning_and_no_failed_step(make, tokens, clock, mocker):
+    import io
+    import urllib.error
+
+    from polyris import telemetry
+
+    _enabled(tokens, clock)
+    mocker.patch("urllib.request.urlopen", side_effect=urllib.error.HTTPError(
+        telemetry.RECEIVER_URL, 503, "Unavailable", {}, io.BytesIO(b'{"result": "not stored"}')))
+
+    result = make().run()
+
+    assert result["telemetry"] == "failed" and result["healthy"] is True
+    assert _row(tokens, sweep.HEALTH_KEY)["failed_steps"] == []
+    assert [i for i in tokens.scan()["Items"] if i["execution_name"].startswith("_notify_warn_")] == []
+    last = _row(tokens, telemetry.ROW_KEY)["last_ping"]
+    assert (last["status"], last["outcome"], last["answer"]) == (503, "failed", '{"result": "not stored"}')
+
+
+def test_a_ping_that_cannot_be_built_is_recorded_with_its_cause_and_not_sent(make, ddb, tokens, clock, receiver,
+                                                                             mocker):
+    from polyris import telemetry
+
+    _enabled(tokens, clock)
+    sweeper_run = make()
+    _registry_with(mocker, ddb, scan=client_error("AccessDeniedException", "Scan"))
+
+    result = sweeper_run.run()
+
+    assert result["telemetry"] == "failed" and result["healthy"] is True
+    receiver.assert_not_called()
+    last = _row(tokens, telemetry.ROW_KEY)["last_ping"]
+    assert last["body"] == "" and last["status"] is None and "AccessDeniedException" in last["answer"]
+    assert make().run()["telemetry"] == "not due"            # the next UTC day tries again
+
+
+def test_the_first_success_is_written_once_and_sent_from_then_on(make, tokens, clock, receiver):
+    import json
+
+    from polyris import telemetry
+
+    started = format_utc(clock.now - timedelta(days=1))       # a run of the day before that ended
+    tokens.put_item(Item={"execution_name": "_run_orders-run-done", run_row.START_DAY: started[:10],
+                          run_row.STARTED_AT: started, run_row.SUMMARY: {"success": 2},
+                          run_row.FINISHED_AT: "2026-11-11T05:20:00.000Z"})
+    _enabled(tokens, clock)
+    make().run()
+    assert _row(tokens, telemetry.ROW_KEY)["first_success_at"] == "2026-11-11"
+    assert json.loads(receiver.call_args.args[0].data)["first_success_at"] == "2026-11-11"
+
+    clock.now += timedelta(days=3)                          # the run is out of the window, the day stays
+    make().run()
+    assert json.loads(receiver.call_args.args[0].data)["first_success_at"] == "2026-11-11"
+
+
+def test_a_pipeline_whose_specs_cannot_be_read_counts_no_task(make, registry, tokens, clock, receiver, capsys):
+    import json
+
+    registry.put_item(Item={"pipeline_name": "broken", "spec_id": "broken#ffff", "task_count": 3})
+    registry.put_item(Item={"pipeline_name": "old"})                       # deployed before 1.3: no specs
+    _enabled(tokens, clock)
+
+    make().run()
+
+    ping = json.loads(receiver.call_args.args[0].data)
+    assert ping["pipelines"] == 2 and sum(ping["tasks_by_type"].values()) == 0
+    assert ping["tasks_per_pipeline"] == {"median": 1.5, "max": 3}
+    assert "a pipeline's task specs cannot be read" in capsys.readouterr().out
+
+
+def test_every_page_of_the_registry_and_of_the_runs_is_read(make, ddb, tokens, clock, receiver, mocker):
+    import json
+
+    registry = ddb.Table(TABLES["PIPELINES_TABLE"][1])
+    for name in ("a", "b", "c"):
+        registry.put_item(Item={"pipeline_name": name})
+    for minutes in (10, 20, 30):
+        started = format_utc(clock.now - timedelta(days=1, minutes=minutes))
+        tokens.put_item(Item={"execution_name": f"_run_r{minutes}", run_row.START_DAY: started[:10],
+                              run_row.STARTED_AT: started})
+    _enabled(tokens, clock)
+    sweeper_run = make()
+    real_query = sweeper_run.tasks.query
+    mocker.patch.object(sweeper_run.tasks, "query", side_effect=lambda **kw: real_query(**{"Limit": 1, **kw}))
+    _registry_with(mocker, ddb, scan=lambda real: lambda **kw: real(**{"Limit": 1, **kw}))
+
+    sweeper_run.run()
+
+    ping = json.loads(receiver.call_args.args[0].data)
+    assert ping["pipelines"] == 3 and ping["runs_24h"]["running"] == 3
+
+
+def test_a_telemetry_row_that_cannot_be_read_or_written_never_fails_the_sweep(make, tokens, clock, receiver, mocker):
+    sweeper_run = make()
+    real_get, real_update = sweeper_run.tasks.get_item, sweeper_run.tasks.update_item
+
+    def get(**kwargs: Any) -> Dict[str, Any]:
+        if kwargs["Key"]["execution_name"] == "_telemetry":
+            raise client_error("ProvisionedThroughputExceededException", "GetItem")
+        return real_get(**kwargs)
+
+    mocker.patch.object(sweeper_run.tasks, "get_item", side_effect=get)
+    assert sweeper_run.run()["telemetry"] == "unread"
+
+    _enabled(tokens, clock)
+    sweeper_run = make()
+
+    def update(**kwargs: Any) -> Dict[str, Any]:
+        if kwargs["Key"]["execution_name"] == "_telemetry":
+            raise client_error("InternalServerError", "UpdateItem")
+        return real_update(**kwargs)
+
+    mocker.patch.object(sweeper_run.tasks, "update_item", side_effect=update)
+    result = sweeper_run.run()
+    assert result["telemetry"] == "delivered" and result["healthy"] is True
+
+
+@pytest.mark.parametrize("fault", ["row", "receiver"])
+def test_a_ping_that_raises_leaves_the_engines_steps_and_self_check_whole(make, tokens, clock, mocker, fault):
+    """ADR #143 §1: the ping runs last and apart; a row it cannot parse, or any error of its own, is logged and the
+    sweep's work stands (Principle #51, #52)."""
+    if fault == "row":
+        _enabled(tokens, clock, enabled_at="yesterday")
+        mocker.patch("urllib.request.urlopen", return_value=_Answer(202))
+    else:
+        _enabled(tokens, clock)
+        mocker.patch("urllib.request.urlopen", side_effect=RuntimeError("a fault send does not foresee"))
+
+    result = make().run()
+
+    assert result["telemetry"] == "error" and result["healthy"] is True
+    assert _row(tokens, sweep.HEALTH_KEY)["failed_steps"] == []
+    assert "last_ping" not in _row(tokens, "_telemetry")
+
+
+def test_the_ping_goes_after_the_self_check(make, tokens, clock, mocker):
+    """ADR #143 §1: the engine's steps and its self-check are written before the receiver is called."""
+    _enabled(tokens, clock)
+    seen = []
+
+    def urlopen(request: Any, timeout: float) -> _Answer:
+        seen.append(_row(tokens, sweep.HEALTH_KEY))
+        return _Answer(202)
+
+    mocker.patch("urllib.request.urlopen", side_effect=urlopen)
+    assert make().run()["telemetry"] == "delivered"
+    assert seen and seen[0] is not None and seen[0]["failed_steps"] == []
+
+
+def test_a_disable_written_during_the_reads_stops_the_ping(make, ddb, tokens, clock, receiver, mocker):
+    """ADR #143 §2: the setting is read again right before the request; nothing is sent, and nothing recorded."""
+    from polyris import telemetry
+
+    _enabled(tokens, clock)
+    sweeper_run = make()
+
+    def scan(real: Any) -> Any:
+        def disable_then_scan(**kwargs: Any) -> Any:
+            tokens.update_item(Key={"execution_name": telemetry.ROW_KEY}, UpdateExpression="SET setting = :d",
+                               ExpressionAttributeValues={":d": "disable"})
+            return real(**kwargs)
+        return disable_then_scan
+
+    _registry_with(mocker, ddb, scan=scan)
+
+    assert sweeper_run.run()["telemetry"] == "turned off"
+    receiver.assert_not_called()
+    assert "last_ping" not in _row(tokens, telemetry.ROW_KEY)
+
+
+def test_a_setting_that_cannot_be_read_again_sends_nothing_and_the_next_sweep_tries_again(make, tokens, clock,
+                                                                                         receiver, mocker):
+    from polyris import telemetry
+
+    _enabled(tokens, clock)
+    sweeper_run = make()
+    real_get = sweeper_run.tasks.get_item
+
+    def get(**kwargs: Any) -> Dict[str, Any]:
+        if "ProjectionExpression" in kwargs and kwargs["Key"]["execution_name"] == telemetry.ROW_KEY:
+            raise client_error("ProvisionedThroughputExceededException", "GetItem")
+        return real_get(**kwargs)
+
+    mocker.patch.object(sweeper_run.tasks, "get_item", side_effect=get)
+
+    assert sweeper_run.run()["telemetry"] == "unread"
+    receiver.assert_not_called()
+    assert "last_ping" not in _row(tokens, telemetry.ROW_KEY)
+    assert make().run()["telemetry"] == "delivered"          # still due: the next sweep sends it
+
+
+@pytest.mark.parametrize("left", [35.0, -1.0])
+def test_a_ping_waits_for_a_sweep_with_time_for_its_request(make, tokens, clock, receiver, left):
+    """The steps go first; a sweep whose steps left less than its reads and its request sends it at a later one."""
+    from polyris import telemetry
+
+    _enabled(tokens, clock)
+    later = sweep.BUDGET.total_seconds() - left
+    assert telemetry.TIMEOUT_SECONDS + telemetry.READ_BUDGET.total_seconds() > left
+    ticks = iter([0.0])                                # the deadline is set, then the steps spend the rest
+    assert make(monotonic=lambda: next(ticks, later)).run()["telemetry"] == "no time"
+    receiver.assert_not_called()
+    assert "last_ping" not in _row(tokens, telemetry.ROW_KEY)
+
+
+def test_reads_that_outlast_their_budget_record_the_ping_as_not_built(make, registry, tokens, clock, receiver):
+    """Principle #52: the reads are checked per pipeline, and the engine's checks keep the rest of the sweep."""
+    from polyris import telemetry
+
+    for name in ("a", "b"):
+        registry.put_item(Item={"pipeline_name": name})
+    _enabled(tokens, clock)
+    ticks = iter([0.0, 0.0, 0.0])                   # the deadline, the check before the reads, their end; then late
+
+    result = make(monotonic=lambda: next(ticks, telemetry.READ_BUDGET.total_seconds() + 1)).run()
+
+    assert result["telemetry"] == "failed"
+    receiver.assert_not_called()
+    assert "took longer than 30 s" in _row(tokens, telemetry.ROW_KEY)["last_ping"]["answer"]

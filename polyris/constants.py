@@ -270,6 +270,28 @@ class WarningKind:
     STEP = "step"                  # a direct step failed; its run fails once every branch has ended (ADR #137 §1)
 
 
+class TelemetrySetting:
+    """The platform's one telemetry setting (ADR #143 §2).
+
+    ``polyris-up --telemetry`` and the console's Settings → Telemetry write it
+    into the ``_telemetry`` row; the sweeper sends its daily ping only while it
+    is ``enable``. A row without it sends nothing.
+    """
+    ENABLE = "enable"
+    DISABLE = "disable"
+
+
+class TelemetryOutcome:
+    """What became of the last ping, from the receiver's answer (ADR #143 §6).
+
+    Settings → Telemetry shows it next to the answer; every outcome waits for
+    the next UTC day.
+    """
+    DELIVERED = "delivered"        # 202 stored, or 409: the day's ping was already stored
+    REFUSED = "refused"            # 400, 403, 405, 413: a fault of the sender, which the next day repeats
+    FAILED = "failed"              # 429, 5xx, a timeout, no answer: the receiver may take the next day's
+
+
 # =============================================================================
 # Pipeline-level statuses (v0.79.0 SSoT consolidation, ADR #72)
 # =============================================================================

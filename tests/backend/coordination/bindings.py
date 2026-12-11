@@ -110,6 +110,7 @@ class Bindings:
         import main
         import routes.executions as executions
         import routes.tasks as tasks
+        import routes.telemetry as telemetry_routes
 
         tables = self.stack.tables
         self._set(config, "_sfn", self.stack.runtime)
@@ -125,6 +126,7 @@ class Bindings:
         self._set(tasks, "datetime", _clocked_datetime(self.clock))          # an action's times and due time
         # The run_task whose executions an action may stop, as the template names it to the console.
         self._set(tasks, "RUN_TASK_ARN", self.stack.function_environment("ConsoleApiFunction", "RUN_TASK_ARN"))
+        self._set(telemetry_routes, "datetime", _clocked_datetime(self.clock))   # the next ping's window
         return main
 
     def start_run(self) -> Callable[[Any, Any], Any]:

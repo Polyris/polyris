@@ -59,6 +59,7 @@ Where to start:
 |----------|-------------|
 | [CLI.md](reference/CLI.md) | Every `polyris-*` command and its options |
 | [CONFIGURATION.md](reference/CONFIGURATION.md) | The file that tells the commands your stages, namespaces and roles |
+| [TELEMETRY.md](reference/TELEMETRY.md) | What the daily ping sends, when, and how to turn it off |
 | [GLOSSARY.md](../GLOSSARY.md) | What run, asset, stage, decision and the other words mean |
 
 ## Deployment

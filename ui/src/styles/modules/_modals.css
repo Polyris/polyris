@@ -2028,3 +2028,36 @@
     color: var(--text-secondary, #888);
     font-size: 13px;
 }
+
+/* Telemetry settings section (ADR #143 §5) */
+.settings-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--accent, #4f46e5);
+}
+.settings-link:hover { text-decoration: underline; }
+.settings-subsection { margin-top: 20px; }
+.settings-subsection h4 {
+    margin: 0 0 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+.settings-subsection p {
+    margin: 0 0 8px;
+    font-size: 13px;
+}
+.settings-kv {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 4px 12px;
+    margin: 0 0 8px;
+    font-size: 13px;
+}
+.settings-kv dt { color: var(--text-muted); }
+.settings-kv dd {
+    margin: 0;
+    color: var(--text-primary);
+    word-break: break-word;
+}
