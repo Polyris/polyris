@@ -155,6 +155,8 @@ Seven decorators, one for each kind of AWS work. All of them accept the shared [
 
 How to read and send data in each: [DATA_PASSING.md](DATA_PASSING.md). For a single call to SNS, SQS, S3 or another service, you may not need a task: see [Direct steps](#direct-steps).
 
+What is the same for every type: the dependencies, the trigger rule, your `retries`, `execution_timeout`, and the decision after a failure. What differs is the work itself: what it receives, whose permissions it runs with, how it stops, and where its logs are. Each section below ends with those points, under **Keep in mind**.
+
 The function under a decorator never runs in AWS; polyris starts the resource the decorator names. A simulated run on your machine (`polyris-local --mock`) calls it in place of the work, so it can return a sample output.
 
 > **Coming from Airflow:** there is no PythonOperator. Put your Python in a Lambda function, a Glue job or a container, and point a task at it.
@@ -187,6 +189,13 @@ The state machine gets the run's date, your DAG's `variables` and its upstream t
 ```
 
 A later state reads the same from `$states.context.Execution.Input`. A state machine gets an upstream's output only up to about 25 KB, so pass a path to larger data.
+
+**Keep in mind:**
+
+- **Two levels of retries.** The machine's own `Retry` acts first, on one state. polyris's `retries` start the whole machine again.
+- **Permissions.** Each state runs with the machine's own role.
+- **Stop Task** and `execution_timeout` stop the machine's execution.
+- **Logs** are in its execution, in the Step Functions console.
 
 Example: [a chain of three state machines](../../examples/02_linear_chain/dag.py).
 
@@ -221,6 +230,13 @@ def lambda_handler(event, context):
 ```
 
 A dependant that is a Lambda function finds that in `event["upstream"]["fetch_orders"]["output"]`. Return a path to the data, not the data: an output over about 25 KB doesn't fit into the event, and the dependant must read it with `xcom.get(event, "fetch_orders")`; one over 256 KB fails the task ([Size limits](DATA_PASSING.md#size-limits)).
+
+**Keep in mind:**
+
+- **Time.** AWS ends a function after 15 minutes at most, or sooner by its own timeout: set that in Lambda.
+- **Stop Task and `execution_timeout` don't stop the function**, only polyris's wait for it. It runs on until it returns or reaches its own timeout, so write it to be safe to run twice.
+- **Permissions.** The function reads and writes with its own role.
+- **Logs** are in CloudWatch, under `/aws/lambda/<function name>`.
 
 Example: [Your first real pipeline](../getting-started/FIRST_PIPELINE.md), step by step.
 
@@ -271,6 +287,14 @@ xcom.push({"rows": df.count(), "path": path})  # what the next task gets
 polyris adds the date itself, so don't write one into `glue_arguments`: those are fixed at deploy. `xcom` needs the polyris package in the job ([how to add it](DATA_PASSING.md#installing-polyris-sdk-in-glue--ecs--batch--emr)) and two policies on the job's role ([IAM](DATA_PASSING.md#iam)). Without `xcom.push`, dependants get only the job run's id.
 
 A Python Shell job takes `max_capacity`, such as `0.0625`, in place of workers. It runs Python 3.9, which cannot import polyris, so it can read the date but not use `xcom`.
+
+**Keep in mind:**
+
+- **Parallel runs.** Glue allows a job one run at a time by default. If your pipeline can run for two dates at once, raise the job's maximum concurrency, or the second run fails.
+- **Two levels of retries.** Leave the job's own retries in Glue at 0 and set `retries` here. With both, the job can run twice at the same time.
+- **Your DAG's `variables` don't reach the job.** Pass fixed values in `glue_arguments`.
+- **Permissions.** The job reads and writes with its own role.
+- **Logs** are with the job run, in the Glue console.
 
 Example: [every task type with xcom](../../examples/17_all_task_types_xcom/dag.py), with its [Glue scripts](../../examples/17_all_task_types_xcom/glue_scripts/transform_spark.py).
 
@@ -326,6 +350,14 @@ xcom.push({"path": f"s3://lake/features/{date}/"})
 
 `NetworkConfiguration` is sent only when `subnets` are provided; EC2 launch type with `bridge` / `host` networking can omit them.
 
+**Keep in mind:**
+
+- **Failure is the exit code.** Let the container exit with a code other than 0 when its work fails; otherwise the task counts as a success.
+- **Network.** A Fargate task must reach the registry to pull its image: give it subnets with a NAT gateway, or `assign_public_ip="ENABLED"` in public subnets.
+- **Your DAG's `variables` don't reach the container.** Pass fixed values as `Environment` of the container: `[{"Name": "MODE", "Value": "full"}]`.
+- **Permissions.** The code runs with the task role of its task definition.
+- **Logs** go where the task definition's log configuration sends them.
+
 Example: [every task type with xcom](../../examples/17_all_task_types_xcom/dag.py), with its [container code](../../examples/17_all_task_types_xcom/ecs_task_code/compute.py).
 
 ### `@task.athena_query`: Amazon Athena
@@ -357,6 +389,13 @@ A query that appends, such as `INSERT INTO`, writes its rows again each time it 
 
 Dependants get the query's id, not its rows. Read the table the query wrote, or put a Lambda function after it that fetches the result ([EMR and Athena](DATA_PASSING.md#emr-and-athena--no-xcom)). Tables encrypted with your own KMS key, or governed by Lake Formation, need a [role of the task's own](../how-to/give-a-task-a-role-of-its-own.md).
 
+**Keep in mind:**
+
+- **Permissions.** The query runs with the platform's default task role, not with your own rights.
+- **Result location.** Set `output_location`, or use a workgroup that has one; otherwise Athena refuses the query.
+- **Your DAG's `variables` don't reach the query.** Put a fixed value into the text with a Python f-string.
+- **Logs.** The query, its error and its time are in the Athena console, under the workgroup's recent queries.
+
 Example: [a pipeline over several services](../../examples/08_composite_example/dag.py).
 
 ### `@task.emr_step`: Amazon EMR
@@ -387,6 +426,14 @@ def build_sessions():
 
 The step runs with the `Args` of the last `polyris-deploy`. It doesn't get the run's date, and it can't use `xcom`: work that needs them fits a Glue job better. Keep `ActionOnFailure` at `CONTINUE`, so that a failed step doesn't stop the cluster before a retry.
 
+**Keep in mind:**
+
+- **The cluster must be running.** polyris neither starts nor ends it.
+- **Waiting counts.** A step that queues behind others on the cluster is already using up `execution_timeout`.
+- **Stop Task** asks EMR to cancel the step. A step that already runs may go on: check the cluster.
+- **Permissions.** The step runs with the cluster's role.
+- **Logs** are in the cluster's S3 log location.
+
 ### `@task.batch_job`: AWS Batch
 
 Submits an existing Batch job definition to a job queue.
@@ -409,6 +456,15 @@ def train_model():
 ```
 
 The container's code is the same as for an [ECS task](#taskecs_task-amazon-ecs-fargate-or-ec2): the date is in `POLYRIS_RUN_DATE`, and `xcom` reads and sends data. Batch needs no container name: a job with one container gets the variables. `batch_parameters` are fixed at deploy.
+
+**Keep in mind:**
+
+- **Waiting counts.** A job that waits in the queue for compute is already using up `execution_timeout`.
+- **Two levels of retries.** The job definition's retry strategy acts first, then `retries` here: 3 attempts there and `retries=2` make up to 9.
+- **Failure is the exit code**, as for a container in ECS.
+- **Your DAG's `variables` don't reach the job.** Pass fixed values in `batch_parameters`.
+- **Permissions.** The code runs with the job role of its job definition.
+- **Logs** are in CloudWatch, under `/aws/batch/job` by default.
 
 Example: [every task type with xcom](../../examples/17_all_task_types_xcom/dag.py), with its [container code](../../examples/17_all_task_types_xcom/batch_task_code/render.py).
 

@@ -135,7 +135,7 @@ args = getResolvedOptions(sys.argv, ["POLYRIS_RUN_DATE"])
 date = args["POLYRIS_RUN_DATE"]
 ```
 
-For work in the platform's own account and region, you normally set up no permissions: polyris may start your Lambda functions, Glue jobs, ECS and Batch tasks, Athena queries, EMR steps and state machines. Each type with an example: [Task types](../features/DSL.md#task-types). Work in another account, or on data the platform may not read: [Give a task a role of its own](../how-to/give-a-task-a-role-of-its-own.md).
+For work in the platform's own account and region, you normally set up no permissions: polyris may start your Lambda functions, Glue jobs, ECS and Batch tasks, Athena queries, EMR steps and state machines. Each type has its own way to receive the date, pass data, stop and log: [Task types](../features/DSL.md#task-types) shows each with an example. Work in another account, or on data the platform may not read: [Give a task a role of its own](../how-to/give-a-task-a-role-of-its-own.md).
 
 ## 7. Clean up
 
