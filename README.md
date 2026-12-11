@@ -104,6 +104,7 @@ Or browse [examples/](examples/) — 17 self-contained pipelines from hello-worl
 | Lay out a repository of pipelines, with CI | [PROJECT_STRUCTURE.md](docs/getting-started/PROJECT_STRUCTURE.md) |
 | Look up a term (run, task, asset, stage…) | [GLOSSARY.md](GLOSSARY.md) |
 | Talk to polyris over REST | [API.md](docs/operations/API.md) |
+| Decide whether your team should use polyris | [BEFORE_YOU_ADOPT.md](docs/getting-started/BEFORE_YOU_ADOPT.md) |
 | Approve an install (IAM / resource inventory) | [IAM_PERMISSIONS.md](docs/deployment/IAM_PERMISSIONS.md) + [INFRASTRUCTURE.md](docs/deployment/INFRASTRUCTURE.md) |
 | Fix a specific problem | [TROUBLESHOOTING.md](docs/operations/TROUBLESHOOTING.md) |
 | Understand the runtime architecture | [ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) |
@@ -122,6 +123,10 @@ polyris runs on Step Functions, Lambda and DynamoDB, all billed per request, wit
 *Numbers are estimates at AWS list prices in us-east-1 as of November 2026 — check AWS pricing pages for current figures.*
 
 ---
+
+## Help
+
+Questions and bugs: [GitHub Issues](https://github.com/Polyris/polyris/issues) or polyris@quintagroup.com. A vulnerability: privately, as [SECURITY.md](SECURITY.md) says.
 
 ## Contributing
 

@@ -268,7 +268,7 @@ Attach these to the roles your task containers/Lambdas assume — see [DATA_PASS
 
 ## What a pipeline author can reach
 
-The deploy policy keeps a pipeline author away from IAM and from the platform itself, not from the account's workloads and data. The shared pipeline role orchestrates the account's workloads and data, so an author reaches what they reach:
+The deploy policy keeps a pipeline author from changing IAM or the platform's stack, not from the account's workloads and data. The shared pipeline role orchestrates the account's workloads and data, so an author reaches what they reach:
 
 - any Glue job (`--extra-py-files`), Batch job (command override), ECS task (task-role override to any role that trusts `ecs-tasks`), EMR cluster (`AddJobFlowSteps`), Lambda and state machine of the account;
 - the account's data through the direct steps (S3, DynamoDB, SNS, SQS on any resource — including CDK/SAM asset buckets, so code that their deploy roles later run);

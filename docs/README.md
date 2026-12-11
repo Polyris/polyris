@@ -7,6 +7,7 @@ Where to start:
 - **[Try it without AWS](getting-started/TRY_LOCALLY.md)**: write a pipeline and simulate a run on your machine, in five minutes.
 - **[Install it in AWS](getting-started/QUICKSTART.md)**: from an empty account to a first run, in about 20 minutes.
 - **[Write your first real pipeline](getting-started/FIRST_PIPELINE.md)**: two functions of your own, a schedule, and a failure to fix, step by step.
+- **[Decide for your team](getting-started/BEFORE_YOU_ADOPT.md)**: what happens when a task fails at night, the AWS account it needs, who can do what, where your data is, versions and help.
 
 [What it costs](getting-started/COST.md): about $2–4 a month for ten small daily pipelines. The words these docs use: [GLOSSARY.md](../GLOSSARY.md).
 
@@ -19,6 +20,7 @@ Where to start:
 | [FIRST_PIPELINE.md](getting-started/FIRST_PIPELINE.md) | A tutorial: your own work in a daily pipeline, data passed between tasks, a failed task fixed |
 | [PROJECT_STRUCTURE.md](getting-started/PROJECT_STRUCTURE.md) | Keep several pipelines and stages together, and deploy them from CI |
 | [COST.md](getting-started/COST.md) | What AWS charges per task, what an idle platform costs, and how to estimate your bill |
+| [BEFORE_YOU_ADOPT.md](getting-started/BEFORE_YOU_ADOPT.md) | Deciding for a team: failures at night, the AWS account, who can do what, your data, limits, versions and help |
 
 ## How-to guides
 

@@ -2,13 +2,12 @@
 
 ## Supported Versions
 
-Polyris is pre-1.0 software. Security fixes are applied to the latest released
-version only. We recommend always running the most recent release.
+Fixes, security fixes included, come in the latest release only.
 
-| Version | Supported          |
-| ------- | ------------------ |
-| latest  | :white_check_mark: |
-| < latest | :x:               |
+| Version | Security fixes |
+| ------- | -------------- |
+| The latest release | Yes |
+| Any older release | No: [upgrade](docs/how-to/manage-the-platform.md#upgrade) |
 
 ## Reporting a Vulnerability
 
@@ -17,7 +16,6 @@ discussions, or pull requests.**
 
 Instead, report them privately through one of the following channels:
 
-<!-- TODO(release): replace with your real security contact before publishing -->
 - **GitHub Security Advisories** (preferred): use the
   ["Report a vulnerability"](https://github.com/Polyris/polyris/security/advisories/new)
   button on the repository's *Security* tab.
@@ -50,34 +48,20 @@ In scope:
 
 Out of scope:
 
-- Vulnerabilities in third-party dependencies (report those upstream; we will
-  update once a fix is available).
+- Vulnerabilities in third-party dependencies that no deployed platform runs
+  (report those upstream).
 - Issues that require physical access to a user's machine or a compromised AWS
   account.
 - Misconfigurations in a user's own AWS environment that are not caused by
   Polyris's defaults.
 
-## `npm audit` findings — dev/build toolchain only
+## What `npm audit` finds in `ui/`
 
-The Console UI ships as a **static export** (`output: 'export'` in
-`ui/next.config.js`): the deployed site is plain HTML, CSS, and JavaScript served from
-S3/CloudFront. There is **no Next.js server at runtime** — no middleware, no proxy, no
-image-optimisation pipeline, and no build or test toolchain in production.
+The console ships as a static export (`output: 'export'` in `ui/next.config.mjs`): plain HTML, CSS
+and JavaScript, served from S3 through CloudFront. A deployed platform runs no Next.js server, no
+image optimizer and no build or test tool, so an advisory about one of them does not reach it.
+`npm audit` in a checkout lists such advisories too. They concern whoever builds or develops the
+console.
 
-As of v0.93.1 `npm audit` reports **3 high, 0 critical**, all in the build toolchain:
-
-| Package | Advisory | Why it does not reach a deployed instance |
-|---|---|---|
-| `next` | Middleware / proxy bypass in App Router | Requires the Next.js server. A static export has none; there is no middleware to bypass. No patched 16.2.x exists — 16.2.11 is current, and npm's suggested "fix" is a downgrade to 9.3.3, which we reject. |
-| `postcss` | XSS via unescaped `</style>` in stringify output | Build-time only. The CSS input is our own source, not user input; the output is a static asset. |
-| `sharp` | Inherited libvips CVEs | Pulled in by `next` for image optimisation, which `output: 'export'` disables. Never invoked. |
-
-The previously-reported `vitest` / `vite` / `esbuild` criticals were cleared in v0.93.1 by
-migrating the test runner to `vitest` 4 and dropping `@vitejs/plugin-react` from the test
-config (Vitest transforms JSX natively; the Babel plugin was a dev-server concern and
-emitted deprecation warnings under Vite 7).
-
-We treat the remaining findings as **low-priority, non-runtime** and re-evaluate them on
-each dependency bump. A vulnerability in a **runtime** dependency — anything that reaches
-the shipped bundle or the backend Lambdas — is treated with priority and should be
-reported as above.
+A vulnerability in code that does reach the browser or a Lambda function comes first, a dependency's
+included: please report it as above.
