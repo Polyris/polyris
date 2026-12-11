@@ -256,9 +256,11 @@ all call it. A check that one command makes alone is missing from the others: on
 `polyris-local` sorted the graph, so a circle of tasks was "Valid" and deployable
 (`tests/sdk/test_validation_structure.py`).
 
-A check of the graph reads tasks and steps together: a Glue, Lambda, Athena or ECS step is
-a row of the run with dependencies, as a task is (`generators.WRAPPER_STEP_TYPES`). The
-first version of this check sorted the tasks alone, and `a >> step >> a` stayed "Valid".
+Whatever walks the graph takes tasks and steps together (`DAG.sorted_nodes`): a Glue,
+Lambda, Athena or ECS step is a row of the run with dependencies, as a task is
+(`generators.WRAPPER_STEP_TYPES`). The first version of this check sorted the tasks alone,
+and `a >> step >> a` stayed "Valid"; the mock run of `polyris-local` walked the tasks alone,
+and skipped every task after a step (`test_a_task_after_a_glue_step_runs`).
 
 ## Whether a pipeline has a schedule is `DAG.schedule_expression`
 
@@ -560,7 +562,7 @@ Rules:
 
 ## Graph traversal over tasks and assets must be iterative, never recursive
 
-`topological_sort` (dag.py) and `discover` (upstream_resolver.py) — and any future DFS over task
+`sorted_nodes` (dag.py) and `discover` (upstream_resolver.py) — and any future DFS over task
 or asset graphs — must use an explicit stack, not recursion. Python's default recursion limit is 1000;
 a linear pipeline with ~1000 tasks hits `RecursionError` with no useful diagnostic.
 

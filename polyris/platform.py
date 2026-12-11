@@ -59,7 +59,7 @@ PARAM_UI_PREFIX = "UiArtifactsPrefix"
 
 # Template outputs polyris-up / polyris-init read.
 OUTPUT_CONSOLE_URL = "ConsoleUiUrl"
-# ARN of the built-in test Step Function (succeeds after ~1 s); the target of
+# ARN of the built-in test Step Function (waits a few seconds and succeeds); the target of
 # `polyris-init <name> --hello`.
 OUTPUT_TEST_SFN_ARN = "TestQuickSfnArn"
 # The tables polyris-up and polyris-down read, and the output that 1.3 adds with its engine.

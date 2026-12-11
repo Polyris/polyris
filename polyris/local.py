@@ -19,7 +19,7 @@ import json
 import sys
 import time
 from datetime import datetime, timezone
-from typing import Dict, Any, Optional, List, Callable, Tuple
+from typing import Dict, Any, Optional, List, Callable, Tuple, Union
 from dataclasses import dataclass, field
 
 from contextlib import ExitStack
@@ -28,8 +28,9 @@ from .constants import SkipOrigin
 from .coordination import trigger_rules
 from .dag import DAG
 from .loader import PipelineLoadError, load_pipeline, open_pipeline
+from .steps import Step
 from .task import Task
-from .generators import generate_step_function_json, generate_mermaid
+from .generators import WRAPPER_STEP_TYPES, generate_step_function_json, generate_mermaid
 from .validation import validate_asl_from_dag
 from ._ansi import c, colorize_parser, BOLD, BOLD_GREEN, CYAN, RED, YELLOW
 
@@ -105,6 +106,19 @@ def validate(dag: DAG, verbose: bool = True) -> Dict[str, Any]:
     }
 
 
+def _rows(dag: DAG) -> List[Union[Task, Step]]:
+    """What a run of ``dag`` records as rows, in order: its tasks, and its Glue, Lambda, Athena and ECS steps.
+
+    A direct step (SNS, S3, Wait, …) is a branch of its own: nothing comes before or after it.
+    """
+    return [node for node in dag.sorted_nodes() if isinstance(node, Task) or node.step_type in WRAPPER_STEP_TYPES]
+
+
+def _trigger_rule(node: Union[Task, Step]) -> str:
+    """When ``node`` runs: a step has no rule of its own and waits for every upstream to succeed."""
+    return getattr(node, 'trigger_rule', 'all_success')
+
+
 # ═══════════════════════════════════════════════════════════════
 # Dry Run
 # ═══════════════════════════════════════════════════════════════
@@ -136,16 +150,15 @@ def dry_run(dag: DAG, show_asl: bool = False, show_mermaid: bool = True) -> Dict
     topo_error: Optional[str] = None
     print(c("📝 Execution Order:", BOLD))
     try:
-        ordered_tasks = dag.topological_sort()
-        for i, task in enumerate(ordered_tasks, 1):
-            deps = [d.node_id for d in task.dependencies]
+        for i, node in enumerate(_rows(dag), 1):
+            deps = [d.node_id for d in node.dependencies]
             deps_str = f" (after: {', '.join(deps)})" if deps else ""
-            print(f"   {c(str(i) + '.', BOLD)} {c(task.task_id, CYAN)}{deps_str}")
-            print(f"      Type:    {c(task.task_type, CYAN)}")
-            if task.arn:
-                print(f"      ARN:     {c(task.arn, CYAN)}")
-            if task.trigger_rule != 'all_success':
-                print(f"      Trigger: {c(task.trigger_rule, YELLOW)}")
+            print(f"   {c(str(i) + '.', BOLD)} {c(node.node_id, CYAN)}{deps_str}")
+            print(f"      Type:    {c(node.task_type if isinstance(node, Task) else node.step_type, CYAN)}")
+            if isinstance(node, Task) and node.arn:
+                print(f"      ARN:     {c(node.arn, CYAN)}")
+            if _trigger_rule(node) != 'all_success':
+                print(f"      Trigger: {c(_trigger_rule(node), YELLOW)}")
     except Exception as e:
         topo_error = str(e)
         print(f"   {c('❌ Error:', RED)} {topo_error}")
@@ -197,7 +210,8 @@ def run(
     on_task_start: Optional[Callable[[str], None]] = None,
     on_task_complete: Optional[Callable[["TaskResult"], None]] = None,
 ) -> "ExecutionResult":
-    """Run the DAG locally, each task with a mock result (``task_mocks``, or a success).
+    """Run the DAG locally, each task and each Glue, Lambda, Athena or ECS step with a mock
+    result (``task_mocks``, by its id, or a success).
 
     A mock run is the only local run: a run of 1.3 needs the platform's engine, so the
     LocalStack mode, which deployed the pipeline's state machine alone, could run no task and
@@ -229,7 +243,7 @@ def _run_mock(
     task_outputs = {}  # Store outputs for downstream tasks
 
     try:
-        ordered_tasks = dag.topological_sort()
+        rows = _rows(dag)
     except Exception as e:
         print(f"{c('❌ Failed to sort tasks:', RED)} {e}")
         return ExecutionResult(
@@ -239,22 +253,23 @@ def _run_mock(
             end_time=datetime.now(timezone.utc),
         )
 
-    for task in ordered_tasks:
+    for node in rows:
+        task_id = node.node_id
         task_start = datetime.now(timezone.utc)
 
         if on_task_start:
-            on_task_start(task.task_id)
+            on_task_start(task_id)
 
-        print(f"▶️  {c('Running:', BOLD)} {c(task.task_id, CYAN)}")
+        print(f"▶️  {c('Running:', BOLD)} {c(task_id, CYAN)}")
 
         # Check trigger rule
-        verdict, reason = _evaluate_trigger_rule(task, task_results)
+        verdict, reason = _evaluate_trigger_rule(node, task_results)
 
         if verdict != trigger_rules.READY:
             not_run = _NOT_RUN[verdict]
             print(f"   {c(f'⏭️  {not_run}:', RED if not_run == 'failed' else YELLOW)} {reason}")
             result = TaskResult(
-                task_id=task.task_id,
+                task_id=task_id,
                 status=not_run,
                 start_time=task_start,
                 end_time=datetime.now(timezone.utc),
@@ -268,20 +283,20 @@ def _run_mock(
         # Simulate execution
         try:
             # Get mock output or generate default
-            if task.task_id in task_mocks:
-                output = task_mocks[task.task_id]
-            elif task.python_callable:
-                output = task.python_callable()
-            else:  # pragma: no cover — every DSL @task.* decorator sets python_callable to the decorated function (never None)
-                output = {'status': 'completed', 'task_id': task.task_id}
+            if task_id in task_mocks:
+                output = task_mocks[task_id]
+            elif isinstance(node, Task) and node.python_callable:
+                output = node.python_callable()
+            else:  # a step has no Python function
+                output = {'status': 'completed', 'task_id': task_id}
 
             # Simulate delay
             time.sleep(0.1)
 
-            task_outputs[task.task_id] = output
+            task_outputs[task_id] = output
 
             result = TaskResult(
-                task_id=task.task_id,
+                task_id=task_id,
                 status='success',
                 start_time=task_start,
                 end_time=datetime.now(timezone.utc),
@@ -291,7 +306,7 @@ def _run_mock(
 
         except Exception as e:
             result = TaskResult(
-                task_id=task.task_id,
+                task_id=task_id,
                 status='failed',
                 start_time=task_start,
                 end_time=datetime.now(timezone.utc),
@@ -332,20 +347,21 @@ def _run_mock(
     return execution_result
 
 
-def _evaluate_trigger_rule(task: Task, previous_results: List[TaskResult]) -> Tuple[str, str]:
-    """The verdict of ``task``'s trigger rule over its upstreams' results, and why.
+def _evaluate_trigger_rule(node: Union[Task, Step], previous_results: List[TaskResult]) -> Tuple[str, str]:
+    """The verdict of ``node``'s trigger rule over its upstreams' results, and why.
 
     The engine's own function decides (``trigger_rules.evaluate``, ADR #138
     §6), so a mock run records ``skipped`` or ``upstream_failed`` where a
-    deployed run does. ``run()`` takes tasks in topological order, so every
-    upstream task already has a final result; every skip here comes from a
-    rule, since this runner has no operator and no ``skip_tasks``. An upstream
-    with no result, a step this runner does not execute, counts as pending.
+    deployed run does. ``run()`` takes the rows in topological order, so every
+    upstream already has a final result; every skip here comes from a rule,
+    since this runner has no operator and no ``skip_tasks``. An upstream with
+    no result is a direct step, which the deploy refuses as an upstream: it
+    counts as pending.
     """
     results = {r.task_id: r for r in previous_results}
-    statuses = [results[d.node_id].status if d.node_id in results else "pending" for d in task.dependencies]
+    statuses = [results[d.node_id].status if d.node_id in results else "pending" for d in node.dependencies]
     origins = [SkipOrigin.RULE if status == "skipped" else None for status in statuses]
-    evaluation = trigger_rules.evaluate(task.trigger_rule, statuses, origins)
+    evaluation = trigger_rules.evaluate(_trigger_rule(node), statuses, origins)
     return evaluation.verdict, evaluation.reason
 
 

@@ -323,7 +323,7 @@ function IconsLegendTab() {
                         <span className="hm-help-icon"><HelpCircle size={20} className="text-amber-500" /></span>
                         <div>
                             <strong>Needs decision</strong>
-                            <p>Task failed and waits for you: retry, mark success, skip or fail it.</p>
+                            <p>Task failed and waits for you: restart it, skip it, or mark it successful or failed.</p>
                         </div>
                     </div>
                     <div className="hm-help-item">

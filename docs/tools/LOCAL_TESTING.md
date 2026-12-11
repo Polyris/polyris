@@ -42,7 +42,7 @@ In CI, use [`polyris-validate --all`](../reference/CLI.md#polyris-validate): it 
 
 ### Mock execution
 
-Runs the pipeline's tasks in dependency order, each by calling its decorated Python function, and applies the trigger rules (`all_success`, `all_done`, …). No AWS service is called. Exits 1 if a task fails, else 0: a task its trigger rule skips is no failure.
+Runs the pipeline's tasks in dependency order, each by calling its decorated Python function, and applies the trigger rules (`all_success`, `all_done`, …). A `GlueTask`, `LambdaTask`, `AthenaTask` or `ECSTask` step has no function to call, so it succeeds. No AWS service is called. Exits 1 if a task fails, else 0: a task its trigger rule skips is no failure.
 
 ```bash
 polyris-local --mock

@@ -120,7 +120,8 @@ describe('HelpModal', () => {
         // waits in (the docs audit after 1.3). The asset staleness legend belongs to the assets view.
         const { container } = render(<HelpModal isOpen onClose={vi.fn()} />);
         fireEvent.keyDown(document, { key: 'i' });
-        expect(container.textContent).toMatch(/Needs decision/);
+        // The actions by the names of the task detail's buttons: it said "retry", and the button is Restart Task.
+        expect(container.textContent).toMatch(/Needs decision.*restart it, skip it, or mark it successful or failed/);
         expect(container.textContent).not.toMatch(/Waiting Delay|Pending|Aborted|Asset Staleness/);
     });
 

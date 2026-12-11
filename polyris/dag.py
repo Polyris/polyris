@@ -220,14 +220,21 @@ class DAG:
     
     def topological_sort(self) -> List['Task']:
         """
-        Return the tasks, each after everything it depends on.
-        Raises ValueError naming the circle if tasks and steps depend on each other in one.
-
-        Steps take part: a Glue, Lambda, Athena or ECS step runs as a row of the run, as a task
-        does, so ``a >> step >> b`` puts ``b`` after ``a``, and a circle can pass through a step.
+        Return the tasks, each after everything it depends on, through a step too:
+        ``a >> step >> b`` puts ``b`` after ``a``. Raises ValueError as ``sorted_nodes`` does.
         """
         from .task import Task
 
+        return [node for node in self.sorted_nodes() if isinstance(node, Task)]
+
+    def sorted_nodes(self) -> List[Union['Task', 'Step']]:
+        """
+        Return the tasks and the steps, each after everything it depends on.
+        Raises ValueError naming the circle if tasks and steps depend on each other in one.
+
+        Steps take part: a Glue, Lambda, Athena or ECS step runs as a row of the run, as a task
+        does, so a circle can pass through one.
+        """
         nodes: List[Union['Task', 'Step']] = [*self.tasks, *self.steps]
         # States: 0 = unvisited, 1 = in progress, 2 = done. By object, not by id: a task and a
         # step that share an id are refused elsewhere, with a message of their own.
@@ -269,7 +276,7 @@ class DAG:
                 for dep in reversed(node.dependencies):
                     stack.append((dep, False))
 
-        return [node for node in result if isinstance(node, Task)]
+        return result
 
     def roots(self) -> List['Task']:
         """Get tasks with no Task dependencies (Steps don't count)."""
