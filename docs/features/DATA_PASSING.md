@@ -4,41 +4,49 @@ Task A returns some data; task B reads it. This page is the reference for `xcom`
 
 Task code that imports `polyris` needs the platform's version of it. Build a Lambda's package (`polyris-build-lambda`), a Glue job's wheel or an ECS or Batch image with the polyris release your platform runs, and rebuild it when you upgrade the platform ([Installing the polyris SDK](#installing-polyris-sdk-in-glue--ecs--batch--emr)).
 
-## Cheat sheet — one call, every task type
+## Cheat sheet
+
+In each example, the task reads what the task `extract` sent, and sends a result of its own.
+
+**Lambda function**: the result is in the `event`. Return yours.
 
 ```python
 from polyris import xcom
 
-# Lambda handler — reads pre-fetched upstream from event
-def handler(event, context):
-    sales = xcom.get(event, "extract_sales")     # → whatever extract_sales returned
-    return {"rows": len(sales["items"])}
-
-# Glue / ECS / Batch job code — reads DDB directly
-def main():
-    from polyris import xcom
-    sales = xcom.get(None, "extract_sales")      # → same shape, same errors
-    ...
+def lambda_handler(event, context):
+    orders = xcom.get(event, "extract")
+    return {"rows": len(orders["items"])}
 ```
 
-Writes:
+For a small result of a task that succeeded, plain Python does the same without the polyris package: `event["upstream"]["extract"]["output"]`.
+
+**Glue job, ECS task, Batch job**: there is no `event`, so pass `None`. Send your result with `xcom.push` before the work ends.
 
 ```python
-# Lambda — return the value
-def handler(event, context):
-    return {"rows": 1240, "path": "s3://lake/2026-01-01/data.parquet"}
+from polyris import xcom
 
-# Glue / ECS / Batch — call xcom.push() before the job ends
-def main():
-    df.write.parquet("s3://lake/2026-01-01/data.parquet")
-    xcom.push({"rows": df.count(), "path": "s3://lake/2026-01-01/data.parquet"})
+orders = xcom.get(None, "extract")
+...
+xcom.push({"rows": 1240, "path": "s3://lake/2026-01-01/data.parquet"})
 ```
+
+An ECS task must name its container under `ContainerOverrides` ([DSL.md](DSL.md#taskecs_task-amazon-ecs-fargate-or-ec2)), or `xcom` doesn't know which run it is in.
+
+**State machine** (`@task.sfn`): the result is in the input. The machine's output is yours.
+
+```json
+"Arguments": {"rows": "{% $states.input.upstream.extract.output.rows %}"}
+```
+
+**Athena query, EMR step**: neither can read or send a result. Put a Lambda function after it ([EMR and Athena](#emr-and-athena--no-xcom)).
+
+Code that calls `xcom` needs the polyris package ([how to add it](#installing-polyris-sdk-in-glue--ecs--batch--emr)) and the right to read or write the results ([IAM](#iam)).
 
 ### Per task type
 
 | Task type | Reads an upstream's output | Writes its own output | Stored when it does not push |
 |-----------|----------------------------|-----------------------|------------------------------|
-| `lambda_function` | `xcom.get(event, "name")` | returns it | its return value |
+| `lambda_function` | `xcom.get(event, "name")`, or `event["upstream"]["name"]["output"]` | returns it | its return value |
 | `sfn` | the child state machine's input: `upstream.<name>.output` | its output | its output |
 | `glue_job`, `ecs_task`, `batch_job` | `xcom.get(None, "name")` | `xcom.push(value)` | the AWS response: `{"JobRunId": ...}`, `{"Tasks": [{"TaskArn": ...}]}`, `{"JobId": ...}` |
 | `emr_step` | none: a step gets no run context ([EMR and Athena](#emr-and-athena--no-xcom)) | cannot push | the AWS response with the step's id |
@@ -436,8 +444,8 @@ trust relationship or route through a Lambda proxy in the polyris account.
 | Pass 100k-row list of dicts through XCom | Write parquet to S3, return `{"path": "s3://..."}` |
 | Rely on `event["upstream"]` for a Glue upstream without knowing about metadata leak | Read Console — banner warns; then add `xcom.push()` in the Glue job |
 | `xcom.push()` from a Lambda handler | `return value` — a Lambda's push raises, or the return value overwrites it |
-| Read `event["upstream"][X]["output"]["field"]` without checking status, when the upstream may have failed or been skipped | `xcom.get(event, X)` — loud errors surface bugs earlier |
-| Access the raw `event["upstream"]` dict for an output that may grow past 25 KB or be an `_s3_ref` pointer | `xcom.get(event, X)` — auto-resolves `_s3_ref`, auto-falls-back on truncated |
+| In a Lambda, read `event["upstream"]` directly when the task before may fail or be skipped | `xcom.get(event, "extract")`: its error says what happened to that task |
+| In a Lambda, read `event["upstream"]` directly when the result may be over 25 KB or a pointer to S3 (`_s3_ref`) | `xcom.get(event, "extract")`: it fetches the full value |
 | Read a `XComManuallyResolvedError` marker as if it were data | Catch the error; route on `.resolution` / `.operator` / `.reason` |
 
 ## Where data lives (DDB schema)
