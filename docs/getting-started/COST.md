@@ -33,6 +33,10 @@ About $0.10 a month: a Lambda function checks for late tasks every five minutes.
 
 [Point-in-time recovery](../how-to/manage-the-platform.md#change-a-setting) of the tables is off by default; AWS charges for it by the size of the tables.
 
+## With the AWS Free Tier
+
+If your AWS account is new, its [Free Tier credits](https://aws.amazon.com/free/) should cover a small polyris deployment for the first months. In any account, one small daily pipeline costs next to nothing: AWS gives a number of Step Functions transitions free each month. Your tasks' own work uses the same credits.
+
 ## What is not in these numbers
 
 Your tasks' own work: the Glue jobs, Lambda functions, containers, queries and state machines that your pipelines start. AWS bills them as it does without polyris, and polyris adds nothing on top.
