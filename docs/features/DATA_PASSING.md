@@ -54,23 +54,6 @@ Code that calls `xcom` needs the polyris package ([how to add it](#installing-po
 
 That's the whole mental model. The rest of this page is the specification.
 
-## Contents
-
-- [Reading upstream: `xcom.get()`](#reading-upstream-xcomget)
-- [Writing output](#writing-output)
-- [Legacy reader: `xcom.pull()`](#legacy-reader-xcompull)
-- [Failure taxonomy](#failure-taxonomy)
-- [`XComManuallyResolvedError` — reading the marker for diagnostics](#xcommanuallyresolvederror--reading-the-marker-for-diagnostics)
-- [The service task metadata trap](#the-service-task-metadata-trap)
-- [Lambda write pattern](#lambda-write-pattern)
-- [Size limits](#size-limits)
-- [Large outputs — Claim Check pattern](#large-outputs--claim-check-pattern)
-- [Installing polyris SDK in Glue / ECS / Batch / EMR](#installing-polyris-sdk-in-glue--ecs--batch--emr)
-- [IAM](#iam)
-- [Anti-patterns](#anti-patterns)
-- [Where data lives](#where-data-lives)
-- [Determinism](#determinism)
-
 ## Reading upstream: `xcom.get()`
 
 ```python

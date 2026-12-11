@@ -391,6 +391,40 @@ jobs:
           fail: true
 
   # ============================================
+  # Docs — the site built from this checkout
+  # ============================================
+  # polyris.io/docs is built from docs/ at the release tag, by rules the checks above do not know: a page
+  # listed twice, one without a title or a code fence in an unknown language passes them all, and stops the
+  # site's update at the release. It runs on every change, since a page may link to any file.
+  docs-site:
+    name: Docs site build
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: polyris
+
+      - uses: actions/checkout@v4
+        with:
+          repository: Polyris/Polyris.github.io
+          path: website
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+
+      - name: Build the website with these docs
+        working-directory: website
+        env:
+          POLYRIS_DOCS_DIR: ../polyris
+        run: |
+          npm ci
+          npm run build
+
+  # ============================================
   # Docs — prose lint (Vale)
   # ============================================
   # Vale catches the anti-patterns listed in

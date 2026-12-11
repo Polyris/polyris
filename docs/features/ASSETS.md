@@ -21,15 +21,6 @@ Assets link pipelines through the data they produce, without references from one
 | Partitions below a day | A scheduled run is dated by its day, so runs more often than daily share their day's partition, and an hourly asset's facts count for the whole day. |
 | A late start | A waiting task normally starts within seconds of its last condition. If that signal is lost, polyris starts the task at its next check, at most about 40 minutes later, and the bell shows the warning **Wake-up was delayed**. |
 
-## Contents
-
-- [Defining Assets](#defining-assets) — naming, [granularity](#granularity), schema declaration (schema is optional; skip on first read)
-- [Producer Tasks (`outlets`)](#producer-tasks-outlets)
-- [Consumer DAGs (`schedule`)](#consumer-dags-schedule) — AND / OR / mixed logic
-- [Inlets](#inlets-documentation), [pull-based dependencies (`wait_for`)](#pull-based-dependencies-wait_for)
-- [Asset events](#asset-events), [lineage](#asset-lineage)
-- [Complete example](#complete-example), [best practices](#best-practices)
-
 ---
 
 ## Defining Assets

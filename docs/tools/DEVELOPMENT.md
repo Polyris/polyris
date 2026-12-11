@@ -91,7 +91,7 @@ All tests run automatically on push/PR to main via GitHub Actions (`.github/work
 | **SAM** | `cfn-lint sam/template.yaml` |
 | **UI** | npm lint, typecheck, `vitest run`, `next build`, the open-core build guard |
 | **Platform archive** | `sam build` and the release archive `polyris-up` deploys |
-| **Docs** | link check (lychee) and prose lint (Vale) |
+| **Docs** | link check (lychee), prose lint (Vale), and the website polyris.io built with these docs |
 
 ---
 

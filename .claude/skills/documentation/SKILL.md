@@ -89,6 +89,7 @@ Mechanical gates (pytest / lychee / Vale) catch drift detectable by regex and fi
 - [ ] **`python3 -m pytest tests/docs/ -q` — 0 failures** (cli flags, entry points, ADR refs, resource counts, PyPI installs).
 - [ ] **`lychee --config .config/lychee.toml --offline './**/*.md'` — 0 errors** (relative links + heading anchors).
 - [ ] **`vale --config .config/vale.ini docs/ README.md polyris/ sam/lambdas/` — 0 warnings** (filler adverbs, marketing verbs, corp voice, sentences over 40 words).
+- [ ] **The website builds with your docs** (`docs/CLAUDE.md`, *polyris.io publishes these docs*; the CI job *Docs site build* runs it too).
 - [ ] **Semantic self-review** — internal contradictions, behavior claims, removed features.
 
 ## The mechanical gates
