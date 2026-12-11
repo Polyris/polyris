@@ -1,4 +1,4 @@
-# How to schedule a pipeline and understand what happens on redeploy
+# Schedule and redeploy a pipeline
 
 How to schedule a pipeline, pause and change its schedule, redeploy it while runs are in flight, and destroy it. Schedule syntax (cron, rate, preset, asset): [DSL.md#schedule-options](../features/DSL.md#schedule-options).
 
@@ -26,6 +26,18 @@ EventBridge Scheduler fires on the **next matching wall-clock instant after the 
 - `schedule="@daily"` = `cron(0 0 * * ? *)` = midnight UTC; `@hourly` fires on the hour and `@weekly` on Monday at midnight UTC.
 
 If you need history for dates before deploy, start the pipeline manually for each date you want to fill in. Press **Run** on the pipeline's page in the console and set `current_date` in its input, or call Step Functions `StartExecution` with `{"current_date": "YYYY-MM-DD"}`.
+
+> **Coming from Airflow:** there is no `start_date` and no `catchup`. polyris never runs a date it missed by itself, whether before the first deploy or while the schedule was off.
+
+For several dates, call the console's API in a loop ([how to get `API_URL` and `TOKEN`](../features/authentication.md#a-token-for-scripts)). The runs start at once and go side by side, so start a few at a time:
+
+```bash
+for day in 2026-01-01 2026-01-02 2026-01-03; do
+  curl -s -X POST "$API_URL/api/pipeline-run?name=orders-etl" \
+    -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+    -d "{\"input\": {\"current_date\": \"$day\"}}"
+done
+```
 
 ## Pause and resume a schedule
 

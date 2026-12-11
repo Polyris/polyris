@@ -748,8 +748,7 @@ def _print_deploy_policy_notice(stack: Dict[str, Any]) -> None:
     print(REDEPLOY_SCHEDULED + _c("aws iam list-roles --query \"Roles[?contains(RoleName, '-polyris-') && "
                                   "ends_with(RoleName, '-scheduler-role')].[Path,RoleName]\" --output text", CYAN))
     print("   Order: platform (done) → attach the new policy → authors' CLI 1.4 → redeploy each scheduled pipeline "
-          "→ detach the old permissions → review the roles they could make (docs/how-to/manage-the-platform.md, "
-          "Upgrade to 1.4.0).")
+          "→ detach the old permissions → review the roles they could make (docs/how-to/upgrade-to-1.4.md).")
 
 
 # ── The checks before any change (ADR #142 §8) ───────────────────────

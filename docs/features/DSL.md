@@ -59,6 +59,8 @@ with DAG(
 | `default_args` | dict | No | Default common parameters for all tasks (see below) |
 | `is_paused_upon_creation` | bool | No | `True` deploys the schedule disabled, and every later `polyris-deploy` disables it again. Unset or `False`, every deploy enables it |
 
+> **Coming from Airflow:** `is_paused_upon_creation` acts at every deploy, not only at the first.
+
 ### Default args
 
 `default_args` sets these [common parameters](#common-parameters-apply-to-every-task-type) for every task of the DAG that does not set its own: `retries`, `retry_delay`, `retry_exponential_backoff`, `retry_jitter`, `max_retry_delay`, `execution_timeout`, `orchestration_timeout`, `trigger_rule`, `wait_before`, `skip_on_backfill` and `role`. A task's own value wins. polyris applies no other key: `polyris-deploy` and `polyris-validate -v` warn about one, such as `owner` or `email`, naming it.
@@ -104,9 +106,13 @@ DAG(schedule="cron(0 9 ? * MON-FRI *)")   # 09:00 UTC on weekdays
 DAG(schedule="rate(6 hours)")
 ```
 
-A run that the schedule starts is dated by the UTC day the schedule fired it for, whatever the preset: every `@hourly` run of 25 July is dated `2025-07-25`. The `@daily` run at 00:00 on 25 July is the run of a day that has just begun. To process the day before, read `previous_date` in a Lambda or state machine task ([Date variables](#date-variables)), take the run's date minus one day in any other task, or schedule a later `cron(...)`. A `rate(...)` schedule fires at intervals counted from when `polyris-deploy` created the schedule; to run at a fixed time, use `cron(...)` or a preset. A bare five-field cron such as `"0 9 * * MON-FRI"` is refused: write `cron(0 9 ? * MON-FRI *)`.
+A run that the schedule starts is dated by the UTC day the schedule fired it for, whatever the preset. The `@daily` run at 00:00 on 25 July is the run of a day that has just begun. To process the day before, read `previous_date` in a Lambda or state machine task ([Date variables](#date-variables)), take the run's date minus one day in any other task, or schedule a later `cron(...)`. A `rate(...)` schedule fires at intervals counted from when `polyris-deploy` created the schedule; to run at a fixed time, use `cron(...)` or a preset. A bare five-field cron such as `"0 9 * * MON-FRI"` is refused: write `cron(0 9 ? * MON-FRI *)`.
+
+A pipeline that runs more than once a day gives the same date to all its runs of that day: the 24 `@hourly` runs of 25 July are all dated `2025-07-25`. They share one stored output per task, so each run overwrites the outputs of the run before, and runs that overlap can read each other's. A run is dated by an hour, a week or a month only when you start it that way, with `current_date` set to `2025-07-25T06`, `2025-W30` or `2025-07` in its input.
 
 ### Asset-based (cross-pipeline triggers)
+
+Experimental: the API may change. Details: [ASSETS.md](ASSETS.md).
 
 ```python
 from polyris import DAG, Asset, AssetAny
@@ -119,7 +125,7 @@ asset_b = Asset("processed/ulta")
 DAG(schedule=asset_a)
 
 # Multiple assets, ALL required (AND): one run per date, once every asset
-# has a fact that serves it (see ASSETS.md, Granularity).
+# has a fact that serves it (see the page "Assets", section "Granularity").
 DAG(schedule=[asset_a & asset_b])
 
 # Multiple assets, ANY triggers (OR): one run per materialization of either.
@@ -134,7 +140,8 @@ DAG(schedule=AssetAny([asset_a]))
 ### Manual only
 
 ```python
-DAG(schedule=None)  # No automatic trigger: start runs with Run in the console
+DAG(schedule=None)     # No automatic trigger: start runs with Run in the console
+DAG(schedule="@once")  # The same as None
 ```
 
 ---
@@ -404,7 +411,7 @@ Adds one step to an EMR cluster that is already running, and waits for it.
 
 **Required:**
 - `emr_cluster_id` (str): existing EMR cluster ID (`j-XXXX...`).
-- `emr_step` (dict): AWS `StepConfig` dict. Must contain `HadoopJarStep.Jar`.
+- `emr_step` (dict): the step, in the form of AWS's `StepConfig`. It must have `Name` and `HadoopJarStep.Jar`. polyris also sends `ActionOnFailure` (`CONTINUE` when you leave it out) and the `Args` and `Properties` of `HadoopJarStep`, and nothing else. `MainClass` is ignored: use `command-runner.jar` and name the class in `Args`, as in `["spark-submit", "--class", "com.acme.Sessions", "s3://code/sessions.jar"]`.
 
 **Type-specific (optional):** none.
 
@@ -487,9 +494,9 @@ Every `@task.<service>` accepts these. They control retry, timeout and trigger p
 | `wait_before` | int (seconds) or timedelta | 0 | Wait this long before executing (rate limiting). The wait ends at the platform's next check after it, up to 5 minutes later |
 | `trigger_rule` | str | `"all_success"` | Condition on **declared direct upstream** deps: see [Trigger rules](#trigger-rules) below |
 | `role` | str | `"same"` | The role the task's work starts as: `'same'` for the platform's default task role, a role ARN, or a key of the `roles` dict in `config.py` (e.g. `'analytics'`, see [CONFIGURATION.md](../reference/CONFIGURATION.md)). The role is in another account, or in the platform's account under the IAM path `/polyris-tasks/`; `polyris-deploy` refuses any other role of the platform's account. How to set one up: [give-a-task-a-role-of-its-own.md](../how-to/give-a-task-a-role-of-its-own.md) |
-| `outlets` | list[Asset] | `[]` | Assets produced by this task: at most 97, each once (the decorator refuses an asset named twice) |
-| `inlets` | list[Asset] | `[]` | Assets consumed by this task (documentation only) |
-| `wait_for` | list[Asset] | `[]` | Assets to wait for before running, each for the [run's date](../../GLOSSARY.md#a-runs-date) ([ASSETS.md § Granularity](ASSETS.md#granularity)): `[asset]`, `[asset.within(hours=24)]`, `[asset.consecutive(days=7)]`. The wait lasts 7 days from when the task's own dependencies are met; then the task fails. `polyris-deploy` warns when `orchestration_timeout` is shorter |
+| `outlets` | list[Asset] | `[]` | Experimental. Assets produced by this task: at most 97, each once (the decorator refuses an asset named twice) |
+| `inlets` | list[Asset] | `[]` | Experimental. Assets consumed by this task (documentation only) |
+| `wait_for` | list[Asset] | `[]` | Experimental. Assets to wait for before running, each for the [run's date](../../GLOSSARY.md#a-runs-date) ([ASSETS.md § Granularity](ASSETS.md#granularity)): `[asset]`, `[asset.within(hours=24)]`, `[asset.consecutive(days=7)]`. The wait lasts 7 days from when the task's own dependencies are met; then the task fails. `orchestration_timeout` replaces the 7 days, and `polyris-deploy` warns when it is shorter |
 
 ```python
 from datetime import timedelta
@@ -544,7 +551,7 @@ A trigger rule decides when a task runs, from the outcomes of its **declared dir
 | `all_success` (default) | Every upstream succeeded, or was skipped by an operator or by the run | `extract >> transform >> load` |
 | `one_success` | One upstream succeeded. The task starts at the first success and does not wait for the others | Two vendors deliver the same prices: process whichever arrives first |
 | `all_done` | Every upstream is final, whatever the outcome | Stop the EMR cluster after `load`, also when `load` failed |
-| `all_skipped` | Every upstream was skipped | `load_archive` runs when the run skipped `scrape_live` (`skip_tasks`) |
+| `all_skipped` | Every upstream was skipped | `load_archive` runs when the run skipped `scrape_live` ([`skip_tasks`](#skips-and-who-made-them)) |
 | `none_skipped` | Every upstream is final and none was skipped. Failures pass | A data-quality report on every source, failures included |
 | `one_failed` | One upstream failed finally. The task starts at the first final failure | Delete the half-written S3 partition that a failed `load` left |
 | `all_failed` | Every upstream failed finally | Both price feeds failed: load yesterday's prices |
@@ -553,7 +560,7 @@ A trigger rule decides when a task runs, from the outcomes of its **declared dir
 
 ### What a rule reads
 
-- **Final outcomes.** An upstream is final once it succeeded, was skipped, ended `upstream_failed`, failed finally or was stopped. A task that exhausts its retries waits for a human [decision](../../GLOSSARY.md#decision) first: restart, skip, mark successful or mark failed ([Handle a failed task](../how-to/handle-a-failed-task.md)). Until that decision, or until it fails after the decision timeout (5 hours by default) without one, it is pending for every rule, so `one_failed` runs after the decision, not at the first error. The console bell shows the failure at once.
+- **Final outcomes.** An upstream is final once it succeeded, was skipped, ended `upstream_failed`, failed finally or was stopped. A task that exhausts its retries waits for a human [decision](../../GLOSSARY.md#decision) first: restart, skip, mark successful or mark failed ([Handle a failed task](../how-to/handle-a-failed-task.md)). Until that decision, or until it fails after the decision timeout (5 hours by default) without one, it is pending for every rule, so `one_failed` runs after the decision, not at the first error. The console's bell asks for the decision at once.
 - **Final failures** are `failed`, `upstream_failed` and `stopped`. A Stop is final: the stopped task's dependants are decided as after Mark Failed. Until a dependant is decided, a Restart or Mark Successful of the stopped task still counts for it.
 - **When a rule decides.** A rule runs its task as soon as its condition holds: `one_success` at the first success, `one_failed` at the first final failure, every other rule once all its upstreams are final. It skips the task, or ends it `upstream_failed`, only once every upstream is final.
 - **What the task then reads.** A rule reads statuses; the task it runs reads outputs. It gets an upstream's output only when that upstream succeeded or an operator or the run skipped it, and otherwise its status alone, so it never reads an older run's output of the same date. Through `xcom`, the output of an upstream that failed finally raises `XComUpstreamFailedError`, and of one that has not succeeded yet in this run (beside a `one_success` task) `XComMissingError` ([DATA_PASSING.md](DATA_PASSING.md#reading-upstream-xcomget)).
@@ -566,7 +573,7 @@ Every skip records who made it, in `skip_origin`:
 | Origin | Who skips | Under `all_success` |
 |--------|-----------|---------------------|
 | `manual` | An operator, from the console | Passes, as if the task had succeeded |
-| `run` | The run, for a task named in its `skip_tasks` | Passes, as if the task had succeeded |
+| `run` | The run, for a task named in its `skip_tasks`: a list of task ids in the input of a run you start, such as `{"skip_tasks": ["scrape_live"]}` | Passes, as if the task had succeeded |
 | `rule` | polyris, because the task's own rule can no longer be met | Cascades: the dependant is skipped too |
 
 Only `all_success` reads the origin. Every other rule reads a skip the same: `one_success` and `none_failed_min_one_success` never count it as a success, `none_skipped` skips its task, and `all_skipped` counts it.
@@ -754,7 +761,7 @@ with DAG("orders-daily", schedule="@daily") as dag:
     load()
 ```
 
-A string value is either text or, whole, a JSONata expression in `{% ... %}`. An expression reads the run's [date](#date-variables) as `$states.input.current_date` and its `PARTITION_ARG` as `$states.input.PARTITION_ARG`, which polyris adds to the input of every run, a scheduled one included. It reads a DAG variable as `$states.input.variables.<name>`.
+A string value is either text or, whole, a JSONata expression in `{% ... %}`. An expression reads the run's [date](#date-variables) as `$states.input.current_date`, which polyris adds to the input of every run, a scheduled one included. It reads a DAG variable as `$states.input.variables.<name>`.
 
 | Class | Calls | Required arguments |
 |-------|-------|--------------------|
@@ -772,11 +779,13 @@ Give each step a `step_id` unique in the pipeline. `Wait`, `Pass` and `Succeed` 
 
 > **Note:** The pipeline's state machine runs as the platform's role `<namespace>-<stage>-polyris-orchestration-role`, which may make each of these calls on any resource of the account ([IAM_PERMISSIONS.md](../deployment/IAM_PERMISSIONS.md)). A resource in another account, or one whose policy or KMS key refuses the role, still answers `AccessDenied`.
 
-A bucket, key, table, topic or queue that an expression takes from `$states.input` is chosen by whoever starts the run: a console user with `write` access sets the run's input when they press **Run**. Write the names a step acts on as text, unless the run's starter is meant to choose them.
+A bucket, key, table, topic or queue that an expression takes from `$states.input` is chosen by whoever starts the run: a console user sets the run's input when they press **Run**. Write the names a step acts on as text, unless the run's starter is meant to choose them.
 
 ---
 
 ## Assets
+
+> **Experimental.** `outlets`, `inlets`, `wait_for` and `schedule=` with an asset may change, and are not recommended for production pipelines.
 
 A task declares the data it produces with `outlets`; another pipeline starts on it with `schedule=`, or one of its tasks waits for it with `wait_for`:
 
@@ -799,6 +808,45 @@ with DAG("orders-report", schedule=orders) as consumer:
 ```
 
 Granularity, AND/OR schedules, `wait_for` freshness and schemas: [ASSETS.md](ASSETS.md).
+
+### Wait for data from outside polyris
+
+Only tasks of your pipelines record that an asset is ready, so `wait_for` can't see a file that another system puts into S3. Let a first task look for it: a Lambda function that fails while the file is absent, and retries.
+
+```python
+from datetime import timedelta
+
+from polyris import DAG, task
+
+with DAG("partner-orders", schedule="cron(0 6 * * ? *)") as dag:
+
+    @task.lambda_function(
+        function_name="check-partner-file",
+        retries=9,                          # the most a task can have
+        retry_delay=timedelta(minutes=30),
+    )
+    def check_file():
+        pass
+
+    @task.glue_job(job_name="load-partner-orders")
+    def load():
+        pass
+
+    check_file() >> load()
+```
+
+The function, whose role needs `s3:GetObject` on the file:
+
+```python
+import boto3
+
+def lambda_handler(event, context):
+    key = f"orders/{event['current_date']}.csv"
+    boto3.client("s3").head_object(Bucket="partner-inbox", Key=key)  # raises while the file is absent
+    return {"path": f"s3://partner-inbox/{key}"}
+```
+
+The task looks ten times, so it waits nine times `retry_delay` at most: here four and a half hours, from 06:00 to 10:30. `timedelta(hours=3)` makes it 27 hours. Leave `retry_exponential_backoff` off: it caps each wait at an hour unless you raise `max_retry_delay`. If the file is still absent after the last try, the task waits for your [decision](../../GLOSSARY.md#decision); **Restart Task** looks another ten times.
 
 ---
 
@@ -837,7 +885,7 @@ with DAG(
 
 ### Date variables
 
-A run has one date, the same for every task. It is the date the run was started for: the one you pick in the console, or, for a run an asset started, the date of that asset's fact. A run its schedule started gets the UTC day the schedule fired it for, even if it started after midnight; a run started any other way gets the UTC day it started.
+A run has one date, the same for every task. It is the date the run was started for: the one you pick in the console, or, for a run an asset started, the date of that asset's fact (the first day, when the fact is for a week or a month). A run its schedule started gets the UTC day the schedule fired it for, even if it started after midnight; a run started any other way gets the UTC day it started.
 
 The input of a Lambda or `@task.sfn` task also carries the run's date in several forms; a variable of yours with the same name wins. A Glue job, an ECS task or a Batch job gets the run's date as the environment variable `POLYRIS_RUN_DATE` (a Glue job: the argument `--POLYRIS_RUN_DATE`; an ECS task: in each container named under `ContainerOverrides`, see [Task types](#task-types)). For a run dated 2025-07-25:
 
@@ -853,9 +901,9 @@ The input of a Lambda or `@task.sfn` task also carries the run's date in several
 | `minus_7_days`, `minus_14_days`, `minus_30_days` | `"2025-07-18"`, `"2025-07-11"`, `"2025-06-25"` |
 | `minus_7_days_compact`, `minus_30_days_compact` | `"20250718"`, `"20250625"` |
 | `partition_key` | `"2025-07-25"`: the same as `current_date` |
-| `PARTITION_ARG` | the run's own `PARTITION_ARG`, or `current_date` |
+| `PARTITION_ARG` | `"2025-07-25"`: the same, unless the input you start the run with sets another value |
 
-A run of an hourly, weekly or monthly partition has that partition's key as `current_date` (`"2025-07-25T06"`, `"2025-W30"`, `"2025-07"`). Every other form is that of the partition's first day: the day of the hour, the Monday of the week, the 1st of the month.
+In a run you start for an hour, a week or a month, `current_date`, `partition_key` and `PARTITION_ARG` hold it as you gave it (`"2025-07-25T06"`, `"2025-W30"`, `"2025-07"`). Every other form is that of its first day: the day of the hour, the Monday of the week, the 1st of the month.
 
 ---
 

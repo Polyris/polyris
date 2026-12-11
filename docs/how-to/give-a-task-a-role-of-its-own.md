@@ -33,7 +33,7 @@ Step Functions learns that an ECS task, a Batch job, an EMR step or a state mach
 
 ## For the infrastructure engineer
 
-You need the right to create IAM roles in the account where the role lives. Pipeline authors don't have it: the platform's deploy policy grants them no IAM write.
+You need the right to create IAM roles in the account where the role lives. Pipeline authors don't have it: the platform's deploy policy lets them create or change no role.
 
 ### 1. Find the orchestration role
 

@@ -1,4 +1,4 @@
-# How to configure task retries
+# Configure retries
 
 You have a task that fails now and then, and you want polyris to retry it before it waits for a person. This guide covers what the five retry parameters do, which combination fits which failure, and what happens after the last retry.
 
@@ -27,8 +27,8 @@ This matters when you pick a retry count: **retries buy the task a chance to sel
 
 | Parameter | Default | Effect |
 |-----------|---------|--------|
-| `retries` | `0` | Attempts *after* the first failure. `retries=3` = up to 4 total attempts. `0` = pause on first failure. Maximum value: `9` |
-| `retry_delay` | `timedelta(minutes=5)` | Base wait between attempts. With backoff off, wait is exactly this every time |
+| `retries` | `0` | Attempts *after* the first failure. `retries=3` = up to 4 total attempts. `0` = wait for a decision on the first failure. Maximum value: `9` |
+| `retry_delay` | `timedelta(minutes=5)` | Base wait between attempts. With backoff and jitter off, every wait is exactly this. After a timeout, a wait is at least 60 seconds, whatever you set |
 | `retry_exponential_backoff` | `False` | If `True`, wait doubles each attempt: `min(retry_delay * 2^attempt, max_retry_delay)` |
 | `max_retry_delay` | `None` (cap of 3600s applies) | Ceiling for the exponential curve. Only relevant with backoff on |
 | `retry_jitter` | `False` | If `True`, wait is randomised into `[base/2, base)` — equal jitter, avoids thundering herd |
@@ -36,6 +36,14 @@ This matters when you pick a retry count: **retries buy the task a chance to sel
 `attempt` in the backoff formula starts at 0 for the first retry wait, so with `retry_delay=timedelta(seconds=10)` and `retry_exponential_backoff=True` the waits are 10s, 20s, 40s, 80s, …, capped by `max_retry_delay`.
 
 ## Pick a pattern
+
+The tasks below stand inside a `with DAG(...)` block, in a file that starts with these imports:
+
+```python
+from datetime import timedelta
+
+from polyris import DAG, task
+```
 
 ### Task calls a rate-limited external API
 
@@ -134,14 +142,14 @@ with DAG(
 
 ## Debugging retry behavior
 
-- Console → Task Detail → **History** tab shows every dispatch: one **Started** event for the first dispatch, then one **Auto-retry** event per automatic retry. If you configured `retries=3` and see only two **Auto-retry** events, either the task succeeded on that retry, or a human acted on the pause before the third retry.
+- Console → Task Detail → **History** tab shows every dispatch: one **Started** event for the first dispatch, then one **Auto-retry** event per automatic retry. If you configured `retries=3` and see only two **Auto-retry** events, the task succeeded on the second retry, is still running it or waiting for the third, or someone stopped it.
 - Console → Task Detail → **Details** tab → **Attempt** stat tile shows two chips when retries have occurred:
   - ↻ N — number of manual Restarts (bumps only when an operator clicks Restart)
   - ⭮ N/M — the current automatic retry / the retries configured
   - Neither chip appears when the task was never restarted and has had no auto-retry.
 - Console → **Tasks** view → **Status** column shows the same chips inline for at-a-glance visibility across all tasks.
-- The task's node in the pipeline graph shows a countdown while `run_task` waits between retries — the same countdown as for `wait_before` delays.
-- The task's `run_task` execution in the Step Functions console (the task's **AWS Console** link) shows the retry loop's states: `Prepare_Retry_Wait`, `Wait_Before_Retry`, `Save_Retry_Attempt`.
+- The task's node in the pipeline graph shows a countdown while the task waits between retries — the same countdown as for `wait_before` delays.
+- The task's execution in the Step Functions console (the task's **AWS Console** link) shows the retry loop's states: `Prepare_Retry_Wait`, `Wait_Before_Retry`, `Save_Retry_Attempt`.
 
 ## Related
 

@@ -1,4 +1,4 @@
-# Quickstart: install polyris in your AWS account
+# Quickstart
 
 From a blank AWS account to a pipeline running in the polyris Console, in about 20 minutes, most of it waiting for the install. Want to look first? [Try it without AWS](TRY_LOCALLY.md).
 
@@ -7,6 +7,8 @@ You need:
 - **Python 3.11+**
 - **AWS credentials** for the account you install into, from any standard source: `aws configure`, SSO, environment variables. They need `AdministratorAccess`, or `PowerUserAccess` with `IAMFullAccess` (a narrower list: [IAM_PERMISSIONS.md](../deployment/IAM_PERMISSIONS.md#least-privilege-alternative)).
 - **An AWS region**, from your profile or `AWS_REGION`. polyris installs into it.
+
+Nothing on your machine? Use [AWS CloudShell](../how-to/manage-the-platform.md#install-from-aws-cloudshell): it has your credentials already.
 
 ## 1. Install the CLI
 
@@ -76,7 +78,5 @@ It runs only when you press **Run**. To remove it, run `polyris-destroy` in its 
 | Know what to do when a task fails | [handle-a-failed-task.md](../how-to/handle-a-failed-task.md) |
 | Let teammates deploy their pipelines | [IAM_PERMISSIONS.md](../deployment/IAM_PERMISSIONS.md#deploy--per-pipeline-polyris-deploy) |
 | Upgrade, change settings, add users or stages, remove polyris | [manage-the-platform.md](../how-to/manage-the-platform.md) |
-| Install from AWS CloudShell | [manage-the-platform.md](../how-to/manage-the-platform.md#install-from-aws-cloudshell) |
-| Run polyris from a checkout of this repo | [FROM_SOURCE.md](../deployment/FROM_SOURCE.md) |
 | See what was created in my account | [INFRASTRUCTURE.md](../deployment/INFRASTRUCTURE.md) |
 | Fix a problem | [TROUBLESHOOTING.md](../operations/TROUBLESHOOTING.md) |

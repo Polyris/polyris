@@ -1,4 +1,4 @@
-# polyris REST API Reference
+# REST API
 
 The console's REST API: every route this build serves, its parameters and its answer. Use it from scripts and CI; the console uses the same routes.
 
@@ -21,7 +21,7 @@ The stack name is `<namespace>-<stage>`, the one `polyris-up` installed. Routes 
 
 ## Authentication
 
-Every route except `/api/health*` and `/api/metrics` needs a Cognito token of a console user in the `Authorization: Bearer <token>` header; without one it answers 401. To get a token for a script, sign in with a console user's email and password (the user must have chosen its own password at its first sign-in):
+Every route except `/api/health*` and `/api/metrics` needs a Cognito token of a console user in the `Authorization: Bearer <token>` header; without one it answers 401. If sign-in is [turned off](../features/authentication.md#turn-sign-in-on-or-off), no route needs a token. To get a token for a script, sign in with a console user's email and password (the user must have chosen its own password at its first sign-in):
 
 ```bash
 TOKEN=$(aws cognito-idp admin-initiate-auth --user-pool-id <CognitoUserPoolId> --client-id <CognitoClientId> --auth-flow ADMIN_USER_PASSWORD_AUTH --auth-parameters 'USERNAME=you@example.com,PASSWORD=your-password' --query AuthenticationResult.AccessToken --output text)
@@ -66,7 +66,7 @@ GET /api/pipelines?stats=true
 }
 ```
 
-`status`, `recent_runs`, `sla`, `waiting_on` and `failed_tasks` are filled only with `stats=true`, from the runs started in the last 14 days. Without it, every pipeline's `status` is `idle` and the others are `null`.
+`status`, `recent_runs`, `sla`, `waiting_on` and `failed_tasks` are filled only with `stats=true`, from the runs started in the last 14 days. Without it, every pipeline's `status` is `idle` and the others are `null` or absent.
 
 - `recent_runs`: the last 10 of those runs whose date is within the 14 days, newest first.
 - `status`: the latest run's status, `idle` when there is none. It is `running` until every task of the run has finished, then `success`, `failed` or `aborted`. A run stopped in the AWS console is stopped within seconds, when the end of its execution reaches polyris through EventBridge; if that event is lost, it shows `running` until polyris next checks it, up to about 35 minutes. A run that is still starting is stopped only after its start's retry window.
@@ -184,14 +184,14 @@ GET /api/task-events?name={execution_name}
 
 - `task-config`: the task's `timeout_seconds` (`null` when the work has no limit) and `max_retries`, from the version its run ran with; 503 with the cause when that version cannot be read.
 - `task-output`: the task's stored return value in `output`, and its `input`. An output that is an `_s3_ref` pointer ([Claim Check](../features/DATA_PASSING.md#large-outputs--claim-check-pattern)) is read back only from a bucket the console's role may read, the platform's results bucket; from any other bucket the answer keeps the pointer and adds `_retrieval_error`. Both are stored once per pipeline, task and date, so every run of that date shares them, and they may hold an earlier run's values. `output_row_run_id` and `input_row_run_id` name the work execution that stored each; `expected_run_id` names the task's latest work execution, `null` when its work never started. A value comes from this task's work only when its run id equals `expected_run_id`.
-- `task-events`: the task's timeline in `events`, oldest first, each with `event_type`, `event_time`, `status` and `reason`.
+- `task-events`: the task's timeline in `events`, oldest first, each with `event_type`, `event_time`, `status` and `reason`. Once a restarted task starts again, the list holds only the events since.
 
 ### Task actions
 
 ```http
-POST /api/task-skip?name={execution_name}       # Skip a task that has no outcome yet
-POST /api/task-fail?name={execution_name}       # Mark as failed
-POST /api/task-success?name={execution_name}    # Mark as successful, with the data of its outlets
+POST /api/task-skip?name={execution_name}       # Skip a task that is not successful or skipped yet
+POST /api/task-fail?name={execution_name}       # Mark an unfinished task as failed
+POST /api/task-success?name={execution_name}    # Mark as successful, with the data of its outlets; any task that is not successful or skipped yet
 POST /api/task-stop?name={execution_name}       # Stop an unfinished task: it ends stopped
 POST /api/task-restart?name={execution_name}    # Run a finished or undecided task again
 ```
@@ -319,13 +319,13 @@ GET /api/settings/decision-timeout
 
 ```http
 GET /api/health          # Checks DynamoDB, Step Functions, recent failures, circuit breakers, task coordination
-GET /api/health/live     # {"status": "ok"}, no downstream call
-GET /api/metrics         # System metrics
+GET /api/health/live     # {"status": "ok", "timestamp": "..."}, no downstream call
+GET /api/metrics         # Today's task counts and the number of pipelines
 ```
 
 `/api/health` answers 200 while its status is `healthy` or `degraded`, and 503 when DynamoDB or Step Functions cannot be reached. Task coordination that needs attention makes it `degraded`. To monitor it, read `checks.coordination.status`: `healthy` or `unhealthy`.
 
-Without a valid token you get the status words only:
+Without a valid token you get the status words only (with sign-in turned off, every caller gets the full answer):
 
 ```json
 {"status": "degraded", "timestamp": "2026-11-14T17:40:02.118123+00:00", "response_time_ms": 41.2, "detail": "minimal",
@@ -347,6 +347,19 @@ With a valid token you get `"detail": "full"`, each check's details, and `findin
 
 Every finding has a `title`; the other fields appear only when they apply. `changed_at` is when AWS last changed the resource.
 
+### Metrics
+
+`/api/metrics` counts the tasks of the runs dated today (UTC), by status, and the registered pipelines. It needs no token, so anyone who knows the address can read it; it names no pipeline and no task.
+
+```json
+{"date": "2026-11-14", "timestamp": "2026-11-14T17:40:02.118123+00:00",
+ "metrics": {"tasks": {"total": 40, "success": 36, "failed": 1, "running": 3, "success_rate": 90.0,
+                       "by_status": {"success": 36, "failed": 1, "running": 3}},
+             "pipelines": {"registered": 12}}}
+```
+
+`success_rate` is the percentage of `total` that is `success`. When a part cannot be read, the answer is still 200 and that part holds `error` instead.
+
 ---
 
 ## Errors
@@ -356,6 +369,8 @@ An error of authentication, routing or a missing parameter has a code:
 ```json
 {"error": "ERROR_CODE", "message": "Human readable message", "request_id": "abc123"}
 ```
+
+A missing-parameter error (`MISSING_PARAM`) has no `request_id`.
 
 A route's own error carries the message in `error`, sometimes with more fields: `{"error": "Pipeline my-pipeline not found"}`.
 

@@ -1,4 +1,4 @@
-# Local Testing
+# Test a pipeline locally
 
 Check and simulate a pipeline on your machine, without AWS: `polyris-local` from the shell, `polyris.local` from your tests.
 
@@ -31,16 +31,18 @@ polyris-local --dry-run --asl   # also print generated Step Functions JSON
 
 ### Validate
 
-Checks for placeholder ARNs, cycle detection, trigger rule errors, and ASL structural validity.
-Exits 0 if valid, 1 if not — suitable for CI.
+Checks for placeholder ARNs, tasks that depend on each other in a circle, trigger rule errors, and ASL structural validity.
+Exits 0 if valid, 1 if not.
 
 ```bash
 polyris-local --validate
 ```
 
+In CI, use [`polyris-validate --all`](../reference/CLI.md#polyris-validate): it checks the pipelines of every folder in the current one, and checks them against each other, while `polyris-local` reads one file and its last `DAG`. Only `polyris-local` finds a circle of tasks, so run it, or the test below, for each pipeline too.
+
 ### Mock execution
 
-Runs the pipeline's tasks in dependency order, each by calling its decorated Python function, and applies the trigger rules (`all_success`, `all_done`, …). No AWS service is called. Exits 0 if every task succeeds.
+Runs the pipeline's tasks in dependency order, each by calling its decorated Python function, and applies the trigger rules (`all_success`, `all_done`, …). No AWS service is called. Exits 1 if a task fails, else 0: a task its trigger rule skips is no failure.
 
 ```bash
 polyris-local --mock
@@ -90,6 +92,8 @@ for t in result.task_results:
 ---
 
 ## Testing pattern
+
+The tests run with pytest, which polyris does not install: `pip install pytest`.
 
 ```python
 # test_my_pipeline.py, next to dag.py

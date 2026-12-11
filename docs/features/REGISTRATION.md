@@ -1,4 +1,4 @@
-# Pipeline registration
+# Register a pipeline by hand
 
 Most users never need this page: `polyris-deploy` registers a pipeline, every run registers it again, and `polyris-destroy` removes it. Read on if a deployed pipeline is missing from the console, or an asset-scheduled pipeline does not start.
 
@@ -72,7 +72,7 @@ polyris-register arn:aws:states:us-east-1:123456789012:stateMachine:mycompany-de
 polyris-register --name feeds-pipeline --region us-east-1
 ```
 
-Pass the ARN. It needs only `states:StartExecution` on the pipeline's state machine, which the deploy policy grants. `--name` finds the ARN by listing the account's state machines, which needs `states:ListStateMachines`; the deploy policy does not grant it.
+Pass the ARN. It needs only `states:StartExecution` on the pipeline's state machine, which the deploy policy grants. `--name` finds the ARN by listing the account's state machines, which needs `states:ListStateMachines`; the deploy policy does not grant it. It takes the first state machine named `<name>` or ending in `-<name>`, so `--name orders` can match `mycompany-dev-polyris-daily-orders`: the `Found:` line of its output shows which one it took.
 
 ### Authentication
 
