@@ -26,12 +26,6 @@ Update it when something moves. Paths here are checked by
 - **Coordination follow-ups after v1.3.0.** Listed with their reasons in ADR #137,
   *Out of scope*.
 
-## Known debt, measured
-
-- **The console's build packages are behind.** `npm audit` in `ui/` lists advisories in
-  `next`, `postcss`, `sharp` and others. A deployed platform runs none of the affected parts
-  (`SECURITY.md`), but whoever builds or develops the console does. `next` 16.5 has the fixes.
-
 ## Before tagging
 
 Principle #15 is not optional: deploy to dev, run `make e2e-coordination`, and exercise one happy path per new feature in the console.

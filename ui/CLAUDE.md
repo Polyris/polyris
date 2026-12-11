@@ -223,6 +223,12 @@ React runs a child's effects before its parent's in one commit. `useStoreInit`, 
 
 The console's help listed `waiting_delay`, a status 1.3 removed, and missed `waiting_decision`, the state a failed task waits in. It called the History tab Timeline, and it showed the legend of the paid assets view to every build (the docs audit after 1.3). A status added or removed in `polyris/constants.py` changes the Icons tab of `HelpModal.tsx` in the same commit. A key that a surface binds is listed under the tab's own name. A legend of a paid surface renders only when `paidSurface` has it (`the Icons tab names the task statuses that 1.3 writes`).
 
+## The console loads nothing from another host
+
+Fonts, styles, scripts and images ship with the build (`src/app/outside-hosts.test.ts`). A font comes as a
+package (`@fontsource-variable/*`), imported in `app/layout.tsx`. The fonts used to come from Google's servers:
+every user's browser called Google, and a network that blocks it changed how the console looked.
+
 ## Dead computed values are bugs waiting to happen
 
 If a `useMemo` or derived value is never used in the render tree, remove it

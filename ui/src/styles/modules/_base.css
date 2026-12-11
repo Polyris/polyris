@@ -1,7 +1,7 @@
 * { margin: 0; padding: 0; box-sizing: border-box; }
 
 :root {
-    --font-inter: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-inter: 'Inter Variable', -apple-system, BlinkMacSystemFont, sans-serif;
     --space-xs: 0.25rem;
     --space-sm: 0.5rem;
     --space-md: 1rem;
@@ -9,7 +9,7 @@
     --space-xl: 2rem;
     --space-2xl: 3rem;
     --space-3xl: 4rem;
-    --font-mono: 'JetBrains Mono', monospace;
+    --font-mono: 'JetBrains Mono Variable', monospace;
     --bg-primary: #f8fafc;
     --bg-secondary: #ffffff;
     --bg-tertiary: #f1f5f9;
