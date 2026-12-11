@@ -14,7 +14,7 @@ accepted: by 2026-02-24
 
 3. **Asset serialization helpers** — `_serialize_outlet(asset)` and `_serialize_inlet(asset)` replace 7 inline patterns. `_iter_dag_assets(dag)` yields `(task_id, asset, role)` tuples, shared between single-DAG and multi-DAG generators.
 
-4. **Module constants** — `WRAPPER_STEP_TYPES`, `TRACKED_STEP_TYPES`, 8 `JSONATA_*` expressions. Inline definitions removed.
+4. **Module constants** — `WRAPPER_STEP_TYPES` (in `steps.py`), 8 `JSONATA_*` expressions. Inline definitions removed.
 
 **Alternatives rejected:**
 - Full module split (`generators/asl.py`, `generators/validation.py`, etc.) — premature at 1572 lines, would complicate imports and test paths

@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 
 from polyris import DAG, task, Asset, Column, types as t
+from polyris.steps import GlueTask, LambdaTask, SNSTask
 from polyris.generators import (
     render_dag_ascii,
     generate_step_function_json,
@@ -67,6 +68,36 @@ class TestRenderAscii:
             [a(), b()] >> c()
         out = render_dag_ascii(dag)
         assert "a + b ──→ c" in out
+
+    def test_a_step_is_drawn_as_a_task_is(self):
+        """``polyris-output --graph`` ended in an AttributeError on a pipeline with a Glue, Lambda, Athena or ECS step."""
+        with DAG("orders", schedule=None) as dag:
+            @task.sfn(arn=ARN)
+            def extract():
+                pass
+
+            @task.sfn(arn=ARN)
+            def load():
+                pass
+
+            clean = GlueTask(step_id="clean", job_name="clean-orders")
+            enrich = LambdaTask(step_id="enrich", function_arn="arn:aws:lambda:us-east-1:123456789012:function:enrich")
+            extract() >> [clean, enrich] >> load()
+            SNSTask(step_id="notify", topic_arn="arn:aws:sns:us-east-1:123456789012:orders", message="started")
+        out = render_dag_ascii(dag)
+        assert "Tasks: 4" in out
+        assert "extract  → clean    → load" in out
+        assert "clean + enrich ──→ load" in out
+        assert "notify" not in out  # a direct step: nothing comes before or after it
+
+    def test_a_pipeline_that_waits_for_a_direct_step_is_drawn_without_it(self):
+        """polyris-validate refuses it and says why; the graph of it was an error of Python's."""
+        with DAG("orders", schedule=None) as dag:
+            @task.sfn(arn=ARN, trigger_rule="all_done")
+            def load():
+                pass
+            SNSTask(step_id="notify", topic_arn="arn:aws:sns:us-east-1:123456789012:orders", message="m") >> load()
+        assert "  load ⟨all_done⟩\n" in render_dag_ascii(dag)
 
     def test_non_default_trigger_rule_is_annotated(self):
         with DAG("tr", schedule=None) as dag:

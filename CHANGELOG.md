@@ -9,7 +9,16 @@
 - The console shows `cron(0 9 ? * MON-FRI *)` as `Mon-Fri @ 09:00`, and a cron limited by a day of the month, a month or a year as written; a monthly one read `daily @ 08:00`.
 - The console's new-password form asks for what the user pool requires: no special character.
 - The API's `MISSING_PARAM` error carries its `request_id`.
-- `polyris-local` left out the steps `GlueTask`, `LambdaTask`, `AthenaTask` and `ECSTask`: its mock run skipped every task after one, which a deployed run does not. The mock run and the dry run's order now take them in, and `task_results` lists them.
+- **A dependency could get lost without a word**, and the task started at once instead of waiting; `polyris-validate` called the pipeline valid. It happened in these forms:
+  - a list next to a task written without its brackets, or next to a `GlueTask`, `LambdaTask`, `AthenaTask` or `ECSTask`: in `[a(), b()] >> c`, `c` waited for neither;
+  - a task group whose tasks are defined before it and used in it, or with another group or one of those steps inside: what stood next to the group was not connected to them;
+  - a task passed to another without its brackets, or inside a tuple, a set, a dict or a generator: `load(extract)`.
+
+  All of these connect now, and `[b(), c()] << a()` works. **A pipeline that lost a dependency gets it back at its next deploy**, so its tasks start in the order that its file says: compare the graph of `polyris-output --graph` with what you meant. Its direct upstreams may change by that, and with them what it finds in its input. With `a(extract())` in a group and `config() >> group`, `extract` waits for `config` now, and `a` no longer gets `config`'s output in its event: if it reads that, connect the two directly.
+
+  Some files that loaded before are refused, each with the reason: one where the dependency closes a circle; one with `None` or another object in a list next to a task or a group; one that connects a task group without tasks, even at the end of a chain; one with an empty list between two others in `chain()`; and one that passes a direct step, such as `SNSTask`, to a task.
+- `polyris-output --graph` ended in an error on a pipeline where a task waits for a `GlueTask`, `LambdaTask`, `AthenaTask` or `ECSTask`, and left such a step out otherwise. The other diagrams left `LambdaTask` out.
+- `polyris-local` left those steps out: its mock run skipped a task that waited for one, which a deployed run does not. The mock run and the dry run's order now take them in; `task_results` and the callbacks name them too.
 - The console loads its fonts from your platform. They came from Google's servers, so each user's browser called Google.
 - The console is built with Next.js 16.5, and every package with a known vulnerability is updated: `npm audit` listed 22, two of them critical, and now lists none. A deployed console runs none of the affected parts.
 - The console's Help tells you to restart a failed task, as the button does, not to retry it. The pipeline that `polyris-init --hello` writes no longer says that its test takes a second.

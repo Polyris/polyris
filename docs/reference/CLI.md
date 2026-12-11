@@ -155,7 +155,7 @@ It checks each task's `role=` against one stage of `config.py`: `POLYRIS_STAGE`,
 Previews, validates and simulates a pipeline without AWS. Run it in the pipeline's folder. Details and the Python API: [LOCAL_TESTING.md](../tools/LOCAL_TESTING.md).
 
 ```bash
-polyris-local                    # dry run: the DAG, the order of its tasks, the validation result
+polyris-local                    # dry run: the DAG, what runs after what, the validation result
 polyris-local --validate         # exit 0 if valid, 1 if not
 polyris-local --mock             # run each task's Python function, with the trigger rules
 polyris-local --dry-run --asl    # dry run, with the generated Step Functions JSON
