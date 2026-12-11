@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from polyris.generators import (
     validate_asl,
     generate_step_function_json,
@@ -94,6 +96,13 @@ class TestValidateAsl:
         }))
         assert ok is True  # only a warning, not an error
         assert any("should not have 'Next'" in w for w in warnings)
+
+    @pytest.mark.parametrize("kind", ["Succeed", "Fail"])
+    def test_succeed_or_fail_with_end_errors(self, kind):
+        """AWS refuses the definition ("Field 'End' is not supported"): every deploy of a Succeed step failed."""
+        ok, errors, _ = validate_asl(_asl({"A": {"Type": kind, "End": True}}))
+        assert ok is False
+        assert errors == [f"State 'A': Type '{kind}' takes no 'End'"]
 
     def test_choice_without_choices_errors(self):
         ok, errors, _ = validate_asl(_asl({

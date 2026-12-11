@@ -17,6 +17,7 @@ from datetime import timedelta
 
 import polyris
 from polyris import DAG, Asset, task
+from polyris.steps import Pass
 
 warnings.filterwarnings("ignore", category=polyris.ExperimentalWarning)
 
@@ -182,3 +183,22 @@ with DAG("smoke-countdown", schedule=None, description="wait_before: the task st
     def delayed():
         """Counts down 30 seconds; the sweeper's check ends the countdown, up to 5 minutes late."""
     delayed()
+
+
+# ── A schedule and a direct step (ADR #133) ──────────────────────────────────
+
+with DAG("smoke-scheduled-step", schedule="cron(0 0 1 1 ? 2099)",
+         description="A direct step reads the date of a run that its schedule starts") as scheduled_step:
+    # Never fires by itself: the test starts a run with a schedule of its own, which has this one's target.
+
+    @task.sfn(arn=QUICK)
+    def work():
+        """The run's one task."""
+
+    work()
+    # Fails the run unless it reads the day the schedule fired for; the execution's error names what it read.
+    Pass(step_id="read_date", output={
+        "current_date": "{% $states.input.current_date = $substringBefore($states.input.scheduled_time, 'T') "
+                        "? $states.input.current_date "
+                        ": $error('read_date got the date ' & $string($states.input.current_date)) %}",
+    })

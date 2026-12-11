@@ -7,6 +7,7 @@ This module contains the base Step class and all Step subclasses:
   AthenaTask, ECSTask, EventBridgeTask, BedrockTask
 """
 
+import re
 from typing import List, Optional, Dict, Any, TYPE_CHECKING, Union, Set
 from dataclasses import dataclass, field
 
@@ -17,6 +18,9 @@ if TYPE_CHECKING:
     from .task import Task
     from .dag import DAG
 
+
+#: What Wait(timestamp_path=...) takes: the same place of the input as in JSONata, `$states.input.a[0]` for `$.a[0]`.
+_INPUT_PATH = re.compile(r"\$(\.[A-Za-z_]\w*|\[\d+\])+")
 
 #: The steps that run as rows of the run, as tasks do: they take dependencies, and tasks may depend on them.
 #: Every other step is direct: a branch of the pipeline's state machine, with nothing before or after it.
@@ -66,8 +70,8 @@ class Wait(Step):
 
     Example:
         Wait(seconds=20)
-        Wait(timestamp="2024-01-01T09:00:00Z")
-        Wait(timestamp_path="$.scheduled_time")
+        Wait(timestamp="2027-01-01T09:00:00Z")
+        Wait(timestamp="{% $states.input.current_date & 'T09:00:00Z' %}")   # 09:00 of a daily run's day
     """
     step_id: str = ""
     step_type: str = "wait"
@@ -95,11 +99,19 @@ class Wait(Step):
                 "Wait(...) accepts exactly one of: seconds, timestamp, "
                 "timestamp_path — received more than one."
             )
+        if self.timestamp_path is not None and not _INPUT_PATH.fullmatch(self.timestamp_path):
+            raise ValueError(
+                f"Wait(timestamp_path=...) is a path of names and indexes in the run's input, such as "
+                f"'$.release.at' or '$.dates[0]'; got {self.timestamp_path!r}. For more, write "
+                f"timestamp='{{% ... %}}' with a JSONata expression."
+            )
         if not self.step_id:
             if self.seconds is not None:
                 self.step_id = f"Wait_{self.seconds}s"
-            elif self.timestamp is not None:
+            elif self.timestamp is not None and not self.timestamp.startswith("{%"):
                 self.step_id = f"Wait_until_{self.timestamp.replace(':', '-').replace('T', '_')}"
+            elif self.timestamp is not None:  # an expression makes no name
+                self.step_id = "Wait_until"
             else:
                 self.step_id = "Wait"
         
@@ -123,8 +135,8 @@ class Pass(Step):
         Pass(
             step_id="prepare_params",
             output={
-                "s3_path": "{% 's3://bucket/' & $.current_date & '/' %}",
-                "table_name": "{% 'sales_' & $replace($.current_date, '-', '') %}"
+                "s3_path": "{% 's3://acme-lake/' & $states.input.current_date & '/' %}",
+                "table_name": "{% 'sales_' & $replace($states.input.current_date, '-', '') %}"
             }
         )
     """
@@ -216,8 +228,8 @@ class LambdaTask(Step):
     Example:
         validate = LambdaTask(
             step_id="validate_data",
-            function_arn="arn:aws:lambda:us-east-1:123:function:validate",
-            payload={"bucket": "{% $.bucket %}", "key": "{% $.key %}"}
+            function_arn="arn:aws:lambda:us-east-1:123456789012:function:validate",
+            payload={"bucket": "acme-lake", "table": "orders"}
         )
     """
     step_id: str = ""
@@ -283,7 +295,7 @@ class DynamoDBTask(Step):
             step_id="get_config",
             operation="get_item",
             table_name="config-table",
-            key={"pk": {"S": "{% $.config_key %}"}}
+            key={"pk": {"S": "orders"}}
         )
         
         # Put item
@@ -291,7 +303,7 @@ class DynamoDBTask(Step):
             step_id="save_result", 
             operation="put_item",
             table_name="results",
-            item={"pk": {"S": "{% $.id %}"}, "data": {"S": "{% $.result %}"}}
+            item={"pk": {"S": "{% $states.input.current_date %}"}, "state": {"S": "started"}}
         )
         
         # Query
@@ -300,7 +312,7 @@ class DynamoDBTask(Step):
             operation="query",
             table_name="items",
             key_condition="pk = :pk",
-            expression_values={":pk": {"S": "{% $.partition_key %}"}}
+            expression_attribute_values={":pk": {"S": "{% $states.input.current_date %}"}}
         )
     """
     step_id: str = ""
@@ -365,9 +377,9 @@ class SNSTask(Step):
     Example:
         notify = SNSTask(
             step_id="notify_team",
-            topic_arn="arn:aws:sns:us-east-1:123:alerts",
-            message="Pipeline {% $.pipeline_name %} completed!",
-            subject="Pipeline Alert"
+            topic_arn="arn:aws:sns:us-east-1:123456789012:alerts",
+            message="{% 'The orders pipeline started for ' & $states.input.current_date %}",
+            subject="Orders"
         )
     """
     step_id: str = ""
@@ -432,7 +444,7 @@ class S3Task(Step):
             step_id="get_input",
             operation="get_object",
             bucket="my-bucket",
-            key="input/{% $.date %}/data.json"
+            key="{% 'input/' & $states.input.current_date & '/data.json' %}"
         )
         
         # Put object  
@@ -440,8 +452,8 @@ class S3Task(Step):
             step_id="save_output",
             operation="put_object",
             bucket="my-bucket",
-            key="output/{% $.date %}/result.json",
-            body="{% $string($.result) %}"
+            key="{% 'markers/' & $states.input.current_date & '/started.json' %}",
+            body="{% $string({'date': $states.input.current_date}) %}"
         )
     """
     step_id: str = ""
@@ -673,7 +685,7 @@ class BedrockTask(Step):
             step_id="analyze_text",
             model_id="anthropic.claude-3-sonnet",
             body={
-                "prompt": "Analyze this data: {% $.data %}",
+                "prompt": "{% 'Write a title for the sales report of ' & $states.input.current_date %}",
                 "max_tokens": 1000
             }
         )

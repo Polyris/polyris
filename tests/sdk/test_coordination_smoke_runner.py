@@ -8,10 +8,15 @@ from TestQuickSfnArn, and signs in with ADMIN_USER_PASSWORD_AUTH, which needs IA
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
 
 import pytest
 from cfnlint.decode import decode
+
+from polyris.generators import RUN_DATE_STATE, SCHEDULED_TIME_FIELD, generate_step_function_json
+from polyris.loader import load_pipeline
+from sfn_jsonata import evaluate
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RUNNER_PATH = REPO_ROOT / "tests" / "e2e" / "run_coordination_smoke.py"
@@ -112,3 +117,40 @@ def test_clean_removes_the_pipelines_and_runs_no_test(mocker):
     assert call.args[0][:3] == ["polyris-destroy", "--stack", "acme-dev"]
     assert call.kwargs["env"]["POLYRIS_SMOKE_SFN_PREFIX"] == "arn:aws:states:us-east-1:1:stateMachine:acme-dev-polyris"
     assert "POLYRIS_CONFIG" not in call.kwargs["env"]
+
+
+def test_the_tests_get_the_callers_profile_and_region(mocker, monkeypatch):
+    """The schedule's scenario makes a schedule with them; the others only call the console's API. Exported keys
+    would win over the profile that polyris-deploy got, so they are left out."""
+    monkeypatch.delenv("AWS_PROFILE", raising=False)
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAEXPORTED")
+    monkeypatch.setenv("AWS_SESSION_TOKEN", "exported")
+    runner = _runner()
+    run = mocker.patch.object(runner.subprocess, "run", return_value=mocker.MagicMock(returncode=0))
+    assert runner.run_tests("https://api.example/dev", "token", ["-k", "schedule"], profile="dev", region="eu-central-1") == 0
+    env = run.call_args.kwargs["env"]
+    assert (env["AWS_PROFILE"], env["AWS_REGION"], env["AWS_DEFAULT_REGION"]) == ("dev", "eu-central-1", "eu-central-1")
+    assert env["POLYRIS_SMOKE_AWS"] == "1"  # the scenarios that call AWS run only with it
+    assert "AWS_ACCESS_KEY_ID" not in env and "AWS_SESSION_TOKEN" not in env
+    runner.run_tests("https://api.example/dev", None, [], profile=None, region="eu-central-1")
+    env = run.call_args.kwargs["env"]
+    assert "AWS_PROFILE" not in env and env["AWS_ACCESS_KEY_ID"] == "AKIAEXPORTED"  # the standard credential chain
+
+
+def test_the_step_of_the_scheduled_pipeline_fails_the_run_unless_it_reads_the_schedules_day(monkeypatch):
+    """Its execution fails then, which the live scenario reads with the run's status. The pipeline's own schedule
+    fires in 2099: the scenario makes one with its target that fires once."""
+    monkeypatch.setenv("POLYRIS_SMOKE_SFN_PREFIX", "arn:aws:states:us-east-1:123456789012:stateMachine:acme-dev-polyris")
+    dags = load_pipeline(str(RUNNER_PATH.parent / "coordination_smoke" / "dag.py")).dags
+    [dag] = [dag for dag in dags if dag.schedule_expression]
+    assert (dag.dag_id, dag.schedule_expression) == ("smoke-scheduled-step", "cron(0 0 1 1 ? 2099)")
+    states = json.loads(generate_step_function_json(dag))["States"]
+    [read_date] = [branch["States"]["read_date"]["Output"]["current_date"]
+                   for branch in states["Run_All_Tasks"]["Branches"] if "read_date" in branch["States"]]
+
+    sent = {"triggered_by": "schedule", SCHEDULED_TIME_FIELD: "2026-12-11T18:05:00Z"}  # as EventBridge Scheduler fills it in
+    given = evaluate(states[RUN_DATE_STATE]["Output"], input=sent)
+    assert evaluate(read_date, input=given) == "2026-12-11"
+    for broken in (sent, {**given, "current_date": "2026-12-12"}):  # no date, as before the fix; another day
+        with pytest.raises(Exception, match="read_date got the date"):
+            evaluate(read_date, input=broken)

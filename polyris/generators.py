@@ -342,6 +342,8 @@ def validate_asl(asl: Dict[str, Any]) -> Tuple[bool, List[str], List[str]]:
             end_states.add(state_name)
             if has_next:
                 warnings.append(f"State '{state_name}': Type '{state_type}' should not have 'Next'")
+            if has_end:
+                errors.append(f"State '{state_name}': Type '{state_type}' takes no 'End'")
         elif state_type == "Choice":
             # Choice must have Choices, may have Default
             if "Choices" not in state:
@@ -557,7 +559,8 @@ def _gen_wait_state(step: Wait) -> Dict:
     elif step.timestamp is not None:
         state["Timestamp"] = step.timestamp
     elif step.timestamp_path is not None:
-        state["TimestampPath"] = step.timestamp_path
+        # JSONata, the language of the state machine, has no TimestampPath: "$.a" is the same place of the input
+        state["Timestamp"] = f"{{% $states.input{step.timestamp_path[1:]} %}}"
     return state
 
 
@@ -1159,7 +1162,8 @@ def _direct_step_branch(step: Step, number: int, dag: DAG, tokens_table: str, *,
     the error, writes a `step` warning and, in a pipeline with tasks, marks the run row."""
     warn, mark, failed = f"Warn_Step_{number}_Failed", f"Mark_Step_{number}_Failed", f"Step_{number}_Failed"
     state = _generate_step_state(step)
-    state["End"] = True
+    if state["Type"] != "Succeed":  # it ends its branch by itself, and takes no End
+        state["End"] = True
     if state["Type"] not in ERROR_HANDLING_TYPES:
         # A Wait, Pass or Succeed state takes no Catch; it fails only on a malformed definition.
         return {"StartAt": step.step_id, "States": {step.step_id: state}}
