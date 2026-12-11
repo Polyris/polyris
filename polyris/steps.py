@@ -11,10 +11,16 @@ from typing import List, Optional, Dict, Any, TYPE_CHECKING, Union, Set
 from dataclasses import dataclass, field
 
 from .context import get_current_dag
+from .wiring import Wired
 
 if TYPE_CHECKING:
     from .task import Task
     from .dag import DAG
+
+
+#: The steps that run as rows of the run, as tasks do: they take dependencies, and tasks may depend on them.
+#: Every other step is direct: a branch of the pipeline's state machine, with nothing before or after it.
+WRAPPER_STEP_TYPES = frozenset({'lambda', 'glue', 'ecs', 'athena'})
 
 
 # ============================================
@@ -22,7 +28,7 @@ if TYPE_CHECKING:
 # ============================================
 
 @dataclass(eq=False)
-class Step:
+class Step(Wired):
     """
     Base class for all pipeline steps.
     Enables mixing Task, Wait, Pass, etc. in the same DAG.
@@ -31,7 +37,7 @@ class Step:
     step_type: str = "step"
     
     # Internal
-    # Runtime truth: TaskInstance >> Step appends Task objects here too.
+    # Runtime truth: task >> step appends Task objects here too.
     # init=False: write path is _add_dependency only; direct constructor kwarg
     # would populate the list without updating _dependency_set (silent desync).
     dependencies: List[Union['Step', 'Task']] = field(default_factory=list, init=False)
@@ -48,67 +54,6 @@ class Step:
         """Unique identifier for this node in the DAG graph."""
         return self.step_id
     
-    def __rshift__(self, other):
-        """step >> other (supports Step, Task, TaskInstance, TaskGroup)"""
-        # Import here to avoid circular imports
-        from .task import Task
-        from .task_group import TaskGroup
-        
-        if isinstance(other, TaskGroup):
-            # Step >> TaskGroup: connect step to all roots of the group
-            for root in other.roots:
-                root._add_dependency(self)
-            return other
-        elif isinstance(other, (Step, Task)):
-            other._add_dependency(self)
-            return other
-        elif hasattr(other, 'task') and hasattr(other.task, 'dependencies'):
-            # TaskInstance - access underlying Task
-            other.task._add_dependency(self)
-            return other
-        elif isinstance(other, list):
-            for t in other:
-                if isinstance(t, (Step, Task)):
-                    t._add_dependency(self)
-                elif hasattr(t, 'task'):
-                    t.task._add_dependency(self)
-            return other
-        return NotImplemented
-
-    def __lshift__(self, other):
-        """step << other.
-
-        Returns ``other`` (not ``self``) so that 3+-item chains like
-        ``step_c << step_b << step_a`` evaluate correctly: the result of
-        ``step_c << step_b`` must be ``step_b`` so the next ``<< step_a``
-        adds step_a as a dep of step_b, not step_c.  Returning ``self``
-        would silently connect every operand directly to step_c and drop
-        intermediate steps from the chain.
-        """
-        from .task import Task
-
-        if isinstance(other, (Step, Task)):
-            self._add_dependency(other)
-            return other
-        elif isinstance(other, list):
-            for t in other:
-                if isinstance(t, (Step, Task)):
-                    self._add_dependency(t)
-            return other
-        return NotImplemented
-
-    def __rrshift__(self, other):
-        """[step1, step2] >> step"""
-        from .task import Task
-
-        if isinstance(other, list):
-            for t in other:
-                if isinstance(t, (Step, Task)):
-                    self._add_dependency(t)
-            return self
-        return NotImplemented
-
-
 # ============================================
 # Wait Step - Delay before next step
 # ============================================
@@ -116,15 +61,13 @@ class Step:
 @dataclass(eq=False)
 class Wait(Step):
     """
-    Wait step - adds delay before continuing.
+    Wait step: a direct step, so nothing comes before or after it. For a delay before a task, give
+    the task ``wait_before``.
 
-    
     Example:
-        wait_20s = Wait(seconds=20)
-        wait_until_9am = Wait(timestamp="2024-01-01T09:00:00Z")
-        wait_dynamic = Wait(timestamp_path="$.scheduled_time")
-        
-        task_a >> wait_20s >> task_b
+        Wait(seconds=20)
+        Wait(timestamp="2024-01-01T09:00:00Z")
+        Wait(timestamp_path="$.scheduled_time")
     """
     step_id: str = ""
     step_type: str = "wait"
@@ -177,15 +120,13 @@ class Pass(Step):
 
     
     Example:
-        prepare = Pass(
+        Pass(
             step_id="prepare_params",
             output={
                 "s3_path": "{% 's3://bucket/' & $.current_date & '/' %}",
                 "table_name": "{% 'sales_' & $replace($.current_date, '-', '') %}"
             }
         )
-        
-        prepare >> task_a
     """
     step_id: str = ""
     step_type: str = "pass"

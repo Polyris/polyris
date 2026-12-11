@@ -651,6 +651,10 @@ task_a >> [task_b, task_c, task_d]
 task_a >> [task_b, task_c] >> task_d
 ```
 
+On either side stands a task, called or not (`load()` or `load`), a [task group](#task-groups), or a list of them; `<<` is the same the other way round. Another object in the list, such as `None`, raises a `TypeError`, and so do two lists next to each other: for those, use [`chain()` or `cross_downstream()`](#chain-and-cross_downstream).
+
+> **Note:** an empty list cuts a chain. In `extract() >> [load(t) for t in tables] >> report()`, `report` waits for nothing when `tables` is empty.
+
 ### Function call style
 
 ```python
@@ -669,7 +673,7 @@ transformed = transform(data)
 load(transformed)
 ```
 
-A task that depends on several takes them all, or a list: `aggregate(a, b, c)`, `aggregate([a, b, c])` and `[a, b, c] >> aggregate()` do the same.
+A task that depends on several takes them all, or a list: `aggregate(a, b, c)`, `aggregate([a, b, c])` and `[a, b, c] >> aggregate()` do the same. A task deeper in an argument counts too, in a dict, a list, a tuple, a set or a generator: `aggregate(extract(t) for t in tables)`. One inside an object of your own does not.
 
 Passing a task's result to another task only makes it a dependency: no data moves through the argument, and the function body does not run in AWS. A task's output reaches the next task through xcom ([DATA_PASSING.md](DATA_PASSING.md)). Prefer `>>`: it says what it does.
 
@@ -706,7 +710,9 @@ with DAG("reports", schedule="@daily") as dag:
 
 ### Task groups
 
-A task group puts a prefix on the ids of the tasks defined in it (`extract.orders`) and lets you connect the group as one. `group >> task` makes the task depend on the group's last tasks; `task >> group` makes the group's first tasks depend on it.
+A task group puts a prefix on the ids of the tasks defined in it (`extract.orders`) and lets you connect the group as one. `group >> task` makes the task depend on the group's last tasks; `task >> group` makes the group's first tasks depend on it. A group inside a group is part of it.
+
+A task belongs to the group you define it in. One defined outside any group belongs to the group where you first use it, and keeps its own id. One first used outside every group belongs to none, and naming a task again elsewhere moves nothing. Connect the group after its `with` block: one that holds no task raises a `ValueError`.
 
 ```python
 from polyris import DAG, TaskGroup, task

@@ -30,7 +30,7 @@ from .dag import DAG
 from .loader import PipelineLoadError, load_pipeline, open_pipeline
 from .steps import Step
 from .task import Task
-from .generators import WRAPPER_STEP_TYPES, generate_step_function_json, generate_mermaid
+from .generators import generate_mermaid, generate_step_function_json, rows_in_order
 from .validation import validate_asl_from_dag
 from ._ansi import c, colorize_parser, BOLD, BOLD_GREEN, CYAN, RED, YELLOW
 
@@ -106,14 +106,6 @@ def validate(dag: DAG, verbose: bool = True) -> Dict[str, Any]:
     }
 
 
-def _rows(dag: DAG) -> List[Union[Task, Step]]:
-    """What a run of ``dag`` records as rows, in order: its tasks, and its Glue, Lambda, Athena and ECS steps.
-
-    A direct step (SNS, S3, Wait, …) is a branch of its own: nothing comes before or after it.
-    """
-    return [node for node in dag.sorted_nodes() if isinstance(node, Task) or node.step_type in WRAPPER_STEP_TYPES]
-
-
 def _trigger_rule(node: Union[Task, Step]) -> str:
     """When ``node`` runs: a step has no rule of its own and waits for every upstream to succeed."""
     return getattr(node, 'trigger_rule', 'all_success')
@@ -150,7 +142,7 @@ def dry_run(dag: DAG, show_asl: bool = False, show_mermaid: bool = True) -> Dict
     topo_error: Optional[str] = None
     print(c("📝 Execution Order:", BOLD))
     try:
-        for i, node in enumerate(_rows(dag), 1):
+        for i, node in enumerate(rows_in_order(dag), 1):
             deps = [d.node_id for d in node.dependencies]
             deps_str = f" (after: {', '.join(deps)})" if deps else ""
             print(f"   {c(str(i) + '.', BOLD)} {c(node.node_id, CYAN)}{deps_str}")
@@ -243,7 +235,7 @@ def _run_mock(
     task_outputs = {}  # Store outputs for downstream tasks
 
     try:
-        rows = _rows(dag)
+        rows = rows_in_order(dag)
     except Exception as e:
         print(f"{c('❌ Failed to sort tasks:', RED)} {e}")
         return ExecutionResult(

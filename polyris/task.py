@@ -15,6 +15,7 @@ from types import MappingProxyType
 
 from .constants import TriggerRuleLiteral, TaskTypeLiteral
 from .context import get_current_dag
+from .wiring import Wired, held_in
 from .xcom import XComArg
 
 if TYPE_CHECKING:
@@ -59,53 +60,31 @@ def _reject_template_syntax(field_name: str, value: Any) -> None:
 # Task Instance - Result of calling a task
 # ============================================
 
-class TaskInstance:
+class TaskInstance(Wired):
     """
     Result of calling a @task decorated function.
-    Tracks dependencies based on XComArg inputs.
+    The task waits for every task and step that its arguments hold.
     """
     def __init__(self, task: 'Task', args: Optional[Tuple] = None, kwargs: Optional[Dict] = None):
         self.task = task
         self.args = args or ()
         self.kwargs = kwargs or {}
-        self._downstream: List['TaskInstance'] = []
-        self._upstream: List['TaskInstance'] = []
-        
-        # Extract dependencies from XComArg arguments
-        self._extract_dependencies()
-        
+
+        task._use()
+        for argument in (*self.args, *self.kwargs.values()):
+            for upstream in held_in(argument):
+                task._add_dependency(upstream)
+
         # Register with DAG
         if task._dag:
             task._dag._add_task_instance(self)
     
-    def _link_upstream(self, upstream: 'TaskInstance') -> None:
-        """Record a dependency edge to ``upstream`` (instance + Task level), deduped."""
-        if upstream not in self._upstream:
-            self._upstream.append(upstream)
-        if self not in upstream._downstream:
-            upstream._downstream.append(self)
-        self.task._add_dependency(upstream.task)
+    def _begins(self) -> List['Task']:
+        return [self.task]
 
-    def _extract_dependencies(self):
-        """Extract task dependencies from XComArg / TaskInstance arguments.
+    def _ends(self) -> List['Task']:
+        return [self.task]
 
-        Accepts an XComArg, a TaskInstance, or a list of either (other values are
-        ignored). All three resolve to the upstream TaskInstance the edge points to.
-        """
-        def as_upstream(value) -> Optional['TaskInstance']:
-            if isinstance(value, XComArg):
-                return value.task_instance
-            if isinstance(value, TaskInstance):
-                return value
-            return None
-
-        for arg in list(self.args) + list(self.kwargs.values()):
-            items = arg if isinstance(arg, list) else [arg]
-            for item in items:
-                upstream = as_upstream(item)
-                if upstream is not None:
-                    self._link_upstream(upstream)
-    
     @property
     def output(self) -> XComArg:
         """Get XComArg representing this task's output."""
@@ -121,118 +100,6 @@ class TaskInstance:
         """Set wait_before on underlying Task."""
         self.task.wait_before = value
     
-    def __rshift__(self, other: Union['TaskInstance', List['TaskInstance']]) -> Union['TaskInstance', List['TaskInstance']]:
-        """task1() >> task2() sets task2 downstream of task1"""
-        # Import here to avoid circular imports
-        from .task_group import TaskGroup
-        from .steps import Step
-        from .helpers import Label
-        
-        if isinstance(other, TaskGroup):
-            # Connect to all roots of the group
-            for root in other.roots:
-                root._add_dependency(self.task)
-            return other
-        elif isinstance(other, Label):
-            # TaskInstance >> Label: store upstream in label and return label
-            other._upstream = self
-            return other
-        elif isinstance(other, Step):
-            # TaskInstance >> Step: add task as dependency of step
-            other._add_dependency(self.task)
-            return other
-        elif isinstance(other, list):
-            for t in other:
-                if isinstance(t, Step):
-                    t._add_dependency(self.task)
-                else:
-                    self._set_downstream(t)
-            return other
-        else:
-            self._set_downstream(other)
-            return other
-    
-    def __lshift__(self, other: Union['TaskInstance', List['TaskInstance']]) -> Union['TaskInstance', List['TaskInstance']]:
-        """task2() << task1() sets task2 downstream of task1.
-
-        Two bugs fixed here:
-
-        1. Chain-breaking: every branch previously returned `self` instead
-           of `other`. For `a << b << c` (Python evaluates left-to-right as
-           `(a << b) << c`), returning `self` from `a << b` means the second
-           operation becomes `a << c` again — `b` is silently skipped out of
-           the chain entirely. For `load << transform << extract` (a real,
-           three-or-more-item chain), this silently produced `load` depending
-           on BOTH `transform` and `extract` directly, with `transform` having
-           no dependency on `extract` at all, and no error anywhere to
-           reveal the wrong graph. `__rshift__` already returns `other` for
-           exactly this reason (verified: `>>` chaining is correct); `<<` now
-           matches.
-
-        2. Type-asymmetry: every operand type __rshift__ supports (TaskGroup,
-           Step, Label, list-with-Steps) must also work reversed via <<, or
-           the two operators silently stop being equivalent ways to write the
-           same edge. Previously only a bare TaskInstance/list-of-instances
-           worked; TaskGroup, Step, and Label all raised AttributeError
-           ('object has no attribute _set_downstream'), since that method
-           only exists on TaskInstance.
-        """
-        from .task_group import TaskGroup
-        from .steps import Step
-        from .helpers import Label
-
-        if isinstance(other, TaskGroup):
-            # Mirror of __rshift__'s "connect to all roots": here self is
-            # downstream, so connect it after all of the group's leaves.
-            for leaf in other.leaves:
-                self.task._add_dependency(leaf)
-            return other
-        elif isinstance(other, Label):
-            # Delegate to Label's own reverse-chain support (task2 << Label
-            # << task1 completes as task1 >> task2 once both ends are known).
-            return other.__rlshift__(self)
-        elif isinstance(other, Step):
-            # Mirror of __rshift__'s Step branch (which adds the *task* as a
-            # dependency of the step): here self is downstream, so add the
-            # step as a dependency of self.task instead.
-            self.task._add_dependency(other)
-            return other
-        elif isinstance(other, list):
-            for t in other:
-                if isinstance(t, Step):
-                    self.task._add_dependency(t)
-                else:
-                    t._set_downstream(self)
-            return other
-        else:
-            other._set_downstream(self)
-            return other
-    
-    def __rrshift__(self, other) -> 'TaskInstance':
-        """[task1(), task2()] >> task3() or Step >> task()"""
-        from .steps import Step
-        
-        if isinstance(other, Step):  # pragma: no cover -- Step.__rshift__ handles TaskInstance directly, so `step >> task()` never falls through to here
-            # Step >> TaskInstance: add step as dependency
-            self.task._add_dependency(other)
-            return self
-        elif isinstance(other, list):
-            for t in other:
-                if isinstance(t, Step):
-                    self.task._add_dependency(t)
-                else:
-                    t._set_downstream(self)
-            return self
-        return NotImplemented
-
-    def _set_downstream(self, task_instance: 'TaskInstance'):
-        """Set a task instance as downstream."""
-        if task_instance not in self._downstream:
-            self._downstream.append(task_instance)
-        if self not in task_instance._upstream:
-            task_instance._upstream.append(self)
-        task_instance.task._add_dependency(self.task)
-    
     def set_downstream(self, task_or_list):
         """Explicitly set downstream task(s)."""
         self >> task_or_list
@@ -246,7 +113,7 @@ class TaskInstance:
 # ============================================
 
 @dataclass(eq=False)
-class Task:
+class Task(Wired):
     """
     A task in the pipeline.
     
@@ -343,13 +210,33 @@ class Task:
     wait_for: List[Any] = field(default_factory=list)  # List[Asset | AssetRef]
     
     # Internal
-    # Runtime truth: mixed DAGs bridge Steps into task deps (see __rshift__).
+    # Runtime truth: mixed DAGs bridge Steps into task deps (see wiring.Wired).
     # init=False: write path is _add_dependency only; direct constructor kwarg
     # would populate the list without updating _dependency_set (silent desync).
     dependencies: List[Union['Task', 'Step']] = field(default_factory=list, init=False, repr=False)
     _dependency_set: Set[Any] = field(default_factory=set, init=False, repr=False)  # Set[Union[Task, Step]] — Any avoids circular TYPE_CHECKING import
     _dag: Optional['DAG'] = field(default=None, repr=False)
     _task_instances: List[TaskInstance] = field(default_factory=list, repr=False)
+    _used: bool = field(default=False, init=False, repr=False)
+
+    def _use(self) -> None:
+        """Settle where the task belongs at its first use, called or named: in the group open then, if any.
+
+        A task defined in a group belongs to that one (``DAG.add_task``). A later use only names it: in
+        ``clean(orders())``, ``orders`` stays in the group it came from.
+        """
+        if not self._used:
+            self._used = True
+            if self._dag and self._dag._current_task_group:
+                self._dag._current_task_group.hold(self)
+
+    def _begins(self) -> List['Task']:
+        self._use()
+        return [self]
+
+    def _ends(self) -> List['Task']:
+        self._use()
+        return [self]
 
     def _add_dependency(self, dep: Union['Task', 'Step']) -> None:
         if dep not in self._dependency_set:
@@ -406,45 +293,6 @@ class Task:
         self._task_instances.append(instance)
         return instance
     
-    def __rshift__(self, other):
-        """task >> other - works on Task objects directly too"""
-        if isinstance(other, Task):
-            other._add_dependency(self)
-            return other
-        elif isinstance(other, list):
-            for t in other:
-                if isinstance(t, Task):
-                    t._add_dependency(self)
-            return other
-        return NotImplemented
-
-    def __lshift__(self, other):
-        """task << other.
-
-        Returns `other` (not `self`), matching __rshift__'s convention —
-        see TaskInstance.__lshift__'s docstring for why: returning `self`
-        breaks 3+-item chains like `c << b << a`, silently dropping `b` out
-        of the chain (verified: this exact bug, at the raw-Task level).
-        """
-        if isinstance(other, Task):
-            self._add_dependency(other)
-            return other
-        elif isinstance(other, list):
-            for t in other:
-                if isinstance(t, Task):
-                    self._add_dependency(t)
-            return other
-        return NotImplemented
-
-    def __rrshift__(self, other):
-        """[task1, task2] >> task"""
-        if isinstance(other, list):
-            for t in other:
-                if isinstance(t, Task):
-                    self._add_dependency(t)
-            return self
-        return NotImplemented
-
 # ============================================
 # Task Decorator
 # ============================================

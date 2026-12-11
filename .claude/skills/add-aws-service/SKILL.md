@@ -55,8 +55,7 @@ Mirror `glue` end-to-end — it is the cleanest reference. Touch points, in orde
      `_build_task_config_and_arn`. Keys are **never bare strings** — declare each as a
      `polyris.constants.TaskConfigKey` member first (ADR #108, TaskConfigKey); `tests/sdk/test_task_config_contract.py`
      fails on any literal on either side.
-   - Add the type to `WRAPPER_STEP_TYPES` if its step should run as a task row, and to
-     `TRACKED_STEP_TYPES` if it should appear in DAG visualization.
+   - Add the type to `WRAPPER_STEP_TYPES` (`polyris/steps.py`) if its step should run as a task row.
 4. **`polyris/adapters/<service>.py`** — only if it is a data source feeding the asset model
    (schema / DDL / partition inference). A pure compute target needs no adapter.
 

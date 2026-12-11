@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import pytest
 
 from polyris import DAG, task
-from polyris.steps import GlueTask, SNSTask
+from polyris.steps import AthenaTask, ECSTask, GlueTask, LambdaTask, SNSTask
 from polyris.local import (
     TaskResult,
     ExecutionResult,
@@ -595,6 +595,36 @@ with DAG("cb-skip", schedule="@daily") as dag:
         assert [(r.task_id, r.status) for r in result.task_results] == [
             ("extract", "success"), ("clean", "success"), ("load", "success")]
         assert result.status == "success"
+
+    @pytest.mark.parametrize("step", [
+        lambda: GlueTask(step_id="step", job_name="j"),
+        lambda: LambdaTask(step_id="step", function_arn="arn:aws:lambda:us-east-1:123456789012:function:f"),
+        lambda: AthenaTask(step_id="step", query_string="SELECT 1", database="db", output_location="s3://out/"),
+        lambda: ECSTask(step_id="step", cluster="c", task_definition="t", subnets=["subnet-1"]),
+    ], ids=["glue", "lambda", "athena", "ecs"])
+    @pytest.mark.parametrize(("upstreams", "ends"), [
+        (("ok", "ok"), "success"), (("ok", "fails"), "upstream_failed"), (("ok", "skipped"), "skipped"),
+    ])
+    def test_every_kind_of_step_waits_for_every_upstream_to_succeed(self, step, upstreams, ends):
+        """As the engine starts it: a step's rule is ``all_success`` (``generators._step_spec``)."""
+        def made(name, what):
+            def body():
+                if what == "fails":
+                    raise ValueError("no file today")
+            made_task = task.sfn(arn=_SFN, task_id=name, trigger_rule="all_failed" if what == "skipped" else "all_success")(body)
+            return made_task()
+
+        with DAG("orders", schedule=None) as dag:
+            first = made("first", "ok")
+            after = [made(f"up{number}", what) for number, what in enumerate(upstreams)]
+            first >> after >> step() >> made("last", "ok")
+        started, completed = [], []
+        result = run(dag, on_task_start=started.append, on_task_complete=completed.append)
+        statuses = {r.task_id: r.status for r in result.task_results}
+        assert statuses["step"] == statuses["last"] == ends
+        assert started == [r.task_id for r in completed] == [r.task_id for r in result.task_results]
+        if ends == "success":
+            assert result.task_results[3].output == {"status": "completed", "task_id": "step"}
 
     def test_a_step_takes_a_mock_result(self):
         result = run(_with_steps(extracted={}), task_mocks={"clean": {"JobRunState": "SUCCEEDED"}})

@@ -11,7 +11,7 @@ This module contains all the generate_* functions:
 - generate_debug_info: Generate debug information for troubleshooting
 """
 
-from typing import Dict, Any, List, Tuple, Iterator, Optional, Callable, Set
+from typing import Dict, Any, List, Tuple, Iterator, Optional, Callable, Set, Union
 import json
 
 from .constants import TaskConfigKey, TaskSpecKey, WarningKind
@@ -20,7 +20,7 @@ from .dag import DAG
 from .task import Task
 from .steps import (
     Step, Wait, Pass, Succeed, LambdaTask, DynamoDBTask, SNSTask, SQSTask,
-    S3Task, GlueTask, AthenaTask, ECSTask, EventBridgeTask, BedrockTask, HttpTask,
+    S3Task, GlueTask, AthenaTask, ECSTask, EventBridgeTask, BedrockTask, HttpTask, WRAPPER_STEP_TYPES,
 )
 from .assets import Asset, AssetRef, AssetConsecutiveRef, AssetAll, AssetAny, _flatten_asset_names
 from .schema import column_to_dict
@@ -98,11 +98,6 @@ JSONATA_PASS_INPUT = "{% $states.input %}"
 JSONATA_SUPPRESS_ASSET_EVENT = "{% $exists($states.input._suppress_asset_event) ? $states.input._suppress_asset_event : false %}"
 JSONATA_CASCADE_ALL = "{% $exists($states.input.cascade_all) ? $states.input.cascade_all : false %}"
 JSONATA_TRIGGERED_BY = "{% $exists($states.input.triggered_by) ? $states.input.triggered_by : 'unknown' %}"
-WRAPPER_STEP_TYPES = frozenset({'lambda', 'glue', 'ecs', 'athena'})
-
-# Step types tracked in DAG visualization (business logic, not infrastructure)
-TRACKED_STEP_TYPES = frozenset({'glue', 'ecs', 'athena'})
-
 # The Retry of every DynamoDB state the platform writes in a pipeline's state machine, as run_task's
 # (CLAUDE.md, *SFN Templates — Common Pitfalls*, 8): a failed condition is an answer, and an expression
 # error or an oversized payload does not pass on a retry; any other error is retried for up to two
@@ -496,7 +491,7 @@ def generate_debug_info(dag: "DAG") -> Dict[str, Any]:
     # 1. DAG Structure
     debug["dag_structure"] = {
         "tasks": len(dag.tasks),
-        "execution_order": [t.task_id for t in dag.topological_sort()],
+        "execution_order": [row.node_id for row in rows_in_order(dag)],
     }
     
     # 2. Task details
@@ -1199,6 +1194,17 @@ def _direct_step_branch(step: Step, number: int, dag: DAG, tokens_table: str, *,
     return {"StartAt": step.step_id, "States": states}
 
 
+def rows_of(dag: DAG) -> List[Union[Task, Step]]:
+    """What a run of ``dag`` records as rows: its tasks, and its Glue, Lambda, Athena and ECS steps, which run as tasks do."""
+    return [*dag.tasks, *(step for step in dag.steps if step.step_type in WRAPPER_STEP_TYPES)]
+
+
+def rows_in_order(dag: DAG) -> List[Union[Task, Step]]:
+    """``rows_of``, each row after everything it depends on. Raises ValueError on a circle (``DAG.sorted_nodes``)."""
+    rows = {id(row) for row in rows_of(dag)}
+    return [node for node in dag.sorted_nodes() if id(node) in rows]
+
+
 def _build_dag_visualization_nodes_edges(dag: DAG) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """Build the canonical (nodes, edges) pair for DAG visualization.
 
@@ -1207,11 +1213,8 @@ def _build_dag_visualization_nodes_edges(dag: DAG) -> Tuple[List[Dict[str, Any]]
     surface). Until 1.3 the registry and each run's snapshot stored a second
     copy (ADR #137 §8: the console draws a run from its spec version now).
 
-    Only includes business tasks that go through the wrapper (@task.sfn,
-    GlueTask, ECSTask, AthenaTask, EMRTask, BatchTask) plus directly-tracked
-    steps (Glue/ECS/Athena run outside the wrapper too, via `dag.steps`).
-    Excludes infrastructure steps (Wait, Pass, SNS, etc.) — those don't
-    represent a "task" a user would want to see as a graph node.
+    Holds the rows of a run (``rows_of``): the tasks, and the Glue, Lambda, Athena and ECS steps.
+    A direct step (Wait, Pass, SNS, …) is a branch of the state machine, not a node of the graph.
     """
     nodes: List[Dict[str, Any]] = []
     edges: List[Dict[str, Any]] = []
@@ -1246,7 +1249,7 @@ def _build_dag_visualization_nodes_edges(dag: DAG) -> Tuple[List[Dict[str, Any]]
             edges.append({"from": dep.node_id, "to": t.task_id})
 
     for s in dag.steps:
-        if s.step_type in TRACKED_STEP_TYPES:
+        if s.step_type in WRAPPER_STEP_TYPES:
             nodes.append({"id": s.step_id, "name": s.step_id, "type": s.step_type})
             for dep in s.dependencies:
                 edges.append({"from": dep.node_id, "to": s.step_id})
@@ -1695,34 +1698,11 @@ def generate_dag_hash(dag: DAG) -> str:
 
 
 def generate_mermaid(dag: DAG) -> str:
-    """Generate Mermaid diagram.
-    
-    Only includes business tasks (same filtering as generate_dag_json).
-    """
-    lines = ["graph LR"]
-    
-    # Add task edges
-    for task in dag.tasks:
-        for dep in task.dependencies:
-            dep_id = dep.node_id
-            lines.append(f"    {dep_id} --> {task.task_id}")
-    
-    # Add only tracked step edges
-    for step in dag.steps:
-        if step.step_type in TRACKED_STEP_TYPES:
-            for dep in step.dependencies:
-                dep_id = dep.node_id
-                lines.append(f"    {dep_id} --> {step.step_id}")
-    
-    # If no dependencies, just list items
-    if len(lines) == 1:
-        for task in dag.tasks:
-            lines.append(f"    {task.task_id}")
-        for step in dag.steps:
-            if step.step_type in TRACKED_STEP_TYPES:
-                lines.append(f"    {step.step_id}")
-    
-    return "\n".join(lines)
+    """The pipeline's graph as a Mermaid diagram: the rows of a run (``rows_of``) and what each waits for."""
+    rows = rows_of(dag)
+    lines = [f"    {dep.node_id} --> {row.node_id}" for row in rows for dep in row.dependencies]
+    # Without a dependency, the rows alone
+    return "\n".join(["graph LR", *(lines or [f"    {row.node_id}" for row in rows])])
 
 
 # ============================================
@@ -1849,21 +1829,23 @@ def generate_all_assets(dags: List[DAG]) -> Dict[str, Any]:
 
 
 def render_dag_ascii(dag):
-    """Render DAG as ASCII graph in terminal."""
-    tasks = dag.tasks
-    if not tasks:
+    """Render the rows of a run of the DAG (``rows_of``) as an ASCII graph in the terminal."""
+    rows = rows_of(dag)
+    if not rows:
         return "  (empty DAG)"
 
-    task_map = {t.task_id: t for t in tasks}
-    downstream_map = {t.task_id: [] for t in tasks}
-    for t in tasks:
-        for dep in t.dependencies:
-            downstream_map[dep.task_id].append(t.task_id)
+    row_map = {row.node_id: row for row in rows}
+    downstream_map = {row.node_id: [] for row in rows}
+    # Between rows only: a pipeline that depends on a direct step is refused, and its graph is still drawn
+    deps_of = {row.node_id: [dep.node_id for dep in row.dependencies if dep.node_id in row_map] for row in rows}
+    for node_id, deps in deps_of.items():
+        for dep in deps:
+            downstream_map[dep].append(node_id)
 
     # Assign layers via topological sort
-    in_deg = {t.task_id: len(t.dependencies) for t in tasks}
+    in_deg = {node_id: len(deps) for node_id, deps in deps_of.items()}
     layers = []
-    remaining = set(t.task_id for t in tasks)
+    remaining = set(row_map)
 
     while remaining:
         layer = sorted([tid for tid in remaining if in_deg[tid] == 0])
@@ -1889,7 +1871,7 @@ def render_dag_ascii(dag):
                 break
             best = None
             for c in candidates:
-                if len(task_map[c].dependencies) == 1:
+                if len(deps_of[c]) == 1:
                     best = c
                     break
             if not best:
@@ -1899,30 +1881,32 @@ def render_dag_ascii(dag):
             current = best
         return chain
 
-    roots = [t.task_id for t in tasks if not t.dependencies]
+    roots = [node_id for node_id, deps in deps_of.items() if not deps]
     chains = []
     for root in roots:
         assigned.add(root)
         chains.append(trace_chain(root))
 
-    for t in tasks:
-        if t.task_id not in assigned:  # pragma: no cover -- every task in a valid DAG traces back to a root; only cyclic graphs leave tasks unassigned
-            assigned.add(t.task_id)
-            chains.append(trace_chain(t.task_id))
+    for node_id in row_map:
+        if node_id not in assigned:  # pragma: no cover -- every row in a valid DAG traces back to a root; only cyclic graphs leave rows unassigned
+            assigned.add(node_id)
+            chains.append(trace_chain(node_id))
 
-    # Layer index for each task
+    # Layer index for each row
     layer_of = {}
     for li, layer in enumerate(layers):
         for tid in layer:
             layer_of[tid] = li
 
-    col_width = max(len(tid) for t in tasks for tid in [t.task_id]) + 1
+    col_width = max(len(node_id) for node_id in row_map) + 1
     arrow = " → "
+    # The trigger rules that are not the default; a step has none of its own
+    rules = {t.task_id: t.trigger_rule for t in dag.tasks if t.trigger_rule and t.trigger_rule != 'all_success'}
 
     lines = []
     lines.append(f"  DAG: {dag.dag_id}")
     lines.append(f"  Schedule: {dag.schedule or 'None'}")
-    lines.append(f"  Tasks: {len(tasks)}")
+    lines.append(f"  Tasks: {len(rows)}")
     lines.append("")
 
     for chain in chains:
@@ -1936,27 +1920,23 @@ def render_dag_ascii(dag):
             if prev_col >= 0:
                 row_parts.append(arrow)
             name = tid
-            t = task_map[tid]
-            if hasattr(t, 'trigger_rule') and t.trigger_rule and t.trigger_rule != 'all_success':
-                name = f"{tid} ⟨{t.trigger_rule}⟩"
+            rule = rules.get(tid)
+            if rule:
+                name = f"{tid} ⟨{rule}⟩"
             row_parts.append(f"{name:<{col_width}}")
             prev_col = col
         lines.append("  " + "".join(row_parts).rstrip())
 
     # Show convergence points
-    convergent = [t for t in tasks if len(t.dependencies) > 1]
+    convergent = [(node_id, deps) for node_id, deps in deps_of.items() if len(deps) > 1]
     if convergent:
         lines.append("")
-        for t in convergent:
-            deps = [d.task_id for d in t.dependencies]
-            lines.append(f"  {' + '.join(deps)} ──→ {t.task_id}")
+        for node_id, deps in convergent:
+            lines.append(f"  {' + '.join(deps)} ──→ {node_id}")
 
-    # Show non-default trigger rules
-    trigger_info = [(t.task_id, t.trigger_rule) for t in tasks
-                    if hasattr(t, 'trigger_rule') and t.trigger_rule and t.trigger_rule != 'all_success']
-    if trigger_info:
+    if rules:
         lines.append("")
-        for tid, rule in trigger_info:
+        for tid, rule in rules.items():
             lines.append(f"  ⚙ {tid}: trigger_rule={rule}")
 
     return "\n".join(lines)

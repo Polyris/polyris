@@ -197,12 +197,15 @@ class DAG:
         # Add to current task group if in one
         if self._current_task_group:
             self._current_task_group.add_task(task)
+            task._used = True  # it belongs to this group, wherever it is called
     
     def add_step(self, step: 'Step'):
         """Add a non-task step (Wait, Pass, Succeed, a service call) to the DAG."""
         if step not in self.steps:
             self.steps.append(step)
             step._dag = self
+            if self._current_task_group:
+                self._current_task_group.add_step(step)
     
     def _add_task_instance(self, instance: 'TaskInstance'):
         """Track task instance."""

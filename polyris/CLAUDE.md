@@ -256,11 +256,32 @@ all call it. A check that one command makes alone is missing from the others: on
 `polyris-local` sorted the graph, so a circle of tasks was "Valid" and deployable
 (`tests/sdk/test_validation_structure.py`).
 
-Whatever walks the graph takes tasks and steps together (`DAG.sorted_nodes`): a Glue,
-Lambda, Athena or ECS step is a row of the run with dependencies, as a task is
-(`generators.WRAPPER_STEP_TYPES`). The first version of this check sorted the tasks alone,
-and `a >> step >> a` stayed "Valid"; the mock run of `polyris-local` walked the tasks alone,
-and skipped every task after a step (`test_a_task_after_a_glue_step_runs`).
+Whatever walks the graph takes the rows of a run (`generators.rows_of`, `rows_in_order`):
+the tasks, and the Glue, Lambda, Athena and ECS steps (`steps.WRAPPER_STEP_TYPES`), which
+have dependencies as tasks do. The first version of this check sorted the tasks alone, and
+`a >> step >> a` stayed "Valid"; the mock run of `polyris-local` skipped every task after a
+step (`test_a_task_after_a_glue_step_runs`); `polyris-output --graph` ended in an
+`AttributeError` on one (`test_a_step_is_drawn_as_a_task_is`).
+
+## An operand is connected in full, or refused
+
+`>>`, `<<` and a task's arguments take what they connect from one place, `polyris/wiring.py`.
+A class that stands for tasks or steps derives from `Wired` and says which of them it begins
+and ends with. It defines no operator of its own; only `Label`, which stands between two
+others and connects nothing itself, does. `connect` raises `TypeError` on an item it does not
+know, and a task group that holds no task raises `ValueError`. An argument may be any value,
+so `held_in` searches the containers it lists and passes over the rest.
+
+Each class had its own operators and its own `isinstance` checks, and many pairs of operands
+lost their connection without a word. `[a(), b()] >> c`, with a Glue step or a task without
+its brackets on the right, started all three at once. A task group held only what was defined
+in it, so the tasks of a file in Airflow's style, defined first and called in the group, were
+not connected at all. `polyris-validate` called both valid (`tests/sdk/test_wiring.py` tries
+every pair).
+
+A task belongs to one group: the one it is defined in, or else first used in (`Task._use`).
+In polyris a second `orders()` is the same task, written to name a dependency. The first fix
+put it into every group that called it, and files whose graphs were right got a circle.
 
 ## Whether a pipeline has a schedule is `DAG.schedule_expression`
 
