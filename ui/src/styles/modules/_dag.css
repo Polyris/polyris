@@ -149,7 +149,7 @@
 }
 
 .dag-node text {
-    font-family: var(--font-inter, 'Inter', sans-serif);
+    font-family: var(--font-inter);
     font-size: 12px;
     font-weight: 500;
     fill: #0f172a;

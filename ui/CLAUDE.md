@@ -225,8 +225,9 @@ The console's help listed `waiting_delay`, a status 1.3 removed, and missed `wai
 
 ## The console loads nothing from another host
 
-Fonts, styles, scripts and images ship with the build (`src/app/outside-hosts.test.ts`). A font comes as a
-package (`@fontsource-variable/*`), imported in `app/layout.tsx`. The fonts used to come from Google's servers:
+Fonts, styles, scripts and images ship with the build. `src/app/outside-hosts.test.ts` lists every other host the
+source names, and fails on a new one. A font comes as a package (`@fontsource-variable/*`), imported in
+`app/layout.tsx`, and its copyright joins `public/fonts-license.txt`. The fonts used to come from Google's servers:
 every user's browser called Google, and a network that blocks it changed how the console looked.
 
 ## Dead computed values are bugs waiting to happen
