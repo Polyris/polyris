@@ -1,7 +1,13 @@
 {
   "QueryLanguage": "JSONata",
-  "StartAt": "Register_Pipeline",
+  "StartAt": "Define_Run_Date",
   "States": {
+    "Define_Run_Date": {
+      "Type": "Pass",
+      "Comment": "Add the run's date to the input, which the direct steps read",
+      "Output": "{% $merge([$states.input, {'current_date': ($states.input.variables.current_date ? $states.input.variables.current_date : ($states.input.current_date ? $states.input.current_date : ($states.input.scheduled_time ? $substringBefore($states.input.scheduled_time, 'T') : $substringBefore($states.context.Execution.StartTime, 'T')))), 'PARTITION_ARG': ($states.input.variables.PARTITION_ARG ? $states.input.variables.PARTITION_ARG : ($states.input.PARTITION_ARG ? $states.input.PARTITION_ARG : ($states.input.variables.current_date ? $states.input.variables.current_date : ($states.input.current_date ? $states.input.current_date : ($states.input.scheduled_time ? $substringBefore($states.input.scheduled_time, 'T') : $substringBefore($states.context.Execution.StartTime, 'T'))))))}]) %}",
+      "Next": "Register_Pipeline"
+    },
     "Register_Pipeline": {
       "Type": "Task",
       "Comment": "Refresh pipeline metadata for UI and asset triggers (registered_at is owned by polyris-deploy, not written here)",

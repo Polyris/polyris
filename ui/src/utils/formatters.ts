@@ -331,9 +331,10 @@ const isSchedulePreset = (schedule: string): schedule is SchedulePreset =>
     (SCHEDULE_PRESETS as ReadonlyArray<string>).includes(schedule);
 
 /** The SDK's schedule presets as words; the registry keeps the preset itself. Keyed by the
- *  generated SchedulePreset (sync_enums), so a new preset fails the typecheck until it has a word. */
+ *  generated SchedulePreset (sync_enums), so a new preset fails the typecheck until it has a word.
+ *  `@once` creates no schedule, so its pipeline is run by hand, as one without a schedule. */
 export const SCHEDULE_PRESET_LABELS: Readonly<Record<SchedulePreset, string>> = {
-    '@once': 'once',
+    '@once': 'manual',
     '@hourly': 'hourly',
     '@daily': 'daily',
     '@weekly': 'weekly',

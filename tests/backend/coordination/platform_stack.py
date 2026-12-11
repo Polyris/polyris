@@ -55,6 +55,10 @@ class Stack:
     def function_arn(self, logical: str) -> str:
         return f"arn:aws:lambda:{REGION}:{ACCOUNT}:function:{self.functions[logical]}"
 
+    def function_environment(self, logical: str, name: str) -> str:
+        """The value the template gives the environment variable `name` of the function `logical`."""
+        return str(self._resolve(self.resources[logical]["Properties"]["Environment"]["Variables"][name]))
+
     def bind_lambda(self, logical: str, handler: Callable[[Any, Any], Any]) -> None:
         """Serve `logical`'s invocations with an in-process handler."""
         self.runtime.lambdas[self.functions[logical]] = handler

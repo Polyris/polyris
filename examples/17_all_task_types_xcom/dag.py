@@ -9,7 +9,7 @@ Console)::
 
     seed_lambda           (Lambda, returns dict)
       → transform_spark   (Glue ETL Spark, xcom.push)
-      → aggregate_pyshell (Glue pythonshell, xcom.push)
+      → aggregate_glue    (Glue ETL Spark, xcom.push)
       → summary_athena    (Athena SQL — see limitation note)
       → resolve_athena    (Lambda, unpacks QueryExecutionId, returns real value)
       → compute_ecs       (ECS Fargate, xcom.push)
@@ -23,7 +23,7 @@ Per-task xcom pattern:
 * ``transform_spark`` — Glue ETL (Spark). Reads seed's ``s3_seed`` via
   ``xcom.get(None, "seed_lambda")`` in job code; enriches; writes bronze
   parquet; publishes ``{"bronze_rows", "s3_bronze"}`` via ``xcom.push()``.
-* ``aggregate_pyshell`` — Glue pythonshell. Reads transform via ``xcom.get()``;
+* ``aggregate_glue`` — Glue ETL (Spark). Reads transform via ``xcom.get()``;
   aggregates; publishes ``{"silver_count", "s3_silver"}`` via ``xcom.push()``.
 * ``summary_athena`` — Athena SQL. Its threshold is baked into the query **at
   DAG-definition time** (``SILVER_THRESHOLD``; Athena SQL can't call xcom at
@@ -101,7 +101,7 @@ with DAG(
     # -----------------------------------------------------------------------
     #
     # Requires:
-    # - Glue job of Command Name "glueetl" (Spark), GlueVersion "4.0"+, DPUs
+    # - Glue job of Command Name "glueetl" (Spark), GlueVersion "5.0" (Python 3.11), DPUs
     # - the polyris SDK of your platform's version installed on the job; see
     #   docs/features/DATA_PASSING.md#installing-polyris-sdk-in-glue--ecs--batch--emr
     # - IAM: PolyrisTaskReadPolicy (xcom.get) + PolyrisTaskWritePolicy (xcom.push)
@@ -115,19 +115,19 @@ with DAG(
         pass
 
     # -----------------------------------------------------------------------
-    # 3. Aggregate — Glue pythonshell. Reads transform via xcom.get;
-    #    aggregates in-memory; xcom.push()es {silver_count, s3_silver}.
+    # 3. Aggregate — Glue ETL Spark. Reads transform via xcom.get;
+    #    aggregates; xcom.push()es {silver_count, s3_silver}.
     # -----------------------------------------------------------------------
     #
-    # Different Glue Command from #2 — Command Name "pythonshell", cheap
-    # (0.0625 DPU), used for lightweight/scripting workloads. Same xcom API.
+    # The same Glue Command as #2: a Python Shell job runs Python 3.9, and the
+    # polyris SDK needs 3.11 or newer.
     # -----------------------------------------------------------------------
     @task.glue_job(
-        job_name="polyris-test-xcom-all-aggregate-pyshell",
-        glue_arguments={"--variant": "pythonshell"},
+        job_name="polyris-test-xcom-all-aggregate-glue",
+        glue_arguments={"--layer": "silver"},
     )
-    def aggregate_pyshell():
-        """See glue_scripts/aggregate_pyshell.py."""
+    def aggregate_glue():
+        """See glue_scripts/aggregate_glue.py."""
         pass
 
     # -----------------------------------------------------------------------
@@ -249,7 +249,7 @@ with DAG(
     # ------------------------------------------------------------------
     seed = seed_lambda()
     bronze = transform_spark(seed)
-    silver = aggregate_pyshell(bronze)
+    silver = aggregate_glue(bronze)
     query = summary_athena(silver)
     verified = resolve_athena(query)
     metrics = compute_ecs(verified)

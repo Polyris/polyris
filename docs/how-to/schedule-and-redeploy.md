@@ -12,7 +12,7 @@ When you set `schedule="cron(...)"` or `schedule="rate(...)"` or `schedule="@dai
 - **A name** — `{namespace}-{stage}-polyris-{dag_id}-schedule`, at most 64 characters: `polyris-deploy` refuses a `dag_id` that would make it longer, and says how long it may be.
 - **A state** — `ENABLED` unless you set `is_paused_upon_creation=True` on the DAG.
 
-`schedule=None` deploys no scheduler resources — the state machine is manual-only (trigger via Console or `states:StartExecution`).
+`schedule=None` deploys no scheduler resources — the state machine is manual-only (trigger via Console or `states:StartExecution`). `schedule="@once"` is the same: no schedule, and the console lists the pipeline as manual.
 
 `schedule=[some_asset]` deploys no scheduler either: polyris starts the pipeline when its assets get the new data its schedule asks for. See [ASSETS.md](../features/ASSETS.md).
 

@@ -149,7 +149,17 @@ class DAG:
     def is_asset_triggered(self) -> bool:
         """Check if this DAG is triggered by assets (not time-based)."""
         return self._asset_schedule is not None
-    
+
+    @property
+    def schedule_expression(self) -> Optional[str]:
+        """The EventBridge expression the pipeline's schedule fires on; None for a pipeline without one.
+
+        ``schedule=None``, ``"@once"`` and a schedule on assets have none: polyris-deploy creates no
+        schedule for the pipeline and needs no schedule role. Decide "has a schedule" from this, never
+        from ``schedule``, which keeps ``"@once"`` as written.
+        """
+        return self._eventbridge_schedule
+
     @property
     def asset_schedule_info(self) -> Optional[Dict[str, Any]]:
         """Get asset schedule information for EventBridge rule generation."""

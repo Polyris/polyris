@@ -61,7 +61,7 @@ with DAG(
 
 ### Default args
 
-Apply shared parameters to all tasks in a DAG:
+`default_args` sets these [common parameters](#common-parameters-apply-to-every-task-type) for every task of the DAG that does not set its own: `retries`, `retry_delay`, `retry_exponential_backoff`, `retry_jitter`, `max_retry_delay`, `execution_timeout`, `orchestration_timeout`, `trigger_rule`, `wait_before`, `skip_on_backfill` and `role`. A task's own value wins. polyris applies no other key: `polyris-deploy` and `polyris-validate -v` warn about one, such as `owner` or `email`, naming it.
 
 ```python
 from datetime import timedelta
@@ -228,7 +228,7 @@ Runs an existing ECS task definition.
 - `subnets` (list[str]): **required if `launch_type="FARGATE"`** (Fargate runs in an ENI).
 - `security_groups` (list[str]).
 - `assign_public_ip` (str, default `"DISABLED"`): `"ENABLED"` or `"DISABLED"`.
-- `container_overrides` (dict): passed through to `RunTask`.
+- `container_overrides` (dict): the `Overrides` of the `RunTask` call, with Step Functions' PascalCase keys: `ContainerOverrides`, and in each container `Name`, `Command`, `Environment`. polyris adds its `POLYRIS_*` variables (the run's date, the context `xcom` reads) to each container listed under `ContainerOverrides`, so name your container there.
 
 ```python
 @task.ecs_task(
@@ -238,15 +238,17 @@ Runs an existing ECS task definition.
     subnets=["subnet-0a1b2c3d"],
     security_groups=["sg-0a1b2c3d"],
     container_overrides={
-        "containerOverrides": [{
-            "name": "main",
-            "command": ["python", "script.py"],
+        "ContainerOverrides": [{
+            "Name": "main",
+            "Command": ["python", "script.py"],
         }],
     },
 )
 def container_job():
     pass
 ```
+
+`polyris-validate` and `polyris-deploy` refuse the camelCase keys of ECS's own API (`containerOverrides`, and `name`, `command` or `environment` in a container). `polyris-deploy` and `polyris-validate -v` warn when no container is named under `ContainerOverrides`: the task's containers would run without a run date and without `xcom`.
 
 `NetworkConfiguration` is sent only when `subnets` are provided; EC2 launch type with `bridge` / `host` networking can omit them.
 
@@ -606,7 +608,7 @@ with DAG("orders-daily", schedule="@daily") as dag:
     load()
 ```
 
-A string value is either text or, whole, a JSONata expression in `{% ... %}`. An expression reads the run's date as `$states.input.current_date` and a DAG variable as `$states.input.variables.<name>`.
+A string value is either text or, whole, a JSONata expression in `{% ... %}`. An expression reads the run's [date](#date-variables) as `$states.input.current_date` and its `PARTITION_ARG` as `$states.input.PARTITION_ARG`, which polyris adds to the input of every run, a scheduled one included. It reads a DAG variable as `$states.input.variables.<name>`.
 
 | Class | Calls | Required arguments |
 |-------|-------|--------------------|
@@ -618,7 +620,7 @@ A string value is either text or, whole, a JSONata expression in `{% ... %}`. An
 | `HttpTask` | an HTTPS endpoint | `url`, and `connection_arn`: the EventBridge connection that holds the endpoint's credentials, which Step Functions requires (optional `method`, `headers`, `body`) |
 | `BedrockTask` | `bedrock:InvokeModel` | `model_id`, `body` |
 
-`SQSTask` sends `message_body`, and `EventBridgeTask` sends `detail`, only when it is a string. Any other value, a dict included, or none sends the step's whole input as JSON text (`$string($states.input)`): the run's input, or with `variables=` the computed variables and run fields.
+`SQSTask` sends `message_body`, and `EventBridgeTask` sends `detail`, only when it is a string. Any other value, a dict included, or none sends the step's whole input as JSON text (`$string($states.input)`): the run's input with `current_date` and `PARTITION_ARG` added, or with `variables=` the computed variables and run fields.
 
 Give each step a `step_id` unique in the pipeline. `Wait`, `Pass` and `Succeed` exist too, but since nothing follows a step, they change nothing in a run: for a delay before a task, use `wait_before`. `LambdaTask`, `GlueTask`, `AthenaTask` and `ECSTask` run as tasks, not steps; use the `@task` decorators of the same services instead.
 
@@ -691,7 +693,7 @@ with DAG(
 
 A run has one date, the same for every task. It is the date the run was started for: the one you pick in the console, or, for a run an asset started, the date of that asset's fact. A run its schedule started gets the UTC day the schedule fired it for, even if it started after midnight; a run started any other way gets the UTC day it started.
 
-The input of a Lambda or `@task.sfn` task also carries the run's date in several forms; a variable of yours with the same name wins. A Glue job, an ECS task or a Batch job gets the run's date as the environment variable `POLYRIS_RUN_DATE` (a Glue job: the argument `--POLYRIS_RUN_DATE`). For a run dated 2025-07-25:
+The input of a Lambda or `@task.sfn` task also carries the run's date in several forms; a variable of yours with the same name wins. A Glue job, an ECS task or a Batch job gets the run's date as the environment variable `POLYRIS_RUN_DATE` (a Glue job: the argument `--POLYRIS_RUN_DATE`; an ECS task: in each container named under `ContainerOverrides`, see [Task types](#task-types)). For a run dated 2025-07-25:
 
 | Variable | Value |
 |----------|-------|

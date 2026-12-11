@@ -222,6 +222,12 @@ class TestSchedulePresetsParity:
         # alias for @yearly
         assert infer_cron_cadence(SCHEDULE_PRESETS["@annually"]) is None
 
+    @pytest.mark.parametrize("preset", list(SCHEDULE_PRESETS))
+    def test_a_preset_has_the_cadence_of_the_expression_it_stands_for(self, preset):
+        """The registry keeps the preset itself. @once stands for no schedule and has the cadence of none: it read
+        as an ambiguous cron (the review of the code defects)."""
+        assert infer_cron_cadence(preset) == infer_cron_cadence(SCHEDULE_PRESETS[preset])
+
     def test_each_preset_fires_at_the_start_of_its_period(self):
         """@daily was rate(1 day): it ran at the time of day of the deploy while the docs said
         midnight UTC (the docs audit after 1.3). A preset fires at the start of its period."""

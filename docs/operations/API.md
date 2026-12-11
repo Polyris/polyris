@@ -212,7 +212,7 @@ The `message` of each action:
 | `task-stop` | `Task {execution_name} stopped. Use Restart to run it again.` |
 | `task-restart` | `Task {execution_name} restarted`, plus ` with its dependants` |
 
-An action answers 404 when no task has that name, and 409 with `error` and `current_status` when the task's status allows no such action. A Restart also answers 409 while a Stop of its run is in progress, and once its run started more than nine months ago.
+An action answers 404 when no task has that name, and 409 with `error` and `current_status` when the task's status allows no such action. An action on a task that is running or about to start (`deps_ready`) also answers 409, and changes nothing, when the task's row names as its work an execution other than one of the platform's `run_task`: the console stops no other execution. A Restart also answers 409 while a Stop of its run is in progress, and once its run started more than nine months ago.
 
 ---
 

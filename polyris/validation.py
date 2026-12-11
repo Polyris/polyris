@@ -19,13 +19,16 @@ Usage:
 import io
 import sys
 from contextlib import nullcontext, redirect_stdout
-from typing import IO, Dict, List, Set, Tuple, Optional, Any
+from typing import IO, TYPE_CHECKING, Dict, List, Set, Tuple, Optional, Any
 from dataclasses import asdict, dataclass, field
 from polyris._ansi import c as _c, colorize_parser, BOLD, BOLD_GREEN, CYAN, RED, YELLOW
 from polyris.platform import refused_task_role, reserved_export, reserved_machine, task_role_refusal
 from polyris.resource_check import (
     unresolved_message, unresolved_refs, unresolved_step_message, unresolved_step_refs,
 )
+
+if TYPE_CHECKING:
+    from polyris.coordination.task_spec import Version
 
 
 @dataclass
@@ -533,6 +536,62 @@ def same_account_role_errors(dag, *, account: str, default_task_role: Optional[s
     return errors
 
 
+#: The camelCase keys of ECS's own API that a container override may carry, each with the PascalCase form Step
+#: Functions' ECS integration takes (Run_Task_ECS in sam/sfn_templates/helpers/run_task/sfn.tpl.json).
+_ECS_CONTAINER_KEYS = {"name": "Name", "command": "Command", "environment": "Environment"}
+
+
+def _ecs_override_problems(version: "Version") -> Tuple[List[str], List[str]]:
+    """The refusals and the warnings of each ECS task's container overrides, as its spec records them
+    (``@task.ecs_task``'s ``container_overrides``, an ``ECSTask``'s ``overrides``).
+
+    run_task's Run_Task_ECS adds the POLYRIS_* variables (the run's date, the task, the tokens table xcom
+    writes to) to each entry of ``ContainerOverrides`` and sends any other overrides as they are. So the
+    camelCase keys of ECS's own API are refused: ``containerOverrides``, and an entry's ``name``, ``command``
+    or ``environment`` without its PascalCase form. Overrides that name no container under
+    ``ContainerOverrides`` are a warning: the task's containers get none of the variables.
+    """
+    import json
+
+    from polyris.constants import TaskConfigKey, TaskSpecKey
+
+    errors: List[str] = []
+    warnings: List[str] = []
+    for task_id, text in sorted(version.texts.items()):
+        spec = json.loads(text)
+        if spec.get(TaskSpecKey.TASK_TYPE.value) != "ecs":
+            continue
+        overrides = (spec.get(TaskSpecKey.TASK_CONFIG.value) or {}).get(TaskConfigKey.OVERRIDES.value) or {}
+        overrides = overrides if isinstance(overrides, dict) else {}
+        containers = overrides.get("ContainerOverrides")
+        containers = [c for c in containers if isinstance(c, dict)] if isinstance(containers, list) else []
+        camel = ["containerOverrides"] if "containerOverrides" in overrides else []
+        camel += [f"ContainerOverrides[{n}].{key}" for n, container in enumerate(containers)
+                  for key, pascal in _ECS_CONTAINER_KEYS.items() if key in container and pascal not in container]
+        if camel:
+            errors.append(
+                f"Task '{task_id}': its container overrides use camelCase keys ({', '.join(camel)}). Use Step "
+                f"Functions' PascalCase keys (ContainerOverrides, Name, Command, Environment): polyris adds its "
+                f"POLYRIS_* variables to each container listed under ContainerOverrides, e.g. "
+                f'container_overrides={{"ContainerOverrides": [{{"Name": "main", "Command": ["python", "job.py"]}}]}}')
+        elif not any(container.get("Name") for container in containers):
+            warnings.append(
+                f"Task '{task_id}': its container overrides name no container under ContainerOverrides, so its "
+                f"containers get no POLYRIS_* variables (no run date, no xcom). Name the container, e.g. "
+                f'container_overrides={{"ContainerOverrides": [{{"Name": "main"}}]}}')
+    return errors, warnings
+
+
+def _default_args_warnings(dag) -> List[str]:
+    """A warning for each key of ``dag``'s ``default_args`` that polyris does not apply to its tasks
+    (``task.DEFAULT_ARGS``), such as Airflow's ``owner`` or ``email``: it does nothing."""
+    from polyris.task import DEFAULT_ARGS
+
+    applied = ", ".join(DEFAULT_ARGS)
+    return [f"DAG '{dag.dag_id}': default_args key {key!r} does nothing: polyris does not apply it to its tasks. "
+            f"It applies {applied}" for key in (dag.default_args or {}) if key not in DEFAULT_ARGS]
+
+
 def validate_asl_from_dag(dag, verbose: bool = False) -> tuple:
     """Validate a single DAG object."""
     from polyris.generators import build_spec_version, generate_step_function_json, validate_asl
@@ -636,10 +695,11 @@ def validate_asl_from_dag(dag, verbose: bool = False) -> tuple:
         # The limits of ADR #137 §8, measured on the specs polyris-deploy writes.
         specs = build_spec_version(dag)
         limit_errors = limits.spec_errors(specs)
-        warnings = warnings + limits.spec_warnings(specs)
-        errors = role_errors + trigger_rule_errors + placeholder_errors + limit_errors + errors
+        ecs_errors, ecs_warnings = _ecs_override_problems(specs)
+        warnings = warnings + limits.spec_warnings(specs) + ecs_warnings + _default_args_warnings(dag)
+        errors = role_errors + trigger_rule_errors + placeholder_errors + limit_errors + ecs_errors + errors
         is_valid = (is_valid and not role_errors and not trigger_rule_errors and not placeholder_errors
-                    and not limit_errors)
+                    and not limit_errors and not ecs_errors)
 
         if verbose:
             print(f"  Schedule: {_c(str(dag.schedule), CYAN) if dag.schedule else 'manual'}")

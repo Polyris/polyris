@@ -98,7 +98,8 @@ cause before its work starts, and waits for an operator's decision.
 A Lambda or `@task.sfn` task gets each upstream in `event["upstream"][name]`:
 its `status`, its `skip_origin`, and its `output` when the task reads it. An ECS
 or Batch task gets the statuses in the environment variable
-`POLYRIS_UPSTREAM_STATUSES`, beside `POLYRIS_TASK_NAME`. A Glue job gets them as
+`POLYRIS_UPSTREAM_STATUSES`, beside `POLYRIS_TASK_NAME` (an ECS task: in each
+container named under `ContainerOverrides`, see [DSL.md](DSL.md#task-types)). A Glue job gets them as
 the job argument `--POLYRIS_UPSTREAM_STATUSES`; `xcom` reads it, and every other
 `--POLYRIS_*` argument, from the job's command line, so the script copies none
 of them into the environment. An EMR step gets neither, nor the run's pipeline,

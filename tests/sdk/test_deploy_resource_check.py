@@ -974,7 +974,7 @@ def _make_deploy_mocks(mocker, *, resource_result: ResourceCheckResult):
     """
     dag = mocker.MagicMock()
     dag.dag_id = "test-dag"
-    dag.schedule = None
+    dag.schedule_expression = None      # no schedule: it needs no schedule role
     dag.is_asset_triggered = False
 
     mocker.patch(
@@ -1290,7 +1290,7 @@ class TestNumericStr:
 
     def test_numeric_str_true_rejected(self):
         """`isinstance(True, int) is True` in Python — bool must be rejected
-        explicitly, otherwise `container_overrides={"cpu": True}` would coerce
+        explicitly, otherwise `container_overrides={"Cpu": True}` would coerce
         to `1` and produce `differs: declared=True, actual=1024`."""
         assert _numeric_str(True) is False
 
@@ -1608,7 +1608,7 @@ class TestCheckEcsOverride:
 
     def test_command_differs(self, mocker):
         task = self._task(
-            mocker, container_overrides={"containerOverrides": [{"name": "app", "command": ["python", "run.py"]}]}
+            mocker, container_overrides={"ContainerOverrides": [{"Name": "app", "Command": ["python", "run.py"]}]}
         )
         task_def = {"containerDefinitions": [{"name": "app", "command": ["python", "old.py"]}]}
         report = _check_ecs_override(task, task_def)
@@ -1617,21 +1617,21 @@ class TestCheckEcsOverride:
 
     def test_command_matches(self, mocker):
         cmd = ["python", "run.py"]
-        task = self._task(mocker, container_overrides={"containerOverrides": [{"name": "app", "command": cmd}]})
+        task = self._task(mocker, container_overrides={"ContainerOverrides": [{"Name": "app", "Command": cmd}]})
         task_def = {"containerDefinitions": [{"name": "app", "command": cmd}]}
         report = _check_ecs_override(task, task_def)
         assert report is not None
         assert any("command" in m for m in report.matching)
 
     def test_cpu_differs(self, mocker):
-        task = self._task(mocker, container_overrides={"containerOverrides": [{"name": "app", "cpu": 2048}]})
+        task = self._task(mocker, container_overrides={"ContainerOverrides": [{"Name": "app", "Cpu": 2048}]})
         task_def = {"containerDefinitions": [{"name": "app", "cpu": 1024}]}
         report = _check_ecs_override(task, task_def)
         assert report is not None
         assert any(c.name == "cpu" for c in report.differs)
 
     def test_memory_matches(self, mocker):
-        task = self._task(mocker, container_overrides={"containerOverrides": [{"name": "app", "memory": 512}]})
+        task = self._task(mocker, container_overrides={"ContainerOverrides": [{"Name": "app", "Memory": 512}]})
         task_def = {"containerDefinitions": [{"name": "app", "memory": 512}]}
         report = _check_ecs_override(task, task_def)
         assert report is not None
@@ -1642,7 +1642,7 @@ class TestCheckEcsOverride:
         task = self._task(
             mocker,
             container_overrides={
-                "containerOverrides": [{"name": "app", "cpu": "2048"}]  # string from JSON
+                "ContainerOverrides": [{"Name": "app", "Cpu": "2048"}]  # string from JSON
             },
         )
         task_def = {"containerDefinitions": [{"name": "app", "cpu": 1024}]}
@@ -1654,7 +1654,7 @@ class TestCheckEcsOverride:
 
     def test_cpu_non_numeric_skipped(self, mocker):
         """Non-numeric cpu value cannot be compared — no conflict reported."""
-        task = self._task(mocker, container_overrides={"containerOverrides": [{"name": "app", "cpu": "auto"}]})
+        task = self._task(mocker, container_overrides={"ContainerOverrides": [{"Name": "app", "Cpu": "auto"}]})
         task_def = {"containerDefinitions": [{"name": "app", "cpu": 1024}]}
         assert _check_ecs_override(task, task_def) is None
 
@@ -1662,7 +1662,7 @@ class TestCheckEcsOverride:
         task = self._task(
             mocker,
             container_overrides={
-                "containerOverrides": [{"name": "app", "environment": [{"name": "LOG_LEVEL", "value": "DEBUG"}]}]
+                "ContainerOverrides": [{"Name": "app", "Environment": [{"Name": "LOG_LEVEL", "Value": "DEBUG"}]}]
             },
         )
         task_def = {"containerDefinitions": [{"name": "app", "environment": [{"name": "LOG_LEVEL", "value": "INFO"}]}]}
@@ -1674,7 +1674,7 @@ class TestCheckEcsOverride:
         task = self._task(
             mocker,
             container_overrides={
-                "containerOverrides": [{"name": "app", "environment": [{"name": "STAGE", "value": "prod"}]}]
+                "ContainerOverrides": [{"Name": "app", "Environment": [{"Name": "STAGE", "Value": "prod"}]}]
             },
         )
         task_def = {"containerDefinitions": [{"name": "app", "environment": [{"name": "STAGE", "value": "prod"}]}]}
@@ -1687,7 +1687,7 @@ class TestCheckEcsOverride:
         task = self._task(
             mocker,
             container_overrides={
-                "containerOverrides": [{"name": "app", "environment": [{"name": "NEW_VAR", "value": "x"}]}]
+                "ContainerOverrides": [{"Name": "app", "Environment": [{"Name": "NEW_VAR", "Value": "x"}]}]
             },
         )
         task_def = {"containerDefinitions": [{"name": "app", "environment": []}]}
@@ -1698,11 +1698,11 @@ class TestCheckEcsOverride:
         task = self._task(
             mocker,
             container_overrides={
-                "containerOverrides": [
+                "ContainerOverrides": [
                     {
-                        "name": "app",
-                        "environment": [
-                            {"value": "orphan-value"},  # no "name" key → skip
+                        "Name": "app",
+                        "Environment": [
+                            {"Value": "orphan-value"},  # no "Name" key → skip
                         ],
                     }
                 ]
@@ -1713,7 +1713,7 @@ class TestCheckEcsOverride:
 
     def test_duplicate_container_names_first_wins(self, mocker):
         """Duplicate container names in task def: first entry used for comparison."""
-        task = self._task(mocker, container_overrides={"containerOverrides": [{"name": "app", "cpu": 2048}]})
+        task = self._task(mocker, container_overrides={"ContainerOverrides": [{"Name": "app", "Cpu": 2048}]})
         task_def = {
             "containerDefinitions": [
                 {"name": "app", "cpu": 1024},  # first
@@ -1725,7 +1725,7 @@ class TestCheckEcsOverride:
         assert report.differs[0].actual == 1024  # first entry used
 
     def test_report_metadata(self, mocker):
-        task = self._task(mocker, container_overrides={"containerOverrides": [{"name": "app", "cpu": 2048}]})
+        task = self._task(mocker, container_overrides={"ContainerOverrides": [{"Name": "app", "Cpu": 2048}]})
         task_def = {"containerDefinitions": [{"name": "app", "cpu": 1024}]}
         report = _check_ecs_override(task, task_def)
         assert report is not None
@@ -1959,7 +1959,7 @@ class TestCheckResourceOverrides:
             mocker,
             task_type="ecs",
             task_definition="arn:aws:ecs:us-west-2:123:task-definition/my-def:5",
-            container_overrides={"containerOverrides": []},
+            container_overrides={"ContainerOverrides": []},
         )
         check_resource_overrides(_make_dag(mocker, [task]), session, "eu-west-1")
         session.client.assert_called_once_with("ecs", region_name="us-west-2")
@@ -2319,7 +2319,7 @@ class TestFailedRefsBatchKinds:
             mocker,
             task_type="ecs",
             task_definition="my-task-def",
-            container_overrides={"containerOverrides": [{"name": "app", "cpu": 2048}]},
+            container_overrides={"ContainerOverrides": [{"Name": "app", "Cpu": 2048}]},
         )
         result = check_resource_overrides(
             _make_dag(mocker, [task]),
@@ -2345,7 +2345,7 @@ class TestFailedRefsBatchKinds:
 
 
 # ---------------------------------------------------------------------------
-# T5 / NEW-B1: containerOverrides entry without "name" key
+# T5 / NEW-B1: ContainerOverrides entry without a "Name" key
 # ---------------------------------------------------------------------------
 
 
@@ -2359,8 +2359,8 @@ class TestEcsOverrideWithoutContainerName:
             task_id="run_job",
             task_definition="my-task-def",
             container_overrides={
-                "containerOverrides": [
-                    {"command": ["python", "run.py"]},  # no "name" key
+                "ContainerOverrides": [
+                    {"Command": ["python", "run.py"]},  # no "Name" key
                 ]
             },
         )
@@ -2375,8 +2375,8 @@ class TestEcsOverrideWithoutContainerName:
             task_id="run_job",
             task_definition="my-task-def",
             container_overrides={
-                "containerOverrides": [
-                    {"name": "", "command": ["python", "run.py"]},
+                "ContainerOverrides": [
+                    {"Name": "", "Command": ["python", "run.py"]},
                 ]
             },
         )
@@ -2391,9 +2391,9 @@ class TestEcsOverrideWithoutContainerName:
             task_id="run_job",
             task_definition="my-task-def",
             container_overrides={
-                "containerOverrides": [
-                    {"command": ["bad"]},  # no "name" — skipped
-                    {"name": "app", "cpu": 2048},  # named — compared
+                "ContainerOverrides": [
+                    {"Command": ["bad"]},  # no "Name" — skipped
+                    {"Name": "app", "Cpu": 2048},  # named — compared
                 ]
             },
         )
@@ -2495,8 +2495,8 @@ class TestEcsOverrideUnknownContainerName:
             task_id="run_job",
             task_definition="my-task-def",
             container_overrides={
-                "containerOverrides": [
-                    {"name": "ghost-container", "command": ["python", "run.py"]},
+                "ContainerOverrides": [
+                    {"Name": "ghost-container", "Command": ["python", "run.py"]},
                 ]
             },
         )
@@ -2511,8 +2511,8 @@ class TestEcsOverrideUnknownContainerName:
             task_id="run_job",
             task_definition="my-task-def",
             container_overrides={
-                "containerOverrides": [
-                    {"name": "ghost", "cpu": 2048},
+                "ContainerOverrides": [
+                    {"Name": "ghost", "Cpu": 2048},
                 ]
             },
         )
@@ -2527,8 +2527,8 @@ class TestEcsOverrideUnknownContainerName:
             task_id="run_job",
             task_definition="my-task-def",
             container_overrides={
-                "containerOverrides": [
-                    {"name": "ghost", "memory": 4096},
+                "ContainerOverrides": [
+                    {"Name": "ghost", "Memory": 4096},
                 ]
             },
         )
@@ -2543,9 +2543,9 @@ class TestEcsOverrideUnknownContainerName:
             task_id="run_job",
             task_definition="my-task-def",
             container_overrides={
-                "containerOverrides": [
-                    {"name": "ghost", "cpu": 4096},  # not in task def → skipped
-                    {"name": "app", "cpu": 2048},  # differs from 1024
+                "ContainerOverrides": [
+                    {"Name": "ghost", "Cpu": 4096},  # not in task def → skipped
+                    {"Name": "app", "Cpu": 2048},  # differs from 1024
                 ]
             },
         )
@@ -2571,8 +2571,8 @@ class TestEcsOverrideCpuBaseValNone:
             task_id="t1",
             task_definition="my-task-def",
             container_overrides={
-                "containerOverrides": [
-                    {"name": "app", "cpu": 2048},
+                "ContainerOverrides": [
+                    {"Name": "app", "Cpu": 2048},
                 ]
             },
         )
@@ -2589,8 +2589,8 @@ class TestEcsOverrideCpuBaseValNone:
             task_id="t1",
             task_definition="my-task-def",
             container_overrides={
-                "containerOverrides": [
-                    {"name": "app", "memory": 4096},
+                "ContainerOverrides": [
+                    {"Name": "app", "Memory": 4096},
                 ]
             },
         )
@@ -2969,7 +2969,7 @@ class TestEcsCpuStringEqualInt:
             task_type="ecs",
             task_id="t1",
             task_definition="my-task-def",
-            container_overrides={"containerOverrides": [{"name": "app", "cpu": "1024"}]},
+            container_overrides={"ContainerOverrides": [{"Name": "app", "Cpu": "1024"}]},
         )
         task_def = {"containerDefinitions": [{"name": "app", "cpu": 1024}]}
         report = _check_ecs_override(task, task_def)
@@ -2984,7 +2984,7 @@ class TestEcsCpuStringEqualInt:
             task_type="ecs",
             task_id="t1",
             task_definition="my-task-def",
-            container_overrides={"containerOverrides": [{"name": "app", "cpu": "1024.0"}]},
+            container_overrides={"ContainerOverrides": [{"Name": "app", "Cpu": "1024.0"}]},
         )
         task_def = {"containerDefinitions": [{"name": "app", "cpu": 1024}]}
         report = _check_ecs_override(task, task_def)
@@ -3180,7 +3180,7 @@ class TestOverrideIamHint:
             task_type="ecs",
             task_id="t1",
             task_definition="my-def",
-            container_overrides={"containerOverrides": [{"name": "app", "cpu": 2048}]},
+            container_overrides={"ContainerOverrides": [{"Name": "app", "Cpu": 2048}]},
         )
         result = check_resource_overrides(
             _make_dag(mocker, [task]),
@@ -3220,7 +3220,7 @@ class TestEcsTaskLevelResources:
     def test_task_level_cpu_differs(self, mocker):
         """Task-level cpu in container_overrides differs from task definition → in differs."""
         task = _make_task(
-            mocker, task_type="ecs", task_id="t1", task_definition="my-def", container_overrides={"cpu": 2048}
+            mocker, task_type="ecs", task_id="t1", task_definition="my-def", container_overrides={"Cpu": 2048}
         )
         task_def = {"cpu": "1024", "containerDefinitions": []}
         report = _check_ecs_override(task, task_def)
@@ -3230,7 +3230,7 @@ class TestEcsTaskLevelResources:
     def test_task_level_cpu_matches(self, mocker):
         """Task-level cpu matches task definition → in matching, not differs."""
         task = _make_task(
-            mocker, task_type="ecs", task_id="t1", task_definition="my-def", container_overrides={"cpu": 1024}
+            mocker, task_type="ecs", task_id="t1", task_definition="my-def", container_overrides={"Cpu": 1024}
         )
         task_def = {"cpu": "1024", "containerDefinitions": []}
         report = _check_ecs_override(task, task_def)
@@ -3241,7 +3241,7 @@ class TestEcsTaskLevelResources:
     def test_task_level_memory_differs(self, mocker):
         """Task-level memory in container_overrides differs from task definition → in differs."""
         task = _make_task(
-            mocker, task_type="ecs", task_id="t1", task_definition="my-def", container_overrides={"memory": 4096}
+            mocker, task_type="ecs", task_id="t1", task_definition="my-def", container_overrides={"Memory": 4096}
         )
         task_def = {"memory": "2048", "containerDefinitions": []}
         report = _check_ecs_override(task, task_def)
@@ -3252,7 +3252,7 @@ class TestEcsTaskLevelResources:
         """Task-level cpu declared but task def has no top-level cpu (EC2 launch type)
         → scope_note in report, not a diff."""
         task = _make_task(
-            mocker, task_type="ecs", task_id="t1", task_definition="my-def", container_overrides={"cpu": 2048}
+            mocker, task_type="ecs", task_id="t1", task_definition="my-def", container_overrides={"Cpu": 2048}
         )
         task_def = {"containerDefinitions": []}  # no top-level cpu (EC2 launch type)
         report = _check_ecs_override(task, task_def)
@@ -3264,7 +3264,7 @@ class TestEcsTaskLevelResources:
     def test_task_level_cpu_as_string(self, mocker):
         """Task-level cpu declared as string — normalized to int before comparison."""
         task = _make_task(
-            mocker, task_type="ecs", task_id="t1", task_definition="my-def", container_overrides={"cpu": "2048"}
+            mocker, task_type="ecs", task_id="t1", task_definition="my-def", container_overrides={"Cpu": "2048"}
         )
         task_def = {"cpu": "1024", "containerDefinitions": []}
         report = _check_ecs_override(task, task_def)
@@ -3274,7 +3274,7 @@ class TestEcsTaskLevelResources:
     def test_task_level_non_numeric_silently_skipped(self, mocker):
         """Task-level cpu declared as non-numeric string — silently skipped, no entry in report."""
         task = _make_task(
-            mocker, task_type="ecs", task_id="t1", task_definition="my-def", container_overrides={"cpu": "auto"}
+            mocker, task_type="ecs", task_id="t1", task_definition="my-def", container_overrides={"Cpu": "auto"}
         )
         task_def = {"cpu": "1024", "containerDefinitions": []}
         report = _check_ecs_override(task, task_def)
@@ -3287,7 +3287,7 @@ class TestEcsTaskLevelResources:
             task_type="ecs",
             task_id="t1",
             task_definition="my-def",
-            container_overrides={"cpu": 2048, "memory": 4096},
+            container_overrides={"Cpu": 2048, "Memory": 4096},
         )
         task_def = {"cpu": "1024", "memory": "4096", "containerDefinitions": []}
         report = _check_ecs_override(task, task_def)
@@ -3303,8 +3303,8 @@ class TestEcsTaskLevelResources:
             task_id="t1",
             task_definition="my-def",
             container_overrides={
-                "cpu": 2048,
-                "containerOverrides": [{"name": "app", "cpu": 1024}],
+                "Cpu": 2048,
+                "ContainerOverrides": [{"Name": "app", "Cpu": 1024}],
             },
         )
         task_def = {"cpu": "1024", "containerDefinitions": [{"name": "app", "cpu": 512}]}
@@ -3320,7 +3320,7 @@ class TestEcsTaskLevelResources:
             task_type="ecs",
             task_id="t1",
             task_definition="my-def",
-            container_overrides={"containerOverrides": [{"name": "app", "cpu": 2048}]},
+            container_overrides={"ContainerOverrides": [{"Name": "app", "Cpu": 2048}]},
         )
         task_def = {"cpu": "1024", "containerDefinitions": [{"name": "app", "cpu": 2048}]}
         report = _check_ecs_override(task, task_def)

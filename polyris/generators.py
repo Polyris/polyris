@@ -61,13 +61,20 @@ _DATE_FALLBACK = (
 
 JSONATA_DATE = f"{{% {_DATE_FALLBACK} %}}"
 
-JSONATA_PARTITION = (
-    "{% $states.input.variables.PARTITION_ARG "
+_PARTITION_FALLBACK = (
+    "$states.input.variables.PARTITION_ARG "
     "? $states.input.variables.PARTITION_ARG "
     ": ($states.input.PARTITION_ARG "
     "? $states.input.PARTITION_ARG "
-    f": {_DATE_FALLBACK}) %}}"
+    f": {_DATE_FALLBACK})"
 )
+
+JSONATA_PARTITION = f"{{% {_PARTITION_FALLBACK} %}}"
+
+#: The state that adds the run's date to the input of a pipeline with direct steps and without variables=, whose
+#: steps read it as $states.input.current_date: a scheduled run's input has none, and Define_Inputs, which adds it
+#: for a pipeline with variables=, is not there. It keeps every other field of the input.
+RUN_DATE_STATE = "Define_Run_Date"
 
 # Common JSONata expressions used by the registration states and Start_Run's payload
 JSONATA_TOKEN = "{% $states.context.Task.Token %}"
@@ -1325,10 +1332,11 @@ def _build_registration_chain(
     tokens_table: str,
     asset_subscriptions_table: str,
     specs: task_spec.Version,
+    direct_steps: bool,
 ) -> Tuple[Dict, str]:
     """Build the registration state chain that runs before tasks.
 
-    Produces states: Define_Inputs (optional) → Register_Pipeline →
+    Produces states: Define_Inputs or Define_Run_Date (optional) → Register_Pipeline →
     [Warn_Registration_Failed] →
     Register_Asset_Subscriptions (optional, with WriteSubscription +
     Warn_WriteSubscription_Failed + Subscription_Skipped inside its Map) →
@@ -1351,6 +1359,8 @@ def _build_registration_chain(
             describe_stacks)
         specs: the pipeline's spec version (build_spec_version); Register_Pipeline
             names it in the registry with its task count (ADR #137 §8)
+        direct_steps: whether the pipeline has direct steps; without variables=, RUN_DATE_STATE
+            adds the run's date to the input they read
     
     Returns:
         Tuple of (states_dict, start_at_state_name)
@@ -1380,6 +1390,16 @@ def _build_registration_chain(
                 "PARTITION_ARG": JSONATA_PARTITION,
             },
             "Next": "Register_Pipeline"
+        }
+    elif direct_steps:
+        start_at = RUN_DATE_STATE
+        states[RUN_DATE_STATE] = {
+            "Type": "Pass",
+            "Comment": "Add the run's date to the input, which the direct steps read",
+            # The chains Define_Inputs uses; every other field of the input is passed on.
+            "Output": (f"{{% $merge([$states.input, {{'current_date': {_DATE_FALLBACK}, "
+                       f"'PARTITION_ARG': ({_PARTITION_FALLBACK})}}]) %}}"),
+            "Next": "Register_Pipeline",
         }
 
     # The state after the registry's write, on its success and on its warning path alike.
@@ -1612,7 +1632,7 @@ def generate_step_function_json(
     # 2. Build registration state chain
     states, start_at = _build_registration_chain(
         dag, asset_schedule=_asset_schedule(dag), registry_table=_registry_table, tokens_table=_tokens_table,
-        asset_subscriptions_table=_asset_subscriptions_table, specs=specs,
+        asset_subscriptions_table=_asset_subscriptions_table, specs=specs, direct_steps=bool(direct_steps),
     )
 
     # 4. The Parallel; the execution fails after it when a branch recorded an error

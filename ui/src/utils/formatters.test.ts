@@ -165,9 +165,13 @@ describe('formatSchedule', () => {
 
     it.each([
         ['@hourly', 'hourly'], ['@daily', 'daily'], ['@weekly', 'weekly'],
-        ['@monthly', 'monthly'], ['@yearly', 'yearly'], ['@annually', 'yearly'], ['@once', 'once'],
+        ['@monthly', 'monthly'], ['@yearly', 'yearly'], ['@annually', 'yearly'],
     ])('shows the preset %s as %j', (preset, label) => {
         expect(formatSchedule(preset)).toBe(label);
+    });
+
+    it('shows @once as "manual": it has no schedule, as an empty one', () => {
+        expect(formatSchedule('@once')).toBe(formatSchedule(''));
     });
 
     it('has a word for every SDK schedule preset, and for nothing else (generated SCHEDULE_PRESETS)', () => {

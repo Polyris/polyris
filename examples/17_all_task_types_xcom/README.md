@@ -16,7 +16,7 @@ Strict linear chain — makes cross-hop data flow easy to trace in the Console:
 ```
 seed_lambda           (Lambda, returns dict → xcom natively)
   → transform_spark   (Glue ETL Spark, xcom.push)
-  → aggregate_pyshell (Glue pythonshell, xcom.push)
+  → aggregate_glue    (Glue ETL Spark, xcom.push)
   → summary_athena    (Athena SQL — see Athena note)
   → resolve_athena    (Lambda, unpacks QueryExecutionId, returns real value)
   → compute_ecs       (ECS Fargate, xcom.push)
@@ -68,7 +68,7 @@ is expected and correct for Athena.
 │   └── resolve_athena.py               # unpacks QueryExecutionId
 ├── glue_scripts/
 │   ├── transform_spark.py              # Glue ETL / Spark, xcom.push
-│   └── aggregate_pyshell.py            # Glue pythonshell, xcom.push
+│   └── aggregate_glue.py               # Glue ETL / Spark, xcom.push
 ├── ecs_task_code/
 │   └── compute.py                      # ECS container xcom.push
 ├── batch_task_code/
@@ -106,14 +106,12 @@ New (add to `testing-infra/test-resources.yaml` or a companion stack):
 |------|----------|-------|
 | `seed_lambda` | Lambda `polyris-test-xcom-all-seed` | inline handler — see `lambda_handlers/seed.py`; no SDK |
 | `transform_spark` | Glue Spark job `polyris-test-xcom-all-transform-spark` | `Command.Name = glueetl`, `GlueVersion = 5.0` (Python 3.11, matches polyris `requires-python`), `DefaultArguments: --extra-py-files: s3://…/polyris-*.whl`, PolyrisTaskRead/Write policies |
-| `aggregate_pyshell` | Glue pythonshell job `polyris-test-xcom-all-aggregate-pyshell` | `Command.Name = pythonshell`, `DefaultArguments: --extra-py-files: s3://…/polyris-*.whl`, PolyrisTaskRead/Write |
+| `aggregate_glue` | Glue Spark job `polyris-test-xcom-all-aggregate-glue` | `Command.Name = glueetl`, `GlueVersion = 5.0`, `DefaultArguments: --extra-py-files: s3://…/polyris-*.whl`, PolyrisTaskRead/Write policies |
 | `summary_athena` | Table `analytics.silver_stats` with column `silver_count` | pre-populated for the demo; the query is deterministic |
 | `resolve_athena` | Lambda `polyris-test-xcom-all-resolve-athena` | the SDK in its zip (`polyris-build-lambda`), PolyrisTaskRead + `athena:GetQueryResults` + `s3:GetObject` on workgroup output |
 | `compute_ecs` | ECS TaskDefinition `polyris-test-xcom-all-compute` | Python-capable image (see `ecs_task_code/compute.py` docstring for Dockerfile sketch), PolyrisTaskRead/Write on the task role |
 | `render_batch` | Batch JobDefinition `polyris-test-xcom-all-render` | Python-capable image (same Dockerfile pattern as ECS), PolyrisTaskRead/Write |
 | `publish_sfn` | Nested state machine `polyris-test-xcom-all-publish` | definition from `sfn_definitions/publish.json` |
-
-> **Note:** `aggregate_pyshell` cannot import polyris: a Glue Python Shell job runs Python 3.9, and polyris needs Python 3.11 or newer. The task fails until it moves to a Spark ETL job.
 
 Every task's IAM contract is documented in its handler file's docstring.
 
@@ -141,7 +139,7 @@ the DAG panel). Every card should be green with a small dict as the value:
 2. `transform_spark` → `{"bronze_rows", "s3_bronze"}` — Green. If yellow with
    `{"JobRunId": ...}`, the Spark job didn't call `xcom.push()` (or the SDK
    isn't installed on the cluster).
-3. `aggregate_pyshell` → `{"silver_count", "s3_silver"}` — same as #2.
+3. `aggregate_glue` → `{"silver_count", "s3_silver"}` — same as #2.
 4. `summary_athena` → **yellow banner "AWS API response"** with
    `{"QueryExecution": {"QueryExecutionId": ...}}` — expected; see the
    Athena note above.

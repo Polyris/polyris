@@ -630,7 +630,9 @@ class AthenaTask(Step):
 @dataclass(eq=False)
 class ECSTask(Step):
     """
-    Run ECS/Fargate task.
+    Run ECS/Fargate task. It runs as a task, as ``@task.ecs_task`` does: ``overrides`` are its
+    ``container_overrides``, in Step Functions' PascalCase keys, and each container listed under
+    ``ContainerOverrides`` gets the ``POLYRIS_*`` variables (``POLYRIS_RUN_DATE`` is the run's date).
     
     Example:
         container_job = ECSTask(
@@ -638,12 +640,11 @@ class ECSTask(Step):
             cluster="my-cluster",
             task_definition="my-task",
             launch_type="FARGATE",
+            subnets=["subnet-0a1b2c3d4e5f"],
             overrides={
-                "containerOverrides": [{
-                    "name": "main",
-                    "environment": [
-                        {"name": "DATE", "value": "{% $.date %}"}
-                    ]
+                "ContainerOverrides": [{
+                    "Name": "main",
+                    "Environment": [{"Name": "MODE", "Value": "full"}]
                 }]
             }
         )

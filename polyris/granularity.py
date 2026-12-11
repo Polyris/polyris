@@ -24,18 +24,16 @@ Supported input formats:
 import re
 from typing import Optional
 
+from .constants import SCHEDULE_PRESETS
+
 Granularity = str  # Literal["hourly", "daily", "weekly", "monthly"]
 
 # AWS EventBridge rate() expressions — map common units to granularity.
 _RATE_PATTERN = re.compile(r"^rate\(\s*(\d+)\s+(minute|minutes|hour|hours|day|days)\s*\)$")
 
-# Cron shorthand patterns supported by some schedulers.
+# A cron shorthand of other schedulers that is no polyris preset (SCHEDULE_PRESETS).
 _CRON_SHORTHANDS = {
-    "@hourly": "hourly",
-    "@daily": "daily",
     "@midnight": "daily",
-    "@weekly": "weekly",
-    "@monthly": "monthly",
 }
 
 
@@ -62,20 +60,22 @@ def infer_cron_cadence(cron: Optional[str]) -> Optional[Granularity]:
     Args:
         cron: Standard 5-field cron, AWS EventBridge ``cron(...)``,
               AWS EventBridge ``rate(...)``, or ``@shorthand``.
-              Empty or ``None`` returns ``"daily"``.
+              Empty, ``None`` or ``"@once"`` (no schedule) returns ``"daily"``.
 
     Returns:
         ``"hourly" | "daily" | "weekly" | "monthly"`` for recognized
         patterns; ``None`` for ambiguous ones. The caller defaults
         ``None`` to ``"daily"`` and surfaces a warning.
     """
-    if cron is None:
-        return "daily"
-    cron = cron.strip()
+    if cron is not None:
+        cron = cron.strip()
+        # The registry keeps a preset as written: read it as the expression it stands for. @once stands
+        # for none, and its pipeline has no schedule, as one without a schedule (DAG.schedule_expression).
+        cron = SCHEDULE_PRESETS.get(cron, cron)
     if not cron:
         return "daily"
 
-    # Shorthand: @daily, @weekly, etc.
+    # Shorthand: @midnight.
     if cron in _CRON_SHORTHANDS:
         return _CRON_SHORTHANDS[cron]
 

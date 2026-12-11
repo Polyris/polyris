@@ -99,7 +99,8 @@ class Bindings:
 
         Its clients are lazy proxies over three module globals in `config`, so
         those point at the interpreter (Step Functions), moto (DynamoDB) and the
-        in-process handlers (Lambda); each repository gets its table's name.
+        in-process handlers (Lambda); each repository gets its table's name, and
+        the task routes the run_task of the template's environment.
         """
         directory = str(LAMBDAS / "console_api")
         if directory not in sys.path:
@@ -122,6 +123,8 @@ class Bindings:
         self._set(dal.specs_repo, "_versions", type(dal.specs_repo._versions)())   # no spec of another stack
         self._set(executions, "datetime", _clocked_datetime(self.clock))     # pause and resume times
         self._set(tasks, "datetime", _clocked_datetime(self.clock))          # an action's times and due time
+        # The run_task whose executions an action may stop, as the template names it to the console.
+        self._set(tasks, "RUN_TASK_ARN", self.stack.function_environment("ConsoleApiFunction", "RUN_TASK_ARN"))
         return main
 
     def start_run(self) -> Callable[[Any, Any], Any]:
