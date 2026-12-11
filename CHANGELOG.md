@@ -23,6 +23,7 @@
 
 ### Documentation
 
+- Each pull request now builds polyris.io with its docs (CI job *Docs site build*): a page listed twice, a page without a title or a code fence in an unknown language passed every check, and would have stopped the site's update at the release. `docs/CLAUDE.md` states the site's rules as its code has them. The workflow that was to review pull requests with Claude is gone: it had no key, failed at its start, and showed a green check.
 - *Before your team adopts polyris* answers whoever decides for a team in one place: what happens when a task fails at night, which AWS account polyris needs, who can do what, where data is and for how long, limits, versions and help. `SECURITY.md` says which version gets fixes; it still called polyris pre-1.0.
 - The docs site's menu holds what a user needs: the release process, the deploy from source and the backend's internals are for contributors and stay on GitHub; *Upgrade to 1.4* has a page of its own; titles have one style. About 80 minor statements were checked against the code and corrected. New: how long each kind of data is kept, how to wait for data from outside polyris, what a run's date is in an hourly pipeline.
 - A tutorial, *Your first real pipeline*, and fuller task types in the DSL reference: when to choose each, how its work gets the run's date, what its dependants get, and the code on both sides. Examples 04, 08 and 17 read the run's date from `event["variables"]`, a key the event does not have: a Lambda's `event` carries the date and the DAG's variables as keys of their own.

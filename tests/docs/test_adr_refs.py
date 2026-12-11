@@ -34,11 +34,7 @@ def test_every_cited_adr_number_resolves() -> None:
 
 # What an agent reads as standing instructions cites only decisions in force.
 def _is_instruction(path: str) -> bool:
-    return (
-        path.endswith("CLAUDE.md")
-        or path.startswith(".claude/skills/")
-        or path == ".github/workflows/claude-code-review.yml"
-    )
+    return path.endswith("CLAUDE.md") or path.startswith(".claude/skills/")
 
 
 def test_instructions_cite_no_retired_adr() -> None:
