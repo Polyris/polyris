@@ -917,6 +917,11 @@ class World:
         return found
 
 
+    def service_calls(self, resource: str) -> List[Dict[str, Any]]:
+        """The arguments of each call to `resource` that the stack does not model, in order: a direct step's
+        call to S3, SNS, SQS, ... (sfn_runtime.Runtime.side_effects)."""
+        return [call["arguments"] for call in self.runtime.side_effects if call["resource"] == resource]
+
     def push_subscribers(self, asset: Any) -> List[str]:
         """Pipelines subscribed to `asset` for a push (the asset-subscriptions table), by name."""
         response = self.ddb.query(TableName=self.stack.tables["AssetSubscriptionsTable"], ConsistentRead=True,

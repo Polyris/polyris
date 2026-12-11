@@ -14,7 +14,7 @@ help:
 	@echo "  make e2e-health        - E2E: hit live API /health (needs POLYRIS_API_URL)"
 	@echo "  make e2e-smoke         - E2E: read-only + backfill smoke vs live AWS (needs POLYRIS_API_URL + POLYRIS_ID_TOKEN)"
 	@echo "  make e2e-coordination STACK=<platform stack> [PROFILE=…] [REGION=…] [ARGS=…]"
-	@echo "                         - E2E: deploy the coordination smoke pipelines and run them (~15 min)"
+	@echo "                         - E2E: deploy the coordination smoke pipelines and run them (~25 min)"
 	@echo "  make e2e-coordination-clean STACK=<platform stack> [PROFILE=…] [REGION=…]"
 	@echo "                         - E2E: remove the coordination smoke pipelines"
 	@echo "  make check             - Run every gate CI runs (lint, drift, guards, versions, smoke, test)"
@@ -125,7 +125,7 @@ e2e-health:
 
 # e2e-coordination : the coordination smoke on a deployed platform, in one command:
 #   deploys tests/e2e/coordination_smoke, signs in as a temporary console user and runs
-#   test_coordination_smoke.py (tests/e2e/run_coordination_smoke.py). ARGS go to pytest.
+#   test_definitions.py and test_coordination_smoke.py (tests/e2e/run_coordination_smoke.py). ARGS go to pytest.
 e2e-coordination:
 	@: "$${STACK:?usage: make e2e-coordination STACK=<platform stack> [PROFILE=…] [REGION=…] [ARGS='-k marking']}"
 	python3 tests/e2e/run_coordination_smoke.py --stack "$(STACK)" $(if $(PROFILE),--profile "$(PROFILE)") $(if $(REGION),--region "$(REGION)") $(ARGS)

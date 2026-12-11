@@ -26,12 +26,6 @@ Update it when something moves. Paths here are checked by
 - **Coordination follow-ups after v1.3.0.** Listed with their reasons in ADR #137,
   *Out of scope*.
 
-## Known debt, measured
-
-- **npm audit: 3 high, 0 critical** — `next`, `postcss`, `sharp`. All unreachable
-  under `output: 'export'`; reasoning recorded in `SECURITY.md`. No patched
-  `next` 16.2.x exists.
-
 ## Before tagging
 
 Principle #15 is not optional: deploy to dev, run `make e2e-coordination`, and exercise one happy path per new feature in the console.

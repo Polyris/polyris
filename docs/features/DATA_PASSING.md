@@ -2,66 +2,57 @@
 
 Task A returns some data; task B reads it. This page is the reference for `xcom`, the module that passes a task's output to its dependants, for every task type. For a walk-through, start with the [`16_xcom_showcase` example](../../examples/16_xcom_showcase/).
 
-Task code that imports `polyris` needs the platform's version of it. Build a Lambda's package (`polyris-build-lambda`), a Glue job's wheel or an ECS or Batch image with polyris 1.3.0, and rebuild it when you upgrade the platform ([Installing the polyris SDK](#installing-polyris-sdk-in-glue--ecs--batch--emr)).
+Task code that imports `polyris` needs the platform's version of it. Build a Lambda's package (`polyris-build-lambda`), a Glue job's wheel or an ECS or Batch image with the polyris release your platform runs, and rebuild it when you upgrade the platform ([Installing the polyris SDK](#installing-polyris-sdk-in-glue--ecs--batch--emr)).
 
-## Cheat sheet — one call, every task type
+## Cheat sheet
+
+In each example, the task reads what the task `extract` sent, and sends a result of its own.
+
+**Lambda function**: the result is in the `event`. Return yours.
 
 ```python
 from polyris import xcom
 
-# Lambda handler — reads pre-fetched upstream from event
-def handler(event, context):
-    sales = xcom.get(event, "extract_sales")     # → whatever extract_sales returned
-    return {"rows": len(sales["items"])}
-
-# Glue / ECS / Batch job code — reads DDB directly
-def main():
-    from polyris import xcom
-    sales = xcom.get(None, "extract_sales")      # → same shape, same errors
-    ...
+def lambda_handler(event, context):
+    orders = xcom.get(event, "extract")
+    return {"rows": len(orders["items"])}
 ```
 
-Writes:
+For a small result of a task that succeeded, plain Python does the same without the polyris package: `event["upstream"]["extract"]["output"]`.
+
+**Glue job, ECS task, Batch job**: there is no `event`, so pass `None`. Send your result with `xcom.push` before the work ends.
 
 ```python
-# Lambda — return the value
-def handler(event, context):
-    return {"rows": 1240, "path": "s3://lake/2026-01-01/data.parquet"}
+from polyris import xcom
 
-# Glue / ECS / Batch — call xcom.push() before the job ends
-def main():
-    df.write.parquet("s3://lake/2026-01-01/data.parquet")
-    xcom.push({"rows": df.count(), "path": "s3://lake/2026-01-01/data.parquet"})
+orders = xcom.get(None, "extract")
+...
+xcom.push({"rows": 1240, "path": "s3://lake/2026-01-01/data.parquet"})
 ```
+
+An ECS task must name its container under `ContainerOverrides` ([DSL.md](DSL.md#taskecs_task-amazon-ecs-fargate-or-ec2)), or `xcom` doesn't know which run it is in.
+
+**State machine** (`@task.sfn`): the result is in the input. The machine's output is yours.
+
+```json
+"Arguments": {"rows": "{% $states.input.upstream.extract.output.rows %}"}
+```
+
+**Athena query, EMR step**: neither can read or send a result. Put a Lambda function after it ([EMR and Athena](#emr-and-athena--no-xcom)).
+
+Code that calls `xcom` needs the polyris package ([how to add it](#installing-polyris-sdk-in-glue--ecs--batch--emr)) and the right to read or write the results ([IAM](#iam)).
 
 ### Per task type
 
 | Task type | Reads an upstream's output | Writes its own output | Stored when it does not push |
 |-----------|----------------------------|-----------------------|------------------------------|
-| `lambda_function` | `xcom.get(event, "name")` | returns it | its return value |
+| `lambda_function` | `xcom.get(event, "name")`, or `event["upstream"]["name"]["output"]` | returns it | its return value |
 | `sfn` | the child state machine's input: `upstream.<name>.output` | its output | its output |
 | `glue_job`, `ecs_task`, `batch_job` | `xcom.get(None, "name")` | `xcom.push(value)` | the AWS response: `{"JobRunId": ...}`, `{"Tasks": [{"TaskArn": ...}]}`, `{"JobId": ...}` |
-| `emr_step` | `xcom.get(None, "name")`, without the upstream's status ([EMR and Athena](#emr-and-athena--reads-yes-xcompush-no)) | cannot push | the AWS response with the step's id |
+| `emr_step` | none: a step gets no run context ([EMR and Athena](#emr-and-athena--no-xcom)) | cannot push | the AWS response with the step's id |
 | `athena_query` | none: the query is SQL | cannot push | `{"QueryExecution": {"QueryExecutionId": ...}}` |
 
 That's the whole mental model. The rest of this page is the specification.
-
-## Contents
-
-- [Reading upstream: `xcom.get()`](#reading-upstream-xcomget)
-- [Writing output](#writing-output)
-- [Legacy reader: `xcom.pull()`](#legacy-reader-xcompull)
-- [Failure taxonomy](#failure-taxonomy)
-- [`XComManuallyResolvedError` — reading the marker for diagnostics](#xcommanuallyresolvederror--reading-the-marker-for-diagnostics)
-- [The service task metadata trap](#the-service-task-metadata-trap)
-- [Lambda write pattern](#lambda-write-pattern)
-- [Size limits](#size-limits)
-- [Large outputs — Claim Check pattern](#large-outputs--claim-check-pattern)
-- [Installing polyris SDK in Glue / ECS / Batch / EMR](#installing-polyris-sdk-in-glue--ecs--batch--emr)
-- [IAM](#iam)
-- [Anti-patterns](#anti-patterns)
-- [Where data lives (DDB schema)](#where-data-lives-ddb-schema)
-- [Determinism](#determinism)
 
 ## Reading upstream: `xcom.get()`
 
@@ -89,7 +80,12 @@ runs after a failure never reads an older run's output of the same date:
   `XComMissingError` naming the status, or returns `None` with
   `raise_on_missing=False`.
 
-A task's result is stored as JSON and reaches its dependants as the value the task returned: a string as that string (stored with its quotes, `"ok"`). A string of JSON text (`json.dumps(...)`) reaches them parsed.
+A task's result reaches its dependants as the value the task returned. Return a dict, such as `{"date": "2026-01-12"}`, rather than a bare string: a string that begins like JSON (with `{`, `[`, `"`, `-`, a digit, `t`, `f` or `n`) arrives changed.
+
+| The task returns the string | Its dependant gets |
+|---|---|
+| `"42"`, or the text of `json.dumps(...)` | the parsed value: a number, an object |
+| `"2026-01-12"`: begins like JSON, but is not | no `output` in `event["upstream"]`; `xcom.get` still returns the string |
 
 An upstream that succeeded always has its output, because the output is written
 together with the success. If it is missing anyway, the task fails with that
@@ -98,11 +94,12 @@ cause before its work starts, and waits for an operator's decision.
 A Lambda or `@task.sfn` task gets each upstream in `event["upstream"][name]`:
 its `status`, its `skip_origin`, and its `output` when the task reads it. An ECS
 or Batch task gets the statuses in the environment variable
-`POLYRIS_UPSTREAM_STATUSES`, beside `POLYRIS_TASK_NAME`. A Glue job gets them as
+`POLYRIS_UPSTREAM_STATUSES`, beside `POLYRIS_TASK_NAME` (an ECS task: in each
+container named under `ContainerOverrides`, see [DSL.md](DSL.md#task-types)). A Glue job gets them as
 the job argument `--POLYRIS_UPSTREAM_STATUSES`; `xcom` reads it, and every other
 `--POLYRIS_*` argument, from the job's command line, so the script copies none
-of them into the environment. An EMR step gets neither: after an upstream failed, `xcom`
-in an EMR step can return an older run's output of the same date.
+of them into the environment. An EMR step gets neither, nor the run's pipeline,
+date or table, so `xcom` cannot read in it.
 
 **Lookup order:**
 
@@ -111,7 +108,7 @@ in an EMR step can return an older run's output of the same date.
    marker, or an entry without `output`, falls back to DDB automatically (see
    [Size limits](#size-limits)).
 2. Otherwise → reads DDB directly via `pull()`. Works with `event=None` for
-   Glue / ECS / Batch / EMR. A Glue, ECS or Batch task checks the upstream's
+   Glue / ECS / Batch. A Glue, ECS or Batch task checks the upstream's
    status in `POLYRIS_UPSTREAM_STATUSES` first.
 
 **Optional upstream** with `trigger_rule="all_done"`:
@@ -119,14 +116,15 @@ in an EMR step can return an older run's output of the same date.
 ```python
 def handler(event, context):
     sales = xcom.get(event, "extract_sales")                                # required — raises if missing
-    bonus = xcom.get(event, "bonus_source", raise_on_failure=False) or {}   # optional — None if failed
+    bonus = xcom.get(event, "bonus_source", raise_on_failure=False,
+                     raise_on_missing=False) or {}                           # optional — None if it failed or its rule skipped it
 ```
 
 ## Writing output
 
 ### Lambda / `@task.sfn` — return your value
 
-`run_task` captures the Lambda return value or the child SFN's `Output`. No
+polyris stores the function's return value, or the state machine's output. No
 SDK call needed. This is the idiomatic path.
 
 ```python
@@ -134,14 +132,17 @@ def handler(event, context):
     return {"rows": 100, "path": "s3://..."}
 ```
 
+A function without a `return` stores `null`, and nothing reports an error: its
+dependants read `None`.
+
 **Do not** call `xcom.push()` from a Lambda handler — see
 [Lambda write pattern](#lambda-write-pattern).
 
 ### Glue / ECS / Batch — call `xcom.push()`
 
-Service tasks run in their own containers / jobs — `run_task` only sees the
+Service tasks run in their own containers / jobs — polyris only sees the
 AWS API response (`{JobRunId}`, `{TaskArn}`, `{JobId}`), not the work output.
-`xcom.push()` writes the real value directly to DDB.
+`xcom.push()` stores the real value.
 
 ```python
 # Inside your Glue Spark job:
@@ -156,27 +157,27 @@ def main():
     })
 ```
 
-The push writes to the same DDB key `run_task` writes on success
-(`output#{pipeline}#{task}#{date}`). `run_task` detects a `_pushed_by_task`
-marker with a matching `pushed_run_id` and skips overwriting the pushed value
-with the AWS API response.
+When the job succeeds, polyris keeps the pushed value as the task's output, in
+place of the AWS API response.
 
-### EMR and Athena — reads yes, `xcom.push()` no
+### EMR and Athena — no xcom
 
-Both task types can **read** with `xcom.get(None, "upstream")` from job code
-(subject to installing the SDK on the cluster / not applicable for Athena SQL)
-and to holding `PolyrisTaskReadPolicy`. Neither can call `xcom.push()`:
+Neither task type gets the run's context, so neither can read an upstream's
+output or call `xcom.push()`:
 
-- **EMR** — `addStep.sync` has no `Environment` field to inject
-  `POLYRIS_TASK_NAME` etc., and injecting via `HadoopJarStep.Args` would risk
-  breaking user Spark arg parsers.
-- **Athena** — SQL can't execute arbitrary Python. Two patterns:
-  - Values known at deploy time → interpolate them into `query_string` with a Python f-string. polyris passes the query to Athena as it is, and the decorator refuses `{{ ... }}` and `{% ... %}` in it.
-  - Otherwise → put a Lambda after Athena. The Lambda reads the query's id from `event["upstream"]["athena_task"]["output"]["QueryExecution"]["QueryExecutionId"]`,
-    resolves the query result, and returns / pushes the actual value.
+- **EMR** — polyris adds the step with the `Args` written at deploy, and a
+  step gets no environment variables: no run date, pipeline or table. `xcom.get()`,
+  `xcom.pull()` and `xcom.push()` raise in a step.
+- **Athena** — SQL can't execute Python, and the query runs as written at deploy.
 
-To pass a value from an EMR / Athena task to downstream tasks, use one of the
-Lambda-front or claim-check patterns above.
+Values known at deploy time go into the step's `Args`, or into `query_string`
+with a Python f-string. polyris passes the query to Athena as it is, and the
+decorator refuses `{{ ... }}` and `{% ... %}` in it.
+
+To pass a value from an EMR or Athena task to downstream tasks, put a Lambda
+after it. The Lambda reads the step's or the query's id from the task's output,
+the AWS response (for Athena, `xcom.get(event, "athena_task")["QueryExecution"]["QueryExecutionId"]`),
+fetches the result, and returns the actual value.
 
 ## Legacy reader: `xcom.pull()`
 
@@ -212,9 +213,9 @@ Every reader error inherits `XComError`, which inherits `RuntimeError`.
 
 | Error | Raised when | Suppress with |
 |-------|-------------|---------------|
-| `XComMissingError` | no output stored (dep didn't run, a trigger rule skipped it, or it returned nothing) | `raise_on_missing=False` — returns `None` |
+| `XComMissingError` | no output in this run: the upstream didn't run, has not succeeded yet, or its trigger rule skipped it. A task that returned nothing is no error: its output is `None` | `raise_on_missing=False` — returns `None` |
 | `XComUpstreamFailedError` | upstream failed finally in this run: `failed`, `upstream_failed` or `stopped`; its `status` attribute says which | `raise_on_failure=False` — returns `None` |
-| `XComTruncatedError` | both the event inject and the DDB row came back truncated (`get()` only) | not suppressible — see [Claim Check pattern](#large-outputs--claim-check-pattern) |
+| `XComTruncatedError` | the output was too large for the event, and the full value is not stored either (`get()` only) | `raise_on_missing=False` — returns `None` when nothing is stored. Pass large data by a [Claim Check](#large-outputs--claim-check-pattern) |
 | `XComManuallyResolvedError` | upstream carries a Console-written manual-resolution marker | `raise_on_manual=False` — returns the marker dict as-is |
 | `PullError` | back-compat alias for `XComMissingError` — existing `except PullError:` code continues to work | same as `XComMissingError` |
 
@@ -226,16 +227,19 @@ in this exact order for a dep that exists in `event.upstream`:
    to `raise_on_missing`). Neither has an output in this run.
 2. **Manual-resolution check** — `_is_manual_marker(output)` →
    `XComManuallyResolvedError` (subject to `raise_on_manual`). A Mark Successful
-   or a Skip by an operator leaves the marker as the upstream's output.
-3. **Truncation** → transparent DDB fallback → `XComTruncatedError` if the DDB
-   row is also truncated.
+   or a Skip by an operator leaves the marker as the upstream's output, unless
+   `output#` of the date already holds real output from a task: then the marker
+   stays out, the bell shows a `manual` warning, and the dependant reads that output.
+3. **Truncation** → the full value is read from the table → `XComTruncatedError`
+   if it is not there either.
 
 **Concrete matrix — an upstream the operator resolved:**
 
 | Operator's action | Default | `raise_on_manual=False` | `raise_on_failure=False` |
 |-------------------|---------|-------------------------|--------------------------|
 | Mark Successful, Skip | `XComManuallyResolvedError` | returns the marker dict (`{"_manually_resolved": True, "_resolution": "skip", …}`) | `XComManuallyResolvedError` |
-| Fail, Stop | `XComUpstreamFailedError` | `XComUpstreamFailedError` | returns `None` |
+| Mark Successful, Skip, with real output of the date already stored | returns that output | returns that output | returns that output |
+| Mark Failed, Stop | `XComUpstreamFailedError` | `XComUpstreamFailedError` | returns `None` |
 
 ## `XComManuallyResolvedError` — reading the marker for diagnostics
 
@@ -253,15 +257,16 @@ except XComManuallyResolvedError as e:
 The `pipeline_execution` field names the run in which the operator wrote the
 marker. It matters because `output#{pipeline}#{task}#{date}` is **date-scoped,
 not run-scoped** — a manual resolution on run A leaves the marker in place for
-same-date run B until run B writes an organic output. If a downstream task in
-run B raises `XComManuallyResolvedError` with `e.pipeline_execution != current
-run`, it's cross-run bleed, not a fresh operator action. Filter and route
-accordingly:
+same-date run B until run B writes an organic output. A task in run B meets run
+A's marker only when run B skipped the upstream (`skip_tasks`): any other way,
+the upstream's success or an operator's action in run B rewrote the row. The
+event carries no id of the current run, so check the upstream's `skip_origin`,
+which is `"run"` for such a skip:
 
 ```python
 except XComManuallyResolvedError as e:
-    if e.pipeline_execution and e.pipeline_execution != event.get("pipeline_execution"):
-        log.warn(f"cross-run marker from {e.pipeline_execution}; skipping")
+    if event["upstream"]["extract_sales"].get("skip_origin") == "run":
+        print(f"marker from an earlier run, {e.pipeline_execution}; skipping")
         return
     # Fresh manual action — route on the operator's intent:
     if e.resolution == "skip":
@@ -283,31 +288,25 @@ if isinstance(marker, dict) and marker.get("_manually_resolved"):
 
 ## The service task metadata trap
 
-Without `xcom.push()`, a Glue, ECS, Batch, EMR or Athena task's stored output is the AWS API response, not your data ([Per task type](#per-task-type)). The console's Output tab shows a banner when a stored output looks like an AWS response, with the hint to call `xcom.push()` (or, for EMR and Athena, to put a Lambda after the task).
+Without `xcom.push()`, a Glue, ECS, Batch, EMR or Athena task's stored output is the AWS API response, not your data ([Per task type](#per-task-type)). The console's Output tab marks such an output `aws-metadata`, and tells you, when you expand it, to call `xcom.push()` in a Glue, ECS or Batch task. After an EMR or Athena task, put a Lambda function that returns the data ([EMR and Athena](#emr-and-athena--no-xcom)).
 
 ## Lambda write pattern
 
-`xcom.push()` from a Lambda handler races with `run_task`'s success write
-(`Record_Success`). If the push completes before the handler returns, it's fine; if it
-happens asynchronously after return, ordering is undefined and downstream may
-see the wrong value.
-
-- Prefer `return value` from Lambda — `run_task` captures it deterministically.
-- `xcom.push()` from a Lambda emits a `UserWarning` explaining this.
-- If you call both `xcom.push({A})` and `return {B}`, the pushed value wins
-  (`run_task` detects the marker and doesn't overwrite `result`). Pick one;
-  don't mix.
+A Lambda passes data by returning it: polyris stores the return value with
+the task's success. `xcom.push()` does not work from a Lambda handler. It emits a
+`UserWarning` and raises, since a function's environment does not say which run it
+is in; even with every argument given, the return value overwrites the push.
 
 ## Size limits
 
 | Constraint | Limit | Fix at the limit |
 |-----------|-------|------------------|
-| Runtime inject per dep | 25 KB, and all of a task's upstreams share about 200 KB with its input | Use `xcom.get()` — auto-falls-back to DDB (~350 KB). |
-| DDB `result` field | 350 KB | Use [Claim Check pattern](#large-outputs--claim-check-pattern). |
-| Console preview (`task_input`) | ~380 KB | Stored in its own `input#` row. |
-| DDB item hard limit (AWS) | 400 KB | AWS constraint. |
+| Runtime inject per dep | 25 KB, and all of a task's upstreams share about 200 KB with its input | Use `xcom.get()` — auto-falls-back to the full value in DDB. |
+| A returned value (Lambda, `@task.sfn`) or AWS response | 256 KB, the Step Functions payload limit: a larger one fails the attempt | Use [Claim Check pattern](#large-outputs--claim-check-pattern). |
+| `xcom.push()` value | 350,000 bytes serialized: a larger one raises `XComError` | Use [Claim Check pattern](#large-outputs--claim-check-pattern). |
+| What the console's **Input** tab shows | up to 256 KB, best effort: for a larger input the tab stays empty. The task gets its input all the same | Nothing to fix. |
 
-For >350 KB payloads, use the Claim Check pattern.
+polyris stores no output in S3. For a larger payload, use the Claim Check pattern.
 
 ## Large outputs — Claim Check pattern
 
@@ -323,7 +322,7 @@ s3 = boto3.client("s3")
 
 def handler(event, context):
     big_data = compute_something_large()
-    key = f"xcom-payloads/{event['pipeline_name']}/{event['date']}/data.json"
+    key = f"xcom-payloads/{event['pipeline_name']}/{event['current_date']}/data.json"
     s3.put_object(
         Bucket="my-data-lake",
         Key=key,
@@ -338,26 +337,26 @@ def downstream(event, context):
 
 Bring your own bucket. Bring your own IAM (`s3:PutObject` for the writer,
 `s3:GetObject` for the reader). The polyris-managed `PolyrisTaskReadPolicy`
-grants only DDB read, not S3 read on user buckets.
+grants nothing on your buckets ([IAM](#iam)).
 
 ## Installing polyris SDK in Glue / ECS / Batch / EMR
 
-`xcom.get()` / `xcom.push()` live in the `polyris` package, which your task code imports. Install the release your platform runs; the snippets below use v1.3.0.
+`xcom.get()` / `xcom.push()` live in the `polyris` package, which your task code imports. Install the release your platform runs; the snippets below install the current one. polyris needs Python 3.11 or newer: run the task on a runtime on Python 3.11 or newer.
 
-**Glue (Spark ETL and Python Shell)**: `--additional-python-modules` splits a `polyris @ https://...` requirement on its spaces and the job fails at launch. Build a wheel and pass it via `--extra-py-files`, which both job types accept:
+**Glue (Spark ETL)**: choose a Glue version whose runtime is on Python 3.11 or newer. A Python Shell job runs Python 3.9 and cannot import polyris: use a Spark ETL job, or a Lambda, for a task that calls xcom. `--additional-python-modules` splits a `polyris @ https://...` requirement on its spaces and the job fails at launch. Build a wheel and pass it via `--extra-py-files`, which both job types accept:
 
 ```yaml
 DefaultArguments:
-  "--extra-py-files": "s3://<your-bucket>/wheels/polyris-1.3.0-py3-none-any.whl"
+  "--extra-py-files": "s3://<your-bucket>/wheels/polyris-1.4.1-py3-none-any.whl"
 ```
 
-Build the wheel once: `pip wheel --no-deps "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.3.0.tar.gz" -w dist/`, then `aws s3 cp dist/polyris-*.whl s3://<your-bucket>/wheels/`.
+Build the wheel once: `pip wheel --no-deps "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.1.tar.gz" -w dist/`, then `aws s3 cp dist/polyris-*.whl s3://<your-bucket>/wheels/`.
 
 **ECS / Batch**: install into your container image:
 
 ```dockerfile
 FROM python:3.12-slim
-RUN pip install "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.3.0.tar.gz"
+RUN pip install "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.1.tar.gz"
 ```
 
 **Lambda** — two options:
@@ -377,18 +376,13 @@ overwrite an existing `polyris/` directory.
 
 Add one line to your Lambda's `requirements.txt`:
 ```
-polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.3.0.tar.gz
+polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.1.tar.gz
 ```
 Then `pip install -r requirements.txt -t .` before zipping.
 
-**EMR** — bootstrap script:
-
-```bash
-sudo pip install "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.3.0.tar.gz"
-```
-
-Reads work; writes via `xcom.push()` are not supported (see
-[EMR and Athena — reads yes, `xcom.push()` no](#emr-and-athena--reads-yes-xcompush-no)).
+**EMR**: a step gets no run context, so `xcom` cannot run in it and the
+cluster needs no polyris (see
+[EMR and Athena](#emr-and-athena--no-xcom)).
 
 ## IAM
 
@@ -401,7 +395,7 @@ The platform stack exports two managed policies (CloudFormation exports `<namesp
 | `@task.sfn` — child SFN Output (no SDK call) | not needed | not needed |
 | Glue / ECS / Batch — reads only via `xcom.get()` / `xcom.pull()` | **required** | not needed |
 | Glue / ECS / Batch — calls `xcom.push()` | **required** | **required** |
-| EMR — reads only via `xcom.get()` / `xcom.pull()` (writes not supported) | **required** | not needed |
+| EMR — no `xcom` call (a step gets no run context) | not needed | not needed |
 | Athena — SQL only (no SDK call) | not needed | not needed |
 
 Attach with `!ImportValue`:
@@ -415,7 +409,10 @@ MyGlueTaskRole:
       - !ImportValue myorg-dev-polyris-task-write-policy   # only if calling xcom.push()
 ```
 
-The write policy scopes `dynamodb:UpdateItem` to keys with `output#*` prefix
+The read policy grants `dynamodb:GetItem` on every row of the `pipeline-tokens`
+table, the platform's own records included, and `s3:GetObject` on the platform's
+results bucket, which holds `polyris-deploy`'s large templates for 30 days, never
+a task's output. The write policy scopes `dynamodb:UpdateItem` to keys with `output#*` prefix
 — user tasks can't touch the platform's own records (`_run_*`,
 `_notify_warn_*`, `input#*`).
 
@@ -430,54 +427,23 @@ trust relationship or route through a Lambda proxy in the polyris account.
 |-------|----|
 | Pass 100k-row list of dicts through XCom | Write parquet to S3, return `{"path": "s3://..."}` |
 | Rely on `event["upstream"]` for a Glue upstream without knowing about metadata leak | Read Console — banner warns; then add `xcom.push()` in the Glue job |
-| `xcom.push()` from a Lambda handler | `return value` — deterministic ordering |
-| Read `event["upstream"][X]["output"]["field"]` without checking status | `xcom.get(event, X)` — loud errors surface bugs earlier |
-| Access the raw `event["upstream"]` dict | `xcom.get(event, X)` — auto-resolves `_s3_ref`, auto-falls-back on truncated |
+| `xcom.push()` from a Lambda handler | `return value` — a Lambda's push raises, or the return value overwrites it |
+| In a Lambda, read `event["upstream"]` directly when the task before may fail or be skipped | `xcom.get(event, "extract")`: its error says what happened to that task |
+| In a Lambda, read `event["upstream"]` directly when the result may be over 25 KB or a pointer to S3 (`_s3_ref`) | `xcom.get(event, "extract")`: it fetches the full value |
 | Read a `XComManuallyResolvedError` marker as if it were data | Catch the error; route on `.resolution` / `.operator` / `.reason` |
 
-## Where data lives (DDB schema)
+## Where data lives
 
-Two records per task-per-day, both in the `pipeline-tokens` DDB table:
+polyris keeps one output and one input for each task and run date, in the platform's DynamoDB table `pipeline-tokens` in your account:
 
-### `output#{pipeline}#{task}#{date}` — canonical output row
+| What | Kept for | Where you see it |
+|------|----------|------------------|
+| The output: what the task returned or pushed | a year from its latest write | the task's **Output** tab |
+| The input: the variables and upstream outputs the task got | 90 days from its latest write | the task's **Input** tab |
 
-| Field | Type | Purpose |
-|-------|------|---------|
-| `execution_name` | S (PK) | `output#{pipeline}#{task}#{date}` |
-| `task_name` | S | task_id |
-| `status` | S | `success`, written with the output |
-| `result` | S (JSON) | the task's output: a Lambda's return, a state machine's output, another service's response, or the `xcom.push()` value; a string that is not JSON text is stored as a JSON string (`"ok"`) |
-| `updated_at` | S (ISO) | last write |
-| `run_id` | S | the `run_task` execution of the latest success |
-| `ttl` | N | a year from the latest write; every write renews it |
-| `_pushed_by_task` | BOOL | present when `xcom.push()` wrote `result` |
-| `pushed_at` | S (ISO) | when `xcom.push()` ran |
-| `pushed_run_id` | S | the `run_task` execution whose task pushed |
-| `push_count` | N (ADD) | number of push calls (debug) |
-| `_manually_resolved` | BOOL | present when the Console wrote a manual-resolution marker (see below) |
-| `_resolution` | S | `mark_success` \| `skip` \| `fail` \| `stop` |
-| `_reason` | S | operator's free-text reason |
-| `_operator` | S | operator email (or `"unknown"` if auth disabled / legacy) |
-| `_pipeline_execution` | S | source pipeline_execution the marker was written from |
+A later run of the same date overwrites both. Both also stay in the task's execution history in Step Functions, for 90 days.
 
-`run_task` writes `result` in the same transaction as the task's success. A success whose task pushed keeps the pushed value; one that did not push removes the push fields. `pushed_run_id` keeps a push of an earlier run of the date from counting as this run's.
-
-### `input#{pipeline}#{task}#{date}` — Console preview row
-
-| Field | Type | Purpose |
-|-------|------|---------|
-| `execution_name` | S (PK) | `input#{pipeline}#{task}#{date}` |
-| `task_name` | S | task_id |
-| `pipeline_name` | S | pipeline identifier |
-| `task_date` | S | task run date (**not** `date` — see GSI note) |
-| `task_input` | S (JSON) | the `{upstream, variables}` the task's work was given |
-| `run_id` | S | the `run_task` execution that wrote it |
-| `updated_at` | S (ISO) | last write |
-| `ttl` | N | 90 days from the latest write |
-
-**Note on `task_date`:** deliberately mismatched from the `date-pipeline-index`
-GSI's key attribute (`date`) so `input#` rows don't populate that GSI.
-`is_internal_record()` also filters `input#*` by prefix as belt-and-suspenders.
+> **Warning:** Don't return or push secrets or personal data. Every user of the console can read every task's input and output, and so can any role with the [task read policy](#iam). Pass the name of a secret, or a path to data whose access you control.
 
 ## Determinism
 
@@ -486,4 +452,4 @@ Data flows are keyed on the run's date, not wall-clock time. Both
 to re-run — as long as your task's return value doesn't include `now()` or
 similar wall-clock inputs.
 
-Same-date re-runs overwrite; different dates never collide. A date's output lives a year from its latest write, its input 90 days.
+Runs of the same date overwrite each other's outputs, as the runs of an hourly pipeline do within a day ([Schedule options](DSL.md#schedule-options)); different dates never collide.

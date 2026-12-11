@@ -12,6 +12,8 @@ error or warning. A user running `polyris-register --name orders --namespace
 team-b` could silently register team-a's pipeline instead.
 """
 
+import pytest
+
 import polyris.register as register
 
 
@@ -42,10 +44,8 @@ def test_namespace_disambiguates_colliding_dag_ids(mocker):
     assert result_a != result_b
 
 
-def test_no_namespace_falls_back_to_first_match(mocker):
-    """Control: omitting namespace entirely must preserve the original
-    (broader, first-match) search behavior — the fix must not require
-    namespace to find anything."""
+def test_without_a_namespace_a_name_two_pipelines_have_is_refused(mocker):
+    """The first one listed was registered, whichever the caller meant."""
     mocker.patch(
         "polyris.register.get_sfn_client",
         return_value=_paginated(mocker, [
@@ -54,8 +54,9 @@ def test_no_namespace_falls_back_to_first_match(mocker):
         ]),
     )
 
-    result = register.find_sfn_arn(name="orders", region="us-east-1")
-    assert result == "arn:a-orders"  # first match, unfiltered
+    with pytest.raises(register.AmbiguousPipeline) as refused:
+        register.find_sfn_arn(name="orders", region="us-east-1")
+    assert "arn:a-orders" in str(refused.value) and "arn:b-orders" in str(refused.value)
 
 
 def test_namespace_that_matches_nothing_returns_none(mocker):
@@ -70,16 +71,13 @@ def test_namespace_that_matches_nothing_returns_none(mocker):
     assert result is None
 
 
-def test_exact_name_match_still_works_with_namespace(mocker):
-    """A state machine literally named "orders" (not the usual
-    namespace-stage-polyris-dagid pattern) still matches via the `==` branch,
-    as long as it also satisfies the namespace-prefix filter."""
+def test_the_full_name_still_works_with_a_namespace(mocker):
     mocker.patch(
         "polyris.register.get_sfn_client",
         return_value=_paginated(mocker, [
-            {"name": "team-a-orders", "stateMachineArn": "arn:exact"},
+            {"name": "team-a-prod-polyris-orders", "stateMachineArn": "arn:exact"},
         ]),
     )
 
-    result = register.find_sfn_arn(name="team-a-orders", region="us-east-1", namespace="team-a")
+    result = register.find_sfn_arn(name="team-a-prod-polyris-orders", region="us-east-1", namespace="team-a")
     assert result == "arn:exact"

@@ -1,4 +1,4 @@
-# Asset-based orchestration
+# Assets (experimental)
 
 > **Experimental.** Assets are an experimental feature: the API (`Asset`, `outlets`, `inlets`, `wait_for`, asset-triggered `schedule`) may change. See [Known experimental limitations](#known-experimental-limitations). Not recommended for production pipelines. Silence the runtime warning with `warnings.filterwarnings("ignore", category=polyris.ExperimentalWarning)`.
 > <!-- EXPERIMENTAL-ASSETS: remove this banner when assets graduate to stable. -->
@@ -12,23 +12,14 @@ Assets link pipelines through the data they produce, without references from one
 - **Producer**: a task that creates an asset (`outlets=[...]`)
 - **Consumer**: a pipeline that starts when an asset is ready (`schedule=[...]`), or a task that waits for it (`wait_for=[...]`)
 
-`polyris-output --assets` lists the assets that the pipeline file in the current folder declares, with their producers and consumers within that file.
+`polyris-output --assets` lists the assets in the `outlets` and `inlets` of the pipeline file in the current folder, with their producers and consumers within that file, and the assets that schedule its pipelines. A task's `wait_for` does not show.
 
 ## Known experimental limitations
 
 | Area | Current behavior |
 |------|------------------|
 | Partitions below a day | A scheduled run is dated by its day, so runs more often than daily share their day's partition, and an hourly asset's facts count for the whole day. |
-| A late start | A waiting task normally starts within seconds of its last condition. If that signal is lost, polyris starts the task at its next check, at most about 40 minutes later, and the bell shows a `sweeper` warning. |
-
-## Contents
-
-- [Defining Assets](#defining-assets) — naming, [granularity](#granularity), schema declaration (schema is optional; skip on first read)
-- [Producer Tasks (`outlets`)](#producer-tasks-outlets)
-- [Consumer DAGs (`schedule`)](#consumer-dags-schedule) — AND / OR / mixed logic
-- [Inlets](#inlets-documentation), [pull-based dependencies (`wait_for`)](#pull-based-dependencies-wait_for)
-- [Asset events](#asset-events), [lineage](#asset-lineage)
-- [Complete example](#complete-example), [best practices](#best-practices)
+| A late start | A waiting task normally starts within seconds of its last condition. If that signal is lost, polyris starts the task at its next check, at most about 40 minutes later, and the bell shows the warning **Wake-up was delayed**. |
 
 ---
 
@@ -82,11 +73,11 @@ Each successful producer run records a fact of the asset, dated by the run's dat
 
 A daily consumer of a weekly asset therefore uses the latest version from this week or the last one, and a run for a past date waits for a fact of its own date, never today's.
 
-A run's date is a day, such as `2026-01-12`, or the key of an hourly, weekly or monthly partition (`2026-01-12T06`, `2026-W03`, `2026-01`), which counts as its first day. A `wait_for` task in a run dated otherwise, for example `20260112`, fails with the cause.
+A run's date is a day, such as `2026-01-12`, or the key of an hourly, weekly or monthly partition (`2026-01-12T06`, `2026-W03`, `2026-01`), which counts as its first day. A run dated otherwise, for example `20260112`, fails before any task starts, and the bell shows the cause.
 
 ### Schema Declaration
 
-Declare a column schema directly in the asset definition. The schema is stored with the asset in the pipeline's task specs. A schema, like the Glue table and the owner below, describes the asset: nothing reads it while a pipeline runs, and `polyris-validate --all` compares the schemas that different pipelines declare.
+Declare a column schema directly in the asset definition. The schema is stored with the asset in the pipeline's task specs. A schema, like the Glue table and the owner below, describes the asset: nothing reads it while a pipeline runs, and `polyris-validate --all` compares the schemas that different pipelines declare on their `outlets`.
 
 **Recommended form: `Column` + `types`.**
 
@@ -109,7 +100,7 @@ orders = Asset(
 )
 ```
 
-**Available types** (factory functions in `polyris.types`, 21 in total):
+**Available types** (factory functions in `polyris.types`):
 
 | Group         | Factory                                                                |
 |---------------|------------------------------------------------------------------------|
@@ -157,7 +148,7 @@ Asset(name="retail/orders", schema=[
 All three forms are normalized to `List[Column]` internally. You can mix them
 in a single declaration if you are migrating gradually.
 
-**Schema conflict detection:** the same asset can be declared in multiple pipelines with different schemas — say a producer declares 8 columns and a consumer declares 3. `polyris-validate --all` warns about each such asset: a column declared with two types, or a different number of columns. Reconcile the divergent declaration based on the warning.
+**Schema conflict detection:** the same asset can be produced (`outlets`) in multiple pipelines with different schemas — say one declares 8 columns and another 3. `polyris-validate --all` warns about each such asset: a column declared with two types, or a different number of columns. It compares only the schemas on `outlets`, never the schema of an asset that a pipeline only consumes. Reconcile the divergent declaration based on the warning.
 
 ### Glue Catalog Reference
 
@@ -256,7 +247,7 @@ orders = Asset.from_pyarrow(
 ```
 
 Requires the `pyarrow` extra:
-`pip install "polyris[pyarrow] @ https://github.com/Polyris/polyris/archive/refs/tags/v1.3.0.tar.gz"`.
+`pip install "polyris[pyarrow] @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.1.tar.gz"`.
 The bridge to all six formats above goes through pyarrow as a hub — one
 optional dependency, many integrations.
 
@@ -298,7 +289,7 @@ orders = Asset.from_pydantic(Order, name="retail/orders")
 ```
 
 Requires the `pydantic` extra:
-`pip install "polyris[pydantic] @ https://github.com/Polyris/polyris/archive/refs/tags/v1.3.0.tar.gz"`.
+`pip install "polyris[pydantic] @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.1.tar.gz"`.
 Pydantic field descriptions, defaults, and `Optional[...]` markers all
 carry over.
 
@@ -307,7 +298,7 @@ the model's class name (`Order` → `name="Order"`). This is convenient
 for quick prototypes but produces a CamelCase asset name with no group
 — in production you almost always want an explicit `name="domain/asset"`.
 
-**From an existing Glue Catalog table (deploy-time fetch):**
+**From an existing Glue Catalog table (read each time the file loads):**
 
 ```python
 from polyris import Asset
@@ -319,7 +310,7 @@ orders = Asset.from_glue_table(
 )
 ```
 
-The constructor sets `glue_table` on the resulting asset. It runs on your machine at deploy time, as a one-shot schema import, and reads Glue with your local credentials. Cross-account: pass `catalog_id="<account-id>"`.
+The constructor sets `glue_table` on the resulting asset. It reads Glue with your local credentials every time the pipeline file loads: `polyris-validate` and `polyris-local` need them too, not only `polyris-deploy`. Cross-account: pass `catalog_id="<account-id>"`.
 
 ---
 
@@ -362,6 +353,8 @@ with DAG(
 
 **What happens:** a producer task succeeds and records its fact for its run's date. polyris evaluates the consumer's whole `schedule` for that date, with the same rule as `wait_for` (`.within(...)` is judged as of the fact's time), and if it is met, starts the consumer for that date.
 
+A fact starts a run only for its own date (the first day, when its date is a week or a month). With `schedule=[weekly_prices]`, the consumer runs once a week, with the date of the producer's run, although the fact also serves the days after it.
+
 A run's name is derived from the consumer, the date and the kind of trigger, so a repeated event never starts a second run. A failure to start one consumer never affects the producer or other consumers: a transient one is retried, anything else shows up as a warning.
 
 A consumer reacts only to facts recorded after its first deploy. Deploying a new consumer does not start it for facts that already exist; its first run starts with the next fact.
@@ -387,7 +380,7 @@ with DAG(
 ```
 
 **How it works:**
-1. Every fact re-evaluates the schedule from the recorded facts for that fact's date — nothing is counted, so a lost or repeated event changes nothing
+1. Every fact re-evaluates the schedule from the recorded facts for that fact's date — nothing is counted, so a repeated event changes nothing. If the signal of a fact is lost, polyris finds the fact within about an hour: every hour it goes through the facts of the last 48 hours again
 2. The DAG starts once every asset has a fact that serves the date
 3. One run per DAG and date: a later event for the same date starts nothing, as long as the first run's history is kept (a year and 90 days). To run a date again, after its upstream data was recomputed, press Run for it
 
@@ -399,7 +392,7 @@ with DAG(
 10:45 - asset_c arrives again → the date's run exists, nothing happens
 ```
 
-Facts of different granularities combine: with `schedule=[daily_sales, weekly_prices]`, each day's sales fact starts that day's run once the current or previous week's prices fact exists.
+Facts of different granularities combine: with `schedule=[daily_sales, weekly_prices]`, each day's sales fact starts that day's run if the current or previous week's prices fact exists by then. Prices that arrive late start only the run of the day they are dated. For any other day whose sales came first, press **Run**.
 
 ---
 
@@ -418,7 +411,7 @@ with DAG(
     ...
 ```
 
-**Note:** Each asset event triggers a separate DAG run.
+Each fact starts a run of its own: when both assets arrive for a date, the pipeline runs twice for that date. To run once, after both, use `&`.
 
 ---
 
@@ -427,7 +420,8 @@ with DAG(
 Combine AND and OR:
 
 ```python
-# Triggers when: (A AND B) OR C
+# (A AND B) OR C. An OR at the top level: once it holds for a date,
+# every further fact of A, B or C for that date starts another run
 with DAG(
     "mixed",
     schedule=[(asset_a & asset_b) | asset_c],
@@ -479,6 +473,8 @@ individual task until the asset condition holds.
 | `wait_for=[a.consecutive(days=7) \| manual_override]` | a 7-day run, or the override |
 
 A task checks its conditions when its own dependencies are met and again whenever a fact of one of its assets arrives, so it starts as soon as the last condition holds.
+
+Only tasks of your pipelines record facts. For a file that another system delivers: [Wait for data from outside polyris](DSL.md#wait-for-data-from-outside-polyris).
 
 ### Full example — producer + consumer
 
@@ -564,7 +560,7 @@ A fact that no reader can place on a partition (for example, one recorded by an 
 
 ## Asset lineage
 
-`polyris-output --assets` prints, as JSON, the assets that the pipeline file in the current folder declares, with their producers and consumers within that file. A producer or consumer in another pipeline's file does not show:
+`polyris-output --assets` prints, as JSON, the assets in the `outlets` and `inlets` of the pipeline file in the current folder, with their producers and consumers within that file, and the assets that schedule its pipelines. A producer or consumer in another pipeline's file does not show:
 
 ```bash
 cd pipelines/acme && polyris-output --assets
@@ -574,7 +570,7 @@ cd pipelines/acme && polyris-output --assets
 |--------------|---------|
 | `outlets` | the task produces the asset |
 | `inlets` | the task consumes the asset (documentation only, no runtime effect) |
-| `wait_for` | the task consumes the asset and waits for it |
+| `wait_for` | not shown: a task that only waits for an asset is not listed |
 | `schedule=[asset]` | the pipeline is triggered by the asset |
 
 ---

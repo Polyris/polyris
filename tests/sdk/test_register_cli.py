@@ -179,25 +179,44 @@ class TestFindSfnArn:
         mocker.patch("polyris.register.get_sfn_client", return_value=sfn)
         return sfn
 
-    def test_exact_name_match(self, mocker):
-        self._mock_paginator(mocker, ["my-pipeline"])
+    def test_the_state_machines_full_name_finds_it(self, mocker):
+        self._mock_paginator(mocker, ["acme-dev-polyris-my-pipeline", "acme-prod-polyris-my-pipeline"])
+        result = register.find_sfn_arn("acme-prod-polyris-my-pipeline", "us-east-1")
+        assert result == "arn:aws:states:us-east-1:123:stateMachine:acme-prod-polyris-my-pipeline"
+
+    @pytest.mark.parametrize(("machines", "found"), [
+        (["my-pipeline"], None),
+        (["my-pipeline", "acme-dev-polyris-my-pipeline"], "acme-dev-polyris-my-pipeline"),
+    ])
+    def test_a_state_machine_of_the_users_own_is_never_taken_for_the_pipeline(self, mocker, machines, found):
+        """Registering starts the machine it finds: a worker named like the pipeline would have run."""
+        self._mock_paginator(mocker, machines)
         result = register.find_sfn_arn("my-pipeline", "us-east-1")
-        assert result == "arn:aws:states:us-east-1:123:stateMachine:my-pipeline"
+        assert result == (found and f"arn:aws:states:us-east-1:123:stateMachine:{found}")
+
+    def test_a_namespace_with_the_stage_picks_one_of_two_stages(self, mocker):
+        self._mock_paginator(mocker, ["acme-dev-polyris-my-pipeline", "acme-prod-polyris-my-pipeline"])
+        result = register.find_sfn_arn("my-pipeline", "us-east-1", namespace="acme-prod")
+        assert result == "arn:aws:states:us-east-1:123:stateMachine:acme-prod-polyris-my-pipeline"
 
     def test_suffix_match(self, mocker):
-        self._mock_paginator(mocker, ["acme-prod-my-pipeline"])
+        self._mock_paginator(mocker, ["acme-prod-polyris-my-pipeline"])
         result = register.find_sfn_arn("my-pipeline", "us-east-1")
-        assert result == "arn:aws:states:us-east-1:123:stateMachine:acme-prod-my-pipeline"
+        assert result == "arn:aws:states:us-east-1:123:stateMachine:acme-prod-polyris-my-pipeline"
 
     def test_namespace_filter_skips_wrong_namespace(self, mocker):
-        self._mock_paginator(mocker, ["team-b-my-pipeline"])
+        self._mock_paginator(mocker, ["team-b-prod-polyris-my-pipeline"])
         result = register.find_sfn_arn("my-pipeline", "us-east-1", namespace="team-a")
         assert result is None
 
     def test_namespace_filter_accepts_correct_namespace(self, mocker):
-        self._mock_paginator(mocker, ["team-a-my-pipeline"])
+        self._mock_paginator(mocker, ["team-a-prod-polyris-my-pipeline"])
         result = register.find_sfn_arn("my-pipeline", "us-east-1", namespace="team-a")
-        assert result == "arn:aws:states:us-east-1:123:stateMachine:team-a-my-pipeline"
+        assert result == "arn:aws:states:us-east-1:123:stateMachine:team-a-prod-polyris-my-pipeline"
+
+    def test_a_name_that_only_ends_like_the_pipeline_is_not_it(self, mocker):
+        self._mock_paginator(mocker, ["acme-dev-polyris-orders-daily"])
+        assert register.find_sfn_arn("daily", "us-east-1") is None
 
     def test_no_match_returns_none(self, mocker):
         self._mock_paginator(mocker, ["other-pipeline"])
@@ -251,6 +270,31 @@ class TestMain:
             register.main()
         assert exc.value.code == 1
         assert "missing" in capsys.readouterr().out
+
+    def test_name_not_found_without_a_region_names_where_it_looked(self, mocker, capsys):
+        mocker.patch("polyris.register.find_sfn_arn", return_value=None)
+        mocker.patch("sys.argv", ["polyris-register", "--name", "missing"])
+        with pytest.raises(SystemExit):
+            register.main()
+        out = capsys.readouterr().out
+        assert "not found in the region of your AWS profile" in out
+        assert "None" not in out
+
+    @pytest.mark.parametrize("flags", [[], ["--json"]])
+    def test_a_name_several_pipelines_have_registers_none_and_lists_them(self, mocker, capsys, flags):
+        arns = [f"arn:aws:states:us-east-1:123:stateMachine:acme-{stage}-polyris-orders" for stage in ("dev", "prod")]
+        sfn = mocker.MagicMock()
+        sfn.get_paginator.return_value.paginate.return_value = [
+            {"stateMachines": [{"name": arn.rsplit(":", 1)[-1], "stateMachineArn": arn}]} for arn in arns]
+        mocker.patch("polyris.register.get_sfn_client", return_value=sfn)
+        registered = mocker.patch("polyris.register.register_pipeline")
+        mocker.patch("sys.argv", ["polyris-register", "--name", "orders", *flags])
+        with pytest.raises(SystemExit) as exc:
+            register.main()
+        assert exc.value.code == 1
+        registered.assert_not_called()
+        out = capsys.readouterr().out
+        assert all(arn in (json.loads(out)["error"] if flags else out) for arn in arns)
 
     def test_name_search_access_denied_shows_real_error(self, mocker, capsys):
         """AccessDenied on the paginator must not masquerade as "pipeline not
@@ -412,7 +456,7 @@ class TestMain:
         monkeypatch.delenv("AWS_PROFILE", raising=False)
         sfn = mocker.MagicMock()
         sfn.get_paginator.return_value.paginate.return_value = [
-            {"stateMachines": [{"name": "my-pipeline", "stateMachineArn": _ARN}]}
+            {"stateMachines": [{"name": "acme-dev-polyris-my-pipeline", "stateMachineArn": _ARN}]}
         ]
         mocker.patch("polyris.register.boto3").client.return_value = sfn
         self._success(mocker)

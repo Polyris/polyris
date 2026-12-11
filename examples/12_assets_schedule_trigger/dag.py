@@ -12,18 +12,18 @@ two pipelines share an Asset by name, a run of the first that produces it starts
                                               aggregate --produces--> analytics/orders_daily
 
 Instead of a timer, this DAG is **triggered by the asset**: `schedule=[clean_orders]`
-means "run whenever clean/orders is updated" — the first time each day. If
-`orders-clean` runs more than once on the same calendar day, only the first
+means "run when clean/orders is updated" — once for each run date. If
+`orders-clean` runs more than once for the same date, only the first
 materialization triggers this pipeline; see
 docs/design/SPIKE_ASSET_TRIGGER_GRANULARITY.md for why, and
 `AssetAny([clean_orders])` below for the escape hatch when every run should
 recompute the consumer (e.g. an hourly producer). Scheduling options:
 
-    schedule=my_asset            run when that asset updates (AND-of-one, day-deduped)
-    schedule=[a, b]               run when BOTH a and b are ready (AND, day-deduped)
+    schedule=my_asset            run when that asset updates (AND-of-one, once per date)
+    schedule=[a, b]               run when BOTH a and b are ready (AND, once per date)
     schedule=[a & b]              explicit AND
-    schedule=[a | b]              run when EITHER updates (OR, no dedup)
-    schedule=AssetAny([my_asset]) single asset, but fires on EVERY update — no day dedup
+    schedule=[a | b]              run when EITHER updates (OR, one run per update)
+    schedule=AssetAny([my_asset]) single asset, but fires on EVERY update
 
 Run it locally (no AWS):  polyris-output --graph
 """

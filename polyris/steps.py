@@ -7,14 +7,24 @@ This module contains the base Step class and all Step subclasses:
   AthenaTask, ECSTask, EventBridgeTask, BedrockTask
 """
 
+import re
 from typing import List, Optional, Dict, Any, TYPE_CHECKING, Union, Set
 from dataclasses import dataclass, field
 
 from .context import get_current_dag
+from .wiring import Wired
 
 if TYPE_CHECKING:
     from .task import Task
     from .dag import DAG
+
+
+#: What Wait(timestamp_path=...) takes: the same place of the input as in JSONata, `$states.input.a[0]` for `$.a[0]`.
+_INPUT_PATH = re.compile(r"\$(\.[A-Za-z_]\w*|\[\d+\])+")
+
+#: The steps that run as rows of the run, as tasks do: they take dependencies, and tasks may depend on them.
+#: Every other step is direct: a branch of the pipeline's state machine, with nothing before or after it.
+WRAPPER_STEP_TYPES = frozenset({'lambda', 'glue', 'ecs', 'athena'})
 
 
 # ============================================
@@ -22,7 +32,7 @@ if TYPE_CHECKING:
 # ============================================
 
 @dataclass(eq=False)
-class Step:
+class Step(Wired):
     """
     Base class for all pipeline steps.
     Enables mixing Task, Wait, Pass, etc. in the same DAG.
@@ -31,7 +41,7 @@ class Step:
     step_type: str = "step"
     
     # Internal
-    # Runtime truth: TaskInstance >> Step appends Task objects here too.
+    # Runtime truth: task >> step appends Task objects here too.
     # init=False: write path is _add_dependency only; direct constructor kwarg
     # would populate the list without updating _dependency_set (silent desync).
     dependencies: List[Union['Step', 'Task']] = field(default_factory=list, init=False)
@@ -48,67 +58,6 @@ class Step:
         """Unique identifier for this node in the DAG graph."""
         return self.step_id
     
-    def __rshift__(self, other):
-        """step >> other (supports Step, Task, TaskInstance, TaskGroup)"""
-        # Import here to avoid circular imports
-        from .task import Task
-        from .task_group import TaskGroup
-        
-        if isinstance(other, TaskGroup):
-            # Step >> TaskGroup: connect step to all roots of the group
-            for root in other.roots:
-                root._add_dependency(self)
-            return other
-        elif isinstance(other, (Step, Task)):
-            other._add_dependency(self)
-            return other
-        elif hasattr(other, 'task') and hasattr(other.task, 'dependencies'):
-            # TaskInstance - access underlying Task
-            other.task._add_dependency(self)
-            return other
-        elif isinstance(other, list):
-            for t in other:
-                if isinstance(t, (Step, Task)):
-                    t._add_dependency(self)
-                elif hasattr(t, 'task'):
-                    t.task._add_dependency(self)
-            return other
-        return NotImplemented
-
-    def __lshift__(self, other):
-        """step << other.
-
-        Returns ``other`` (not ``self``) so that 3+-item chains like
-        ``step_c << step_b << step_a`` evaluate correctly: the result of
-        ``step_c << step_b`` must be ``step_b`` so the next ``<< step_a``
-        adds step_a as a dep of step_b, not step_c.  Returning ``self``
-        would silently connect every operand directly to step_c and drop
-        intermediate steps from the chain.
-        """
-        from .task import Task
-
-        if isinstance(other, (Step, Task)):
-            self._add_dependency(other)
-            return other
-        elif isinstance(other, list):
-            for t in other:
-                if isinstance(t, (Step, Task)):
-                    self._add_dependency(t)
-            return other
-        return NotImplemented
-
-    def __rrshift__(self, other):
-        """[step1, step2] >> step"""
-        from .task import Task
-
-        if isinstance(other, list):
-            for t in other:
-                if isinstance(t, (Step, Task)):
-                    self._add_dependency(t)
-            return self
-        return NotImplemented
-
-
 # ============================================
 # Wait Step - Delay before next step
 # ============================================
@@ -116,15 +65,13 @@ class Step:
 @dataclass(eq=False)
 class Wait(Step):
     """
-    Wait step - adds delay before continuing.
+    Wait step: a direct step, so nothing comes before or after it. For a delay before a task, give
+    the task ``wait_before``.
 
-    
     Example:
-        wait_20s = Wait(seconds=20)
-        wait_until_9am = Wait(timestamp="2024-01-01T09:00:00Z")
-        wait_dynamic = Wait(timestamp_path="$.scheduled_time")
-        
-        task_a >> wait_20s >> task_b
+        Wait(seconds=20)
+        Wait(timestamp="2027-01-01T09:00:00Z")
+        Wait(timestamp="{% $states.input.current_date & 'T09:00:00Z' %}")   # 09:00 of a daily run's day
     """
     step_id: str = ""
     step_type: str = "wait"
@@ -152,11 +99,19 @@ class Wait(Step):
                 "Wait(...) accepts exactly one of: seconds, timestamp, "
                 "timestamp_path — received more than one."
             )
+        if self.timestamp_path is not None and not _INPUT_PATH.fullmatch(self.timestamp_path):
+            raise ValueError(
+                f"Wait(timestamp_path=...) is a path of names and indexes in the run's input, such as "
+                f"'$.release.at' or '$.dates[0]'; got {self.timestamp_path!r}. For more, write "
+                f"timestamp='{{% ... %}}' with a JSONata expression."
+            )
         if not self.step_id:
             if self.seconds is not None:
                 self.step_id = f"Wait_{self.seconds}s"
-            elif self.timestamp is not None:
+            elif self.timestamp is not None and not self.timestamp.startswith("{%"):
                 self.step_id = f"Wait_until_{self.timestamp.replace(':', '-').replace('T', '_')}"
+            elif self.timestamp is not None:  # an expression makes no name
+                self.step_id = "Wait_until"
             else:
                 self.step_id = "Wait"
         
@@ -177,15 +132,13 @@ class Pass(Step):
 
     
     Example:
-        prepare = Pass(
+        Pass(
             step_id="prepare_params",
             output={
-                "s3_path": "{% 's3://bucket/' & $.current_date & '/' %}",
-                "table_name": "{% 'sales_' & $replace($.current_date, '-', '') %}"
+                "s3_path": "{% 's3://acme-lake/' & $states.input.current_date & '/' %}",
+                "table_name": "{% 'sales_' & $replace($states.input.current_date, '-', '') %}"
             }
         )
-        
-        prepare >> task_a
     """
     step_id: str = ""
     step_type: str = "pass"
@@ -275,8 +228,8 @@ class LambdaTask(Step):
     Example:
         validate = LambdaTask(
             step_id="validate_data",
-            function_arn="arn:aws:lambda:us-east-1:123:function:validate",
-            payload={"bucket": "{% $.bucket %}", "key": "{% $.key %}"}
+            function_arn="arn:aws:lambda:us-east-1:123456789012:function:validate",
+            payload={"bucket": "acme-lake", "table": "orders"}
         )
     """
     step_id: str = ""
@@ -342,7 +295,7 @@ class DynamoDBTask(Step):
             step_id="get_config",
             operation="get_item",
             table_name="config-table",
-            key={"pk": {"S": "{% $.config_key %}"}}
+            key={"pk": {"S": "orders"}}
         )
         
         # Put item
@@ -350,7 +303,7 @@ class DynamoDBTask(Step):
             step_id="save_result", 
             operation="put_item",
             table_name="results",
-            item={"pk": {"S": "{% $.id %}"}, "data": {"S": "{% $.result %}"}}
+            item={"pk": {"S": "{% $states.input.current_date %}"}, "state": {"S": "started"}}
         )
         
         # Query
@@ -359,7 +312,7 @@ class DynamoDBTask(Step):
             operation="query",
             table_name="items",
             key_condition="pk = :pk",
-            expression_values={":pk": {"S": "{% $.partition_key %}"}}
+            expression_attribute_values={":pk": {"S": "{% $states.input.current_date %}"}}
         )
     """
     step_id: str = ""
@@ -424,9 +377,9 @@ class SNSTask(Step):
     Example:
         notify = SNSTask(
             step_id="notify_team",
-            topic_arn="arn:aws:sns:us-east-1:123:alerts",
-            message="Pipeline {% $.pipeline_name %} completed!",
-            subject="Pipeline Alert"
+            topic_arn="arn:aws:sns:us-east-1:123456789012:alerts",
+            message="{% 'The orders pipeline started for ' & $states.input.current_date %}",
+            subject="Orders"
         )
     """
     step_id: str = ""
@@ -458,7 +411,7 @@ class SQSTask(Step):
         enqueue = SQSTask(
             step_id="enqueue_job",
             queue_url="https://sqs.us-east-1.amazonaws.com/123/my-queue",
-            message_body={"job_id": "{% $.job_id %}", "data": "{% $.data %}"}
+            message_body="{% $string({'date': $states.input.current_date}) %}"  # a string: any other value sends the run's input
         )
     """
     step_id: str = ""
@@ -491,7 +444,7 @@ class S3Task(Step):
             step_id="get_input",
             operation="get_object",
             bucket="my-bucket",
-            key="input/{% $.date %}/data.json"
+            key="{% 'input/' & $states.input.current_date & '/data.json' %}"
         )
         
         # Put object  
@@ -499,8 +452,8 @@ class S3Task(Step):
             step_id="save_output",
             operation="put_object",
             bucket="my-bucket",
-            key="output/{% $.date %}/result.json",
-            body="{% $string($.result) %}"
+            key="{% 'markers/' & $states.input.current_date & '/started.json' %}",
+            body="{% $string({'date': $states.input.current_date}) %}"
         )
     """
     step_id: str = ""
@@ -630,7 +583,9 @@ class AthenaTask(Step):
 @dataclass(eq=False)
 class ECSTask(Step):
     """
-    Run ECS/Fargate task.
+    Run ECS/Fargate task. It runs as a task, as ``@task.ecs_task`` does: ``overrides`` are its
+    ``container_overrides``, in Step Functions' PascalCase keys, and each container listed under
+    ``ContainerOverrides`` gets the ``POLYRIS_*`` variables (``POLYRIS_RUN_DATE`` is the run's date).
     
     Example:
         container_job = ECSTask(
@@ -638,12 +593,11 @@ class ECSTask(Step):
             cluster="my-cluster",
             task_definition="my-task",
             launch_type="FARGATE",
+            subnets=["subnet-0a1b2c3d4e5f"],
             overrides={
-                "containerOverrides": [{
-                    "name": "main",
-                    "environment": [
-                        {"name": "DATE", "value": "{% $.date %}"}
-                    ]
+                "ContainerOverrides": [{
+                    "Name": "main",
+                    "Environment": [{"Name": "MODE", "Value": "full"}]
                 }]
             }
         )
@@ -698,7 +652,7 @@ class EventBridgeTask(Step):
             event_bus="default",
             source="my.pipeline",
             detail_type="PipelineCompleted",
-            detail={"pipeline": "{% $.pipeline_name %}", "status": "success"}
+            detail="{% $string({'status': 'success'}) %}"  # a string: any other value sends the run's input
         )
     """
     step_id: str = ""
@@ -731,7 +685,7 @@ class BedrockTask(Step):
             step_id="analyze_text",
             model_id="anthropic.claude-3-sonnet",
             body={
-                "prompt": "Analyze this data: {% $.data %}",
+                "prompt": "{% 'Write a title for the sales report of ' & $states.input.current_date %}",
                 "max_tokens": 1000
             }
         )

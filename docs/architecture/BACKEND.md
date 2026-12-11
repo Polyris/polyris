@@ -1,10 +1,10 @@
-# Backend Implementation
+# Backend
 
 ## Overview
 
 The backend consists of:
 - **Step Function state machines** (5 total) — 2 orchestration + 3 test SFNs. Full inventory + purpose per SM: [../deployment/INFRASTRUCTURE.md#step-functions-state-machines-5](../deployment/INFRASTRUCTURE.md#step-functions-state-machines-5)
-- **Lambda functions** (8) — console API, reconcile (the dispatcher), asset fan-out, sweeper, run start, notify, plus 2 custom-resource Lambdas (UI bootstrap, bucket cleanup)
+- **Lambda functions** (8) — console API, reconcile (the dispatcher), asset fan-out, sweeper, run start, notify, plus 2 custom-resource Lambdas that exist only under a template parameter (UI bootstrap, bucket cleanup)
 - **DynamoDB tables** (8) — state, metadata, task specs, event history
 - **EventBridge Scheduler** — per-pipeline schedules (`AWS::Scheduler::Schedule`, one per scheduled DAG)
 
@@ -31,13 +31,17 @@ Start
   │
   ├─▶ Claim: deps_ready → running, under the row's generation (fenced)
   ├─▶ Read the upstream outputs its spec names (data passing)
-  ├─▶ Route by task_type: sfn, lambda, glue, ecs, athena, emr, batch, http, …
+  ├─▶ Route by task_type: sfn, lambda, glue, ecs, athena, emr, batch
   │     └─▶ retries within the task's own retries
   └─▶ Record the outcome: the status, the output (output#) and the asset facts
         in one transaction
 ```
 
 It answers no run: the dispatcher answers a run once every row is final (ADR #137 §4).
+
+### polyris-bulk-backfill
+
+Starts one pipeline execution per date of a range and counts how they end. No route of this console starts it.
 
 ### Asset facts and push consumers
 
@@ -70,7 +74,7 @@ Reads the `asset-events` stream, new facts only (ADR #130 §6.1).
 
 - Reconciles every task whose `wait_for` names the fact's asset
 - Starts every push consumer (`schedule=[asset]`) whose schedule the fact completes; the run name makes the start idempotent
-- A transient failure redelivers the record; any other failure becomes a console warning, so one bad record never blocks the stream
+- A push start that fails transiently becomes a `_retry_push_…` row, which the sweeper retries. The record is redelivered only when the asset's waiting tasks or consumers could not be read for a transient reason, the retry row could not be written, or the time budget ran out; any other failure becomes a console warning, so one bad record never blocks the stream
 
 ### 5. sweeper
 
@@ -81,14 +85,14 @@ An EventBridge schedule runs it every 5 minutes (ADR #130 §8, ADR #137 §7). On
 - After each check it moves the run row's due time on by the backoff (10, 20, then every 30 minutes) and clears `left_at`. A pass that fails moves it too, and warns once per run (`coordination`); a sweep in which most passes failed, and at least two, reports a failed step
 - A row whose wait the pass ended more than 5 minutes after it could have been decided had its hint lost: one `sweeper` warning per run and check, with the count and a few task names. A countdown that ended, and a row found while the run row carries `left_at`, are no lost hints
 - Rows whose run row is missing are stopped with the cause. A row a 1.2 run left in flight is skipped with a log line and leaves the attention index; it expires with its history
-- Retries the push starts that failed transiently (`retry#` rows), from 5 minutes up to every hour; gives up after 24 h with a `push` warning
+- Retries the push starts that failed transiently (`_retry_push_…` rows), from 5 minutes up to every hour; gives up after 24 h with a `push` warning
 - Hourly, replays the push branch for every fact of the last 48 h (a lost stream record); `_engine_health` keeps its progress
 - Ends with a self-check in `_engine_health`: the state of both streams and of their mappings (to asset-fanout and to the dispatcher), and when each mapping last changed and its last result. It also records the oldest overdue entry (a run row included), the number of runs whose check found lost hints, and the push retry backlog. It records the names the console's findings use too: its own function, asset-fanout, the dispatcher and their mappings, the asset-events and tasks tables, the region. `GET /api/health` judges it (`checks.coordination`, and `findings` for a verified caller), and the console's **System** pill shows the result
 - Last, on the time the steps leave, once a UTC day while the `_telemetry` row says `enable` and 24 hours after it first did, sends the telemetry ping (ADR #143): it counts the registry's pipelines, their spec versions' tasks and the run rows of the UTC day before, posts them to the receiver, and records the ping with the receiver's answer in `_telemetry`. Nothing it raises reaches the steps or the self-check. A failure shows in Settings → Telemetry alone, never as a failed step or a warning, and the next UTC day tries again
 
 ### 6. notify
 
-Reserved for alert delivery: `run_task` invokes it when a task fails or recovers, and no route of this console configures a channel for it.
+Invoked by `run_task` when a task waits for a decision or a later attempt succeeds, and by the console after an operator's action on a task. It logs the call and sends nothing: polyris sends no alert outside the console.
 
 ---
 
@@ -115,8 +119,9 @@ Task state tracking:
 
 **Canonical output store (data passing).** This table also holds each task's
 *output* under a stable, partition-scoped key `output#{pipeline}#{task}#{date}`
-(written by `Record_Success` on success; large payloads spill to S3 with
-a pointer). Downstream tasks read their upstreams' outputs from these keys
+(written by `Record_Success` on success; polyris moves no payload to S3: a task
+stores a large value in its own bucket and returns an `_s3_ref` pointer).
+Downstream tasks read their upstreams' outputs from these keys
 (`Read_Upstream_Outputs` → `Prepare_Task_Input` in the run_task helper) — this
 is how data flows between tasks, not in-process. The key is independent of the
 per-run `execution_name` rows, so a skipped task's prior output stays readable.
@@ -140,10 +145,14 @@ Task history:
 
 | Attribute | Type | Description |
 |-----------|------|-------------|
-| task_run_id | PK | Task execution ID |
-| event_time | SK | ISO timestamp |
-| event_type | S | TASK_STARTED, TASK_FINISHED, DEPS_READY, etc. |
-| details | M | Event details |
+| task_run_id | PK | The name of the task's `run_task` execution, so a restarted task has a timeline of its own |
+| event_time | SK | ISO timestamp with an order suffix (`…Z#10`), which sorts events of the same instant; the API cuts it off |
+| event_type | S | `DEPS_READY`, `DEPS_SKIPPED`, `DEPS_BLOCKED`, `TASK_STARTED`, `TASK_RETRY_STARTED`, `TASK_FINISHED`, `MANUAL_DECISION` |
+| execution_name | S | The task row's key (`execution-name-index`) |
+| parent_execution_id | S | The run's execution name |
+| ttl | N | Auto-delete timestamp: 90 days |
+
+The details are flat fields that depend on the event: `status`, `error_summary`, `reason`, `decision`, `operator`, `dependencies`, `attempt`, `retry_attempt` (`polyris/coordination/records.py`, and `run_task`'s `Emit_…` states).
 
 ### pipeline-registry
 
@@ -200,11 +209,64 @@ Asset→DAG subscription mapping (PUSH model triggers):
 | pipeline_name | SK | Consumer pipeline |
 | sfn_arn | S | Consumer SFN ARN |
 | operator | S | "OR" or "AND" |
-| required_assets | L | All assets needed (AND logic) |
-| ttl | N | Auto-delete timestamp |
+| assets | S | JSON: every asset the consumer's schedule names |
+| registered_at | S | The last registration |
+| subscribed_at | S | The first registration, written once: the consumer reacts only to facts recorded after it |
 
 ---
 
 ### api-tokens
 
 Read by the console's sign-in check when a request carries a `plrs_` token (`token_id`, with `hash-index` and `owner-index`); no route of this console creates one.
+
+### Stored outputs and inputs
+
+Two rows per task and run date, shared by every run of that date, both in `pipeline-tokens`. For a user: [DATA_PASSING.md](../features/DATA_PASSING.md).
+
+#### `output#{pipeline}#{task}#{date}` — canonical output row
+
+| Field | Type | Purpose |
+|-------|------|---------|
+| `execution_name` | S (PK) | `output#{pipeline}#{task}#{date}` |
+| `task_name` | S | task_id |
+| `status` | S | `success`, written with the output |
+| `result` | S (JSON) | the task's output: a Lambda's return, a state machine's output, another service's response, or the `xcom.push()` value; a string that is not JSON text is stored as a JSON string (`"ok"`) |
+| `updated_at` | S (ISO) | last write |
+| `run_id` | S | the `run_task` execution of the latest success |
+| `ttl` | N | a year from the latest write; every write renews it |
+| `_pushed_by_task` | BOOL | present when `xcom.push()` wrote `result` |
+| `pushed_at` | S (ISO) | when `xcom.push()` ran |
+| `pushed_run_id` | S | the `run_task` execution whose task pushed |
+| `push_count` | N (ADD) | number of push calls (debug) |
+| `_manually_resolved` | BOOL | present when the console wrote a manual-resolution marker |
+| `_resolution` | S | `mark_success` \| `skip` \| `fail` \| `stop` |
+| `_reason` | S | operator's free-text reason |
+| `_operator` | S | operator email (or `"unknown"` if auth disabled / legacy) |
+| `_pipeline_execution` | S | source pipeline_execution the marker was written from |
+
+`run_task` writes `result` in the same transaction as the task's success. A success whose task pushed keeps the pushed value; one that did not push removes the push fields. `pushed_run_id` keeps a push of an earlier run of the date from counting as this run's.
+
+#### `input#{pipeline}#{task}#{date}` — Console preview row
+
+| Field | Type | Purpose |
+|-------|------|---------|
+| `execution_name` | S (PK) | `input#{pipeline}#{task}#{date}` |
+| `task_name` | S | task_id |
+| `pipeline_name` | S | pipeline identifier |
+| `task_date` | S | task run date (**not** `date` — see GSI note) |
+| `task_input` | S (JSON) | the `{upstream, variables}` the task's work was given |
+| `run_id` | S | the `run_task` execution that wrote it |
+| `updated_at` | S (ISO) | last write |
+| `ttl` | N | 90 days from the latest write |
+
+**Note on `task_date`:** deliberately mismatched from the `date-pipeline-index`
+GSI's key attribute (`date`) so `input#` rows don't populate that GSI. `is_internal_record()` filters `input#*` by its prefix too.
+
+---
+
+## Debugging the engine
+
+Symptoms a user meets are in [TROUBLESHOOTING.md](../operations/TROUBLESHOOTING.md). Two that need a look inside:
+
+- **A task stays `deps_ready` and never runs.** Read the `run_task` execution that the row's `task_run_id` names, and the row's `start_failed_first` and `start_failures`; the bell shows the cause of a refused start.
+- **A `wait_for` task is not woken although the data was recorded.** Check that `dep-subscriptions` holds an `asset:{name}` pointer for the task, then read the logs of `polyris-asset-fanout` and `polyris-reconcile`.

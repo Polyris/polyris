@@ -236,26 +236,22 @@ def test_namespace_stage_length_guardrail_skipped_on_destroy(mocker):
     assert exc.value.code == 2  # reached boto, not the IAM guard
 
 
-@pytest.mark.parametrize("dag_id,code", [("d" * 37, 1), ("d" * 36, 2)])
-def test_schedule_name_dag_id_length_guardrail(mocker, dag_id, code):
-    """deploy_pipeline exits when the schedule's name would exceed EventBridge Scheduler's 64 chars.
+def _pipeline(dag_id, schedule):
+    """A pipeline of one task with ``schedule``."""
+    from polyris import DAG, task
 
-    Schedule: {namespace}-{stage}-polyris-{dag_id}-schedule
-    = len(ns)+1+len(stage)+9+len(dag_id)+9 must be ≤ 64
-    → len(ns)+len(stage)+len(dag_id) ≤ 45.
+    with DAG(dag_id, schedule=schedule) as dag:
+        @task.sfn(arn="arn:aws:states:us-east-1:000000000000:stateMachine:x")
+        def t():
+            pass
+        t()
+    return dag
 
-    With ns=5, stage=4 (total 9), dag_id may have 36 chars and not 37. Since 1.4 the pipeline
-    creates no scheduler role, whose name was the limit before (ADR #142 §4).
-    Guard only fires for time-triggered DAGs (dag.schedule truthy, not asset-triggered).
-    """
-    # A project with config.py: its own naming applies, so the guard runs
-    # before any AWS call (without config.py the platform's naming is
-    # adopted first — see test_deploy_platform_discovery.py).
+
+def _deploy_to_the_guards(mocker, dag):
+    """deploy_pipeline(dag) under a project config.py (its own naming applies, so the guards run before any AWS
+    call); boto3.Session exits with 2, so an exit with 2 says the guards let the deploy through."""
     mocker.patch("polyris.config._find_project_config", return_value="config.py")
-    dag = mocker.MagicMock()
-    dag.dag_id = dag_id
-    dag.schedule = "@daily"       # time-triggered → it has a schedule
-    dag.is_asset_triggered = False
     mocker.patch(
         "polyris.validation.validate_asl_from_dag",
         return_value=(True, [], []),
@@ -272,57 +268,82 @@ def test_schedule_name_dag_id_length_guardrail(mocker, dag_id, code):
 
     with pytest.raises(SystemExit) as exc:
         deploy.deploy_pipeline(dag)  # deploy path: guards are active
+    return exc.value.code
 
-    assert exc.value.code == code
+
+@pytest.mark.parametrize("dag_id,code", [("d" * 37, 1), ("d" * 36, 2)])
+def test_schedule_name_dag_id_length_guardrail(mocker, dag_id, code):
+    """deploy_pipeline exits when the schedule's name would exceed EventBridge Scheduler's 64 chars.
+
+    Schedule: {namespace}-{stage}-polyris-{dag_id}-schedule
+    = len(ns)+1+len(stage)+9+len(dag_id)+9 must be ≤ 64
+    → len(ns)+len(stage)+len(dag_id) ≤ 45.
+
+    With ns=5, stage=4 (total 9), dag_id may have 36 chars and not 37. Since 1.4 the pipeline
+    creates no scheduler role, whose name was the limit before (ADR #142 §4).
+    Guard only fires for a pipeline with a schedule expression (dag.schedule_expression).
+    """
+    assert _deploy_to_the_guards(mocker, _pipeline(dag_id, "@daily")) == code
 
 
-def test_schedule_name_guard_skipped_for_unscheduled_dag(mocker):
-    """Guard 2 must NOT fire for unscheduled DAGs (they have no schedule)."""
-    dag = mocker.MagicMock()
-    dag.dag_id = "d" * 37  # would fail if the guard fired
-    dag.schedule = None           # no schedule
-    dag.is_asset_triggered = False
-    mocker.patch(
-        "polyris.validation.validate_asl_from_dag",
-        return_value=(True, [], []),
-    )
-    cfg = mocker.patch("polyris.deploy.polyris_config")
-    cfg.stage = "prod"
-    cfg.for_stage.return_value = _stage_cfg(
-        mocker,
-        namespace="my-ns",
-        stack_name="some-stack",
-    )
+@pytest.mark.parametrize("schedule", [None, "@once", "asset"], ids=["manual", "once", "asset"])
+def test_schedule_name_guard_skipped_for_a_pipeline_without_a_schedule(mocker, schedule):
+    """Guard 2 must NOT fire for a pipeline without a schedule: manual, @once or asset-triggered (they have no
+    EventBridge schedule; the review of the code defects for @once)."""
+    from polyris import Asset
+
+    dag = _pipeline("d" * 37, Asset("ns/orders") if schedule == "asset" else schedule)  # 37 fails if the guard fired
+    assert _deploy_to_the_guards(mocker, dag) == 2  # reached boto, not the schedule-name guard
+
+
+@pytest.mark.parametrize("command", [deploy.main, deploy.main_destroy])
+@pytest.mark.parametrize("bulk", [False, True], ids=["one file", "--all"])
+@pytest.mark.parametrize("role", ["'same'", "'analytics'", "config.roles['analytics']"])
+def test_an_unknown_stage_is_named_before_any_pipeline_file_runs(
+        tmp_path, monkeypatch, mocker, capsys, command, bulk, role):
+    """``--stage prd`` ended in a ValueError's traceback. Where a task has a role, the role was blamed
+    instead, since an unknown stage has no roles: by the validation, or while the file loaded."""
+    (tmp_path / "config.py").write_text(
+        'ENVIRONMENTS = {"dev": {"namespace": "acme"}, "prod": {"namespace": "acme", '
+        '"roles": {"analytics": "arn:aws:iam::123456789012:role/polyris-tasks/analytics"}}}\n')
+    folder = tmp_path / "orders" if bulk else tmp_path
+    folder.mkdir(exist_ok=True)
+    (folder / "dag.py").write_text(
+        "from pathlib import Path\n"
+        "from polyris import DAG, task\n"
+        "from polyris.config import config\n"
+        f"Path({str(tmp_path / 'ran')!r}).touch()\n"
+        "with DAG('orders', schedule=None) as dag:\n"
+        f"    @task.lambda_function(function_name='x', role={role})\n"
+        "    def load(): pass\n"
+        "    load()\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("POLYRIS_STAGE", "x")  # the command sets it: put back after the test
     boto = mocker.patch("polyris.deploy.boto3")
-    boto.Session.side_effect = SystemExit(2)  # guard passed → boto reached → arranged exit
+    monkeypatch.setattr("sys.argv", ["polyris-deploy", "--stage", "prd", *(["--all"] if bulk else [])])
+    deploy.polyris_config.reset()
+    try:
+        with pytest.raises(SystemExit) as exit_:
+            command()
+    finally:
+        deploy.polyris_config.reset()
+    assert exit_.value.code == 1
+    assert capsys.readouterr().out.strip() == (
+        "❌ Unknown stage 'prd'. Configured stages: ['dev', 'prod']. Check --stage or DEFAULT_STAGE in config.py.")
+    assert not (tmp_path / "ran").exists()
+    boto.Session.assert_not_called()
 
-    with pytest.raises(SystemExit) as exc:
-        deploy.deploy_pipeline(dag)
 
-    assert exc.value.code == 2  # reached boto, not the schedule-name guard
-
-
-def test_schedule_name_guard_skipped_for_asset_triggered_dag(mocker):
-    """Guard 2 must NOT fire for asset-triggered DAGs (they have no EventBridge schedule)."""
-    dag = mocker.MagicMock()
-    dag.dag_id = "d" * 37  # would fail if the guard fired
-    dag.schedule = [object()]      # asset schedule object — truthy, but is_asset_triggered=True
-    dag.is_asset_triggered = True  # asset-triggered → no schedule
-    mocker.patch(
-        "polyris.validation.validate_asl_from_dag",
-        return_value=(True, [], []),
-    )
-    cfg = mocker.patch("polyris.deploy.polyris_config")
-    cfg.stage = "prod"
-    cfg.for_stage.return_value = _stage_cfg(
-        mocker,
-        namespace="my-ns",
-        stack_name="some-stack",
-    )
-    boto = mocker.patch("polyris.deploy.boto3")
-    boto.Session.side_effect = SystemExit(2)  # guard passed → boto reached → arranged exit
-
-    with pytest.raises(SystemExit) as exc:
-        deploy.deploy_pipeline(dag)
-
-    assert exc.value.code == 2  # reached boto, not the schedule-name guard
+def test_a_known_stage_still_reaches_the_pipeline_file(tmp_path, monkeypatch, mocker):
+    (tmp_path / "config.py").write_text('ENVIRONMENTS = {"dev": {"namespace": "acme"}}\n')
+    (tmp_path / "dag.py").write_text("from polyris import DAG\nwith DAG('orders', schedule=None) as dag:\n    pass\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("POLYRIS_STAGE", "x")
+    deployed = mocker.patch("polyris.deploy.deploy_pipeline")
+    monkeypatch.setattr("sys.argv", ["polyris-deploy", "--stage", "dev"])
+    deploy.polyris_config.reset()
+    try:
+        deploy.main()
+    finally:
+        deploy.polyris_config.reset()
+    assert deployed.call_args.kwargs["stage"] == "dev"

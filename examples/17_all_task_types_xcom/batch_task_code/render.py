@@ -5,7 +5,7 @@ Batch JobDefinition ``polyris-test-xcom-all-render``. Dockerfile is identical
 to the ECS one — Batch also runs Docker containers under Fargate::
 
     FROM python:3.12-slim
-    RUN pip install polyris==1.0.0
+    RUN pip install "polyris @ git+https://github.com/Polyris/polyris@v1.4.1"
     COPY render.py /app/render.py
     CMD ["python", "/app/render.py"]
 

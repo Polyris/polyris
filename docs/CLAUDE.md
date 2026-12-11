@@ -12,17 +12,19 @@ Two violations that sneak in most often:
 
 ## polyris.io publishes these docs
 
-polyris.io/docs is built from `docs/` at the latest release tag: the website checks for a new release every hour. A change that breaks one of these rules stops the website's build, and that release's docs never reach the site.
+polyris.io/docs is built from `docs/` at the latest release tag: the website checks for a new release every hour. When that build fails, the release's docs never reach the site, so the CI job *Docs site build* builds the website with the docs of every pull request. What its rules ask of a writer:
 
-- **`docs/README.md` is the index the site reads.** Each `## Section` with a table is a sidebar group, in order, and each table row is a page: the first link in the first column is the page, the second column is the description the site shows on its cards. Only table rows count: a link in prose adds no page. The Contributing section stays on GitHub only.
-- **Every page has one `# Title`:** its name on the site. The site drops a `## Contents` section and builds its own.
+- **`docs/README.md` is the index the site reads.** Each `## Section` with a table is a sidebar group, in order, and each table row is a page, listed once. The first link in the first column is the page, and the second column is the description the site shows on its cards. Only table rows that link to a file count: a link in prose, to a folder or to another site adds no page. The section named Contributing stays on GitHub only. `GLOSSARY.md` is a page too, so the rules hold for it.
+- **Every page has one `# Title`:** its name on the site. The site builds its own table of contents, and drops a `## Contents` list only where it is the page's first section.
+- **Markdown only.** The site takes away HTML tags without a word, often with the text in them, and shows a GitHub alert (`> [!NOTE]`) as plain text. A code fence may name no language. One that it names must be known to the site's highlighter and in lower case, as `bash`, `python`, `json`, `yaml`, `http` and `text` are: `Python`, `env` and `cron` fail the build.
 - **Every `.md` under `docs/` is in the index, or internal.** Internal Markdown lives only in `docs/design/`, `docs/decisions/`, `docs/CLAUDE.md` and `docs/reference/STATE.md`. Anything else fails the website build; `tests/docs/test_docs_index.py` fails on it first, in the pull request. A file git ignores and that was never added, such as the notes `/shape` writes in `docs/work/`, never reaches the site, and the test does not read it.
-- **The site's URLs are `/docs/<section>/<file-name>/`**, each lowercased, every run of characters other than letters and digits turned into a hyphen: `## How-to guides` and `configure-retries.md` make `/docs/how-to-guides/configure-retries/`. Renaming a section or a file breaks its URL, and the website's build stops when a page its own header or landing page links to is gone. Two pages of one section cannot share a file name.
-- **Relative links and `#anchors` must resolve at the tag.** In the index and every page it publishes, a link or image to a missing file, an anchor to a heading the page lacks, an absolute link (`/docs/...`) or one that leaves the repository fails the website build. A link to a file that is not a page leads to GitHub at the same tag.
+- **The site's URLs are `/docs/<section>/<file-name>/`**, each lowercased, every run of characters other than letters and digits turned into a hyphen: `## How-to guides` and `configure-retries.md` make `/docs/how-to-guides/configure-retries/`. Renaming a section or a file breaks its URL. Two pages of one section cannot share a file name, whatever its case, and no page is named `index.md`, which would take the section's own URL.
+- **The website itself links to four pages** (`src/config/site.ts` there): QUICKSTART, ARCHITECTURE, DSL and UI. Its build fails when one of them is gone, and it builds from the last release, so a new name works on neither side first. To rename one of them or its section, point the website's link at `/docs/`, rename here, release, and then point it at the new page.
+- **Relative links and `#anchors` must resolve at the tag**, in the index and in every page it publishes. The build fails on a link or image to a missing file, on an absolute link (`/docs/...`) and on one that leaves the repository. It also fails on an anchor to a heading that the page lacks. A page's own title and its `## Contents` are such headings: the site takes them away. A link to a file that is not a page leads to GitHub at the same tag.
 
 One rule the build does not check: a published page names another tool only to map its concepts for a reader moving from it, as the *Coming from Airflow* note in `features/DSL.md` does. Comparisons, such as what costs less or what another tool lacks, live in the root README only.
 
-Check before a pull request, with the website repository checked out next to this one: `cd ../Polyris.github.io && POLYRIS_DOCS_DIR=../polyris npm run docs:prepare`. It prints `docs: N pages ...`, or the problems.
+Check before a pull request, with the website repository checked out next to this one: `cd ../Polyris.github.io && npm ci && POLYRIS_DOCS_DIR=../polyris npm run build`. `npm run docs:prepare` with the same variable is quicker and finds most problems, but it renders no page. The errors name the website's release tag and a generated path (`content/docs/...`); they mean your checkout.
 
 ## Writing tenets (root Principle #25) — Clear, Concise, Structured
 
@@ -34,7 +36,7 @@ Check before a pull request, with the website repository checked out next to thi
 
 | Category | Purpose | This repo lives in |
 |---|---|---|
-| Tutorial | Learning-oriented, zero context assumed | `README.md#try-it-now` |
+| Tutorial | Learning-oriented, zero context assumed | `docs/getting-started/TRY_LOCALLY.md`, `docs/getting-started/FIRST_PIPELINE.md` |
 | How-to | Goal-oriented, "how do I do X" | `docs/getting-started/QUICKSTART.md`, `docs/deployment/*` |
 | Reference | Lookup, technical spec | `docs/features/DSL.md`, `docs/features/DATA_PASSING.md`, `docs/reference/*` |
 | Explanation | Understanding-oriented, "why this design" | `docs/architecture/*`; for contributors, the ADRs in `docs/decisions/` |
@@ -48,7 +50,7 @@ A docstring and `docs/features/DSL.md` both serve Reference — different placem
 
 ## Structure of a doc
 
-1. **Title** — one H1, matches the filename.
+1. **Title** — one H1, the page's name on the site.
 2. **Overview** (2–4 sentences) — why this doc exists, who it's for, what they'll be able to do.
 3. **Body** — organized by concept, simple case first, edge cases last.
 4. **Examples** — runnable, realistic. Not `foo`/`bar`.
@@ -143,6 +145,7 @@ Everything under `docs/`, plus: `README.md`, `CHANGELOG.md`, docstrings on publi
 - **"The docstring mentions a parameter only paid uses."** No. OSS docstring describes what OSS users can do.
 - **"I'll write a stub `docs/features/Z.md` that says 'planned'."** No. A stub is an advertisement.
 - **"I'll leave `foo`/`bar` in the example."** No. The reader copies verbatim, gets an error, loses faith.
+- **"The audit says 3 high, 0 critical, so I'll write that."** No. A count that a tool printed is wrong by the next advisory: `SECURITY.md` said 0 critical while `npm audit` listed two. Say what the findings mean for the reader, and leave the count out.
 - **"I'll use 'workflow' here and 'pipeline' there."** No. Two words = two concepts to the reader.
 - **"The console renders it, so I'll document it."** Check where it comes from first. A view, tab or button that the free UI reaches through `@/ee-active.generated` (`paidSurface`) is not in this build: describe only what `ui/src` outside `src/ee` renders, and only the routes `console_api/main.py` registers. The docs audit after 1.3 removed several such descriptions.
 

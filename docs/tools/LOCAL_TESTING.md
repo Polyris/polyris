@@ -1,8 +1,10 @@
-# Local Testing
+# Test a pipeline locally
 
 Check and simulate a pipeline on your machine, without AWS: `polyris-local` from the shell, `polyris.local` from your tests.
 
 ## Quick start
+
+No pipeline yet? [Try polyris without AWS](../getting-started/TRY_LOCALLY.md) creates one.
 
 ```bash
 cd my-pipeline/
@@ -29,16 +31,18 @@ polyris-local --dry-run --asl   # also print generated Step Functions JSON
 
 ### Validate
 
-Checks for placeholder ARNs, cycle detection, trigger rule errors, and ASL structural validity.
-Exits 0 if valid, 1 if not — suitable for CI.
+Checks for placeholder ARNs, tasks that depend on each other in a circle, trigger rule errors, and ASL structural validity.
+Exits 0 if valid, 1 if not.
 
 ```bash
 polyris-local --validate
 ```
 
+In CI, use [`polyris-validate --all`](../reference/CLI.md#polyris-validate): it checks the pipelines of every folder in the current one, and checks them against each other, while `polyris-local` reads one file and its last `DAG`.
+
 ### Mock execution
 
-Runs the pipeline's tasks in dependency order, each by calling its decorated Python function, and applies the trigger rules (`all_success`, `all_done`, …). No AWS service is called. Exits 0 if every task succeeds.
+Runs the pipeline's tasks in dependency order, each by calling its decorated Python function, and applies the trigger rules (`all_success`, `all_done`, …). A `GlueTask`, `LambdaTask`, `AthenaTask` or `ECSTask` step has no function to call, so it succeeds whenever it runs. No AWS service is called. Exits 1 if a task fails, else 0: a task its trigger rule skips is no failure.
 
 ```bash
 polyris-local --mock
@@ -51,7 +55,7 @@ polyris-local --mock
 The same functions, for your tests. Install polyris into your test environment (the CLI's own environment is separate):
 
 ```bash
-pip install "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.3.0.tar.gz"
+pip install "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.1.tar.gz"
 ```
 
 Then, from the pipeline folder:
@@ -67,7 +71,7 @@ result = dry_run(dag, show_asl=False, show_mermaid=True)
 # returns the same dict as validate()
 
 result = run(dag, mock=True)
-result = run(dag, mock=True, task_mocks={'extract': {'records': 100}})
+result = run(dag, mock=True, task_mocks={'extract': {'records': 100}})   # by the id of a task or a step
 ```
 
 ### `ExecutionResult`
@@ -88,6 +92,8 @@ for t in result.task_results:
 ---
 
 ## Testing pattern
+
+The tests run with pytest, which polyris does not install: `pip install pytest`.
 
 ```python
 # test_my_pipeline.py, next to dag.py

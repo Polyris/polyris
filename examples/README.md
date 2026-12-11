@@ -22,7 +22,7 @@ The first few are minimal intros; each of the rest covers one part of the DSL (t
 | [`14_assets_and_or`](14_assets_and_or/dag.py) | AND vs OR trigger logic with two independent assets *(experimental)* |
 | [`15_assets_every_event`](15_assets_every_event/dag.py) | `AssetAny([x])` for one asset — trigger on every event, no day dedup *(experimental)* |
 | [`16_xcom_showcase`](16_xcom_showcase/dag.py) | Every XCom path in one pipeline — `xcom.get()`, `xcom.push()`, primitive return values, typed errors, the console's per-upstream input cards |
-| [`17_all_task_types_xcom`](17_all_task_types_xcom/dag.py) | End-to-end XCom smoke — every task type (Lambda, Glue Spark, Glue pythonshell, Athena, ECS, Batch, SFN) reads upstream and writes output |
+| [`17_all_task_types_xcom`](17_all_task_types_xcom/dag.py) | End-to-end XCom smoke — every task type (Lambda, Glue Spark, Athena, ECS, Batch, SFN) reads upstream and writes output |
 
 ## Run one locally
 

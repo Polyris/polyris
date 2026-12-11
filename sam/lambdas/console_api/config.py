@@ -212,3 +212,6 @@ RESULTS_BUCKET = os.environ.get('RESULTS_BUCKET', '')
 
 # Step Functions
 BULK_BACKFILL_ARN = os.environ.get('BULK_BACKFILL_ARN', '')
+# The platform's run_task state machine (ADR #137 §1): a task's action stops only an execution of it. Unset, the
+# console stops none.
+RUN_TASK_ARN = os.environ.get('RUN_TASK_ARN', '')

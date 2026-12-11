@@ -8,18 +8,25 @@ PLAN §2.6, Mark Successful, a restart, the push AND rule and two consumers with
 one task id. For tasks (ADR #137 §3–§5, ADR #138): a chain, a final failure and
 the rules it decides, retries and the decision that follows, a Stop of a running
 task and a Restart with dependants, a Pause and a Resume of a run, a Stop of a
-run, and a countdown. The upgrade rehearsal, schedules, the task types and fault
-injection are manual checks.
+run, and a countdown. And a run that a schedule starts, whose direct step reads
+its date (ADR #133). The upgrade rehearsal, the task types and fault injection
+are manual checks.
 
     POLYRIS_API_URL=https://... POLYRIS_ID_TOKEN=plrs_... pytest tests/e2e/test_coordination_smoke.py -v
+
+The schedule's scenario also takes AWS credentials and a region from the environment
+(AWS_PROFILE, AWS_REGION) and runs only with POLYRIS_SMOKE_AWS set: run_coordination_smoke.py
+sets all three.
 
 The run takes about 25 minutes.
 """
 
+import os
 import random
+import secrets
 import time
-from datetime import date, datetime, timedelta
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 import pytest
 
@@ -85,6 +92,12 @@ class Console:
         response = self.api.post(f"/api/execution-{action}", body={"reason": "smoke"}, params=params)
         assert response["status"] in (200, 202), f"{action} of {run}: {response}"
 
+    def state_machine(self, pipeline: str) -> str:
+        """The name of the state machine that `pipeline` is deployed as."""
+        response = self.api.get("/api/pipelines")
+        assert response["status"] == 200, response
+        return next(str(p["arn"]).rsplit(":", 1)[1] for p in response["body"]["pipelines"] if p["name"] == pipeline)
+
     def run_status(self, pipeline: str, day: str) -> List[str]:
         return [str(r.get("status")) for r in self.runs(pipeline, day)]
 
@@ -119,6 +132,41 @@ def stays(check: Callable[[], Any], what: str, seconds: float = SETTLE_SECONDS) 
 @pytest.fixture
 def console(api: Any) -> Console:
     return Console(api)
+
+
+#: Set by run_coordination_smoke.py, which passes on its AWS profile and region: the scenarios that call AWS
+#: themselves need them, and are skipped without.
+WITH_AWS = bool(os.environ.get("POLYRIS_SMOKE_AWS"))
+
+
+@pytest.fixture
+def fire_schedule(console: Console) -> Iterator[Callable[[str], datetime]]:
+    """Make EventBridge Scheduler fire a pipeline's schedule within a minute or two; returns the time it fires for.
+
+    A schedule that fires once, with the target of the deployed one: its role, and its input with the placeholder
+    that only the service fills in. It deletes itself once it has fired; the fixture deletes it if it has not.
+    """
+    if not WITH_AWS:
+        pytest.skip("needs AWS credentials: run it with run_coordination_smoke.py")
+    import boto3
+
+    scheduler = boto3.client("scheduler")
+    made: List[str] = []
+
+    def fire(pipeline: str) -> datetime:
+        target = scheduler.get_schedule(Name=f"{console.state_machine(pipeline)}-schedule")["Target"]
+        fires = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(minutes=1)
+        made.append(f"polyris-smoke-{secrets.token_hex(6)}")
+        scheduler.create_schedule(Name=made[-1], ScheduleExpression=f"at({fires:%Y-%m-%dT%H:%M:%S})", Target=target,
+                                  FlexibleTimeWindow={"Mode": "OFF"}, ActionAfterCompletion="DELETE")
+        return fires
+
+    yield fire
+    for name in made:
+        try:
+            scheduler.delete_schedule(Name=name)
+        except scheduler.exceptions.ResourceNotFoundException:
+            pass  # it fired, and deleted itself
 
 
 # ── wait_for (PLAN §2.6) ──────────────────────────────────────────────────
@@ -321,3 +369,32 @@ def test_a_countdown_holds_its_task_for_its_wait_before(console):
     started = datetime.fromisoformat(str(row["started_at"]).replace("Z", "+00:00"))
     ran = datetime.fromisoformat(str(row["running_at"]).replace("Z", "+00:00"))
     assert ran - started >= timedelta(seconds=30), row
+
+
+# ── A schedule ────────────────────────────────────────────────────────────
+
+
+def test_a_direct_step_reads_the_date_of_a_run_that_a_schedule_starts(console, fire_schedule):
+    """The console sends a run its date; a schedule sends only the time it fires for. A direct step found no date
+    then, and no test noticed: each of them started the run with one."""
+    pipeline = "smoke-scheduled-step"
+    today = datetime.now(timezone.utc).date()
+    earlier = {run["pipeline_execution"] for day in (today, today + timedelta(days=1))
+               for run in console.runs(pipeline, day.isoformat())}
+    day = fire_schedule(pipeline).date().isoformat()
+
+    def ended() -> Optional[Dict[str, Any]]:
+        """The run of this schedule once it is over: listed under the day the schedule fired for."""
+        return next((run for run in console.runs(pipeline, day)
+                     if run["pipeline_execution"] not in earlier and run["status"] != "running"), None)
+
+    run = eventually(ended, f"a run that the schedule started for {day} to end")
+    assert (run["status"], run["failed_step"], run["triggered_by"]) == ("success", None, "schedule"), run
+    # The step has no Catch: its failure ends the execution, and the rows that Start_Run wrote may still end well
+    import boto3
+
+    arn = next(str(p["arn"]) for p in console.api.get("/api/pipelines")["body"]["pipelines"] if p["name"] == pipeline)
+    execution = f"{arn.replace(':stateMachine:', ':execution:')}:{run['pipeline_execution']}"
+    described = eventually(lambda: (lambda d: d if d["status"] != "RUNNING" else None)(
+        boto3.client("stepfunctions").describe_execution(executionArn=execution)), "the execution to end")
+    assert described["status"] == "SUCCEEDED", (described.get("error"), described.get("cause"))

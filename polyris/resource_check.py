@@ -598,7 +598,7 @@ def _numeric_str(v: Any) -> bool:
     some AWS API responses may return numeric fields as floats.
     Rejects NaN and Inf — `float("nan")` passes `float()` but `int(float("nan"))` raises.
     Rejects booleans explicitly — `isinstance(True, int) is True` in Python, so a
-    user-set `container_overrides={"cpu": True}` would otherwise be coerced to `1`
+    user-set `container_overrides={"Cpu": True}` would otherwise be coerced to `1`
     and produce a confusing `differs: declared=True, actual=1024` line.
     """
     if isinstance(v, bool):
@@ -730,6 +730,12 @@ def _check_glue_override(task: Any, job: Dict[str, Any]) -> Optional[OverrideRep
     )
 
 
+#: A size an ECS override may declare: Step Functions' key in the overrides, and the task definition's (and the
+#: report's) name for it. The overrides take Step Functions' PascalCase keys, which polyris-validate holds them to;
+#: describe_task_definition answers in ECS's camelCase.
+_ECS_SIZES = (("Cpu", "cpu"), ("Memory", "memory"))
+
+
 def _check_ecs_override(task: Any, task_def: Dict[str, Any]) -> Optional[OverrideReport]:
     declared_overrides = task.container_overrides
     if not declared_overrides:
@@ -739,22 +745,22 @@ def _check_ecs_override(task: Any, task_def: Dict[str, Any]) -> Optional[Overrid
     matching: List[str] = []
     scope_notes: List[str] = []
 
-    # Task-level cpu/memory sit at the top level of container_overrides (not inside
-    # containerOverrides[*]). Both sides use CPU units (256/512/1024/…) and memory in
+    # Task-level Cpu/Memory sit at the top level of container_overrides (not inside
+    # ContainerOverrides[*]). Both sides use CPU units (256/512/1024/…) and memory in
     # MiB — same int normalization as container-level size fields.
-    for size_key in ("cpu", "memory"):
-        if size_key in declared_overrides:
+    for declared_key, size_key in _ECS_SIZES:
+        if declared_key in declared_overrides:
             base_val = task_def.get(size_key)
             if base_val is None:
                 # EC2 launch type without task-level resource limits — no baseline.
                 scope_notes.append(
                     f"task.{size_key} — EC2 task definition has no task-level {size_key} limit (not compared)"
                 )
-            elif _numeric_str(declared_overrides[size_key]) and _numeric_str(base_val):
+            elif _numeric_str(declared_overrides[declared_key]) and _numeric_str(base_val):
                 d_val = (
-                    int(float(declared_overrides[size_key]))
-                    if isinstance(declared_overrides[size_key], str)
-                    else declared_overrides[size_key]
+                    int(float(declared_overrides[declared_key]))
+                    if isinstance(declared_overrides[declared_key], str)
+                    else declared_overrides[declared_key]
                 )
                 a_val = int(float(base_val)) if isinstance(base_val, str) else base_val
                 if d_val != a_val:
@@ -771,8 +777,8 @@ def _check_ecs_override(task: Any, task_def: Dict[str, Any]) -> Optional[Overrid
         if name and name not in containers_by_name:
             containers_by_name[name] = c
 
-    for co in declared_overrides.get("containerOverrides") or []:
-        cname = co.get("name", "")
+    for co in declared_overrides.get("ContainerOverrides") or []:
+        cname = co.get("Name", "")
         if not cname:
             continue  # entry without a container name cannot be matched against task def
         base = containers_by_name.get(cname)
@@ -781,22 +787,22 @@ def _check_ecs_override(task: Any, task_def: Dict[str, Any]) -> Optional[Overrid
             # a baseline; skip rather than compare against empty defaults.
             continue
 
-        if "command" in co:
+        if "Command" in co:
             base_cmd = base.get("command", [])
-            if co["command"] != base_cmd:
-                differs.append(ParamConflict("command", co["command"], base_cmd))
+            if co["Command"] != base_cmd:
+                differs.append(ParamConflict("command", co["Command"], base_cmd))
             else:
                 matching.append(f"command ({cname})")
 
-        for size_key in ("cpu", "memory"):
-            if size_key in co:
+        for declared_key, size_key in _ECS_SIZES:
+            if declared_key in co:
                 base_val = base.get(size_key)
-                if _numeric_str(co[size_key]) and _numeric_str(base_val):
+                if _numeric_str(co[declared_key]) and _numeric_str(base_val):
                     # Normalize to int before comparing (ECS cpu/memory are always integers in
                     # the API). The decorator enforces int on these fields (polyris/CLAUDE.md:
                     # "decorator is the sole validation boundary"), so the string branch is a
                     # defensive guard for direct dict construction only.
-                    d_val = int(float(co[size_key])) if isinstance(co[size_key], str) else co[size_key]
+                    d_val = int(float(co[declared_key])) if isinstance(co[declared_key], str) else co[declared_key]
                     a_val = int(float(base_val)) if isinstance(base_val, str) else base_val
                     if d_val != a_val:
                         differs.append(ParamConflict(size_key, d_val, a_val))
@@ -809,11 +815,11 @@ def _check_ecs_override(task: Any, task_def: Dict[str, Any]) -> Optional[Overrid
         base_env: Dict[str, str] = {
             e.get("name", ""): e.get("value", "") for e in base.get("environment", []) if e.get("name")
         }
-        for env_var in co.get("environment", []):
-            env_name = env_var.get("name", "")
+        for env_var in co.get("Environment", []):
+            env_name = env_var.get("Name", "")
             if not env_name:
                 continue
-            env_val = env_var.get("value", "")
+            env_val = env_var.get("Value", "")
             if env_name in base_env:
                 if base_env[env_name] != env_val:
                     differs.append(ParamConflict(f"env:{env_name}", env_val, base_env[env_name]))

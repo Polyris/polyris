@@ -11,9 +11,11 @@ This module contains:
 from typing import List, Optional, Dict, Any, Union, Callable, Tuple, TYPE_CHECKING, TypedDict, Unpack, Mapping, Set
 from dataclasses import dataclass, field
 from datetime import timedelta
+from types import MappingProxyType
 
 from .constants import TriggerRuleLiteral, TaskTypeLiteral
 from .context import get_current_dag
+from .wiring import Wired, held_in
 from .xcom import XComArg
 
 if TYPE_CHECKING:
@@ -58,53 +60,31 @@ def _reject_template_syntax(field_name: str, value: Any) -> None:
 # Task Instance - Result of calling a task
 # ============================================
 
-class TaskInstance:
+class TaskInstance(Wired):
     """
     Result of calling a @task decorated function.
-    Tracks dependencies based on XComArg inputs.
+    The task waits for every task and step that its arguments hold.
     """
     def __init__(self, task: 'Task', args: Optional[Tuple] = None, kwargs: Optional[Dict] = None):
         self.task = task
         self.args = args or ()
         self.kwargs = kwargs or {}
-        self._downstream: List['TaskInstance'] = []
-        self._upstream: List['TaskInstance'] = []
-        
-        # Extract dependencies from XComArg arguments
-        self._extract_dependencies()
-        
+
+        task._use()
+        for argument in (*self.args, *self.kwargs.values()):
+            for upstream in held_in(argument):
+                task._add_dependency(upstream)
+
         # Register with DAG
         if task._dag:
             task._dag._add_task_instance(self)
     
-    def _link_upstream(self, upstream: 'TaskInstance') -> None:
-        """Record a dependency edge to ``upstream`` (instance + Task level), deduped."""
-        if upstream not in self._upstream:
-            self._upstream.append(upstream)
-        if self not in upstream._downstream:
-            upstream._downstream.append(self)
-        self.task._add_dependency(upstream.task)
+    def _begins(self) -> List['Task']:
+        return [self.task]
 
-    def _extract_dependencies(self):
-        """Extract task dependencies from XComArg / TaskInstance arguments.
+    def _ends(self) -> List['Task']:
+        return [self.task]
 
-        Accepts an XComArg, a TaskInstance, or a list of either (other values are
-        ignored). All three resolve to the upstream TaskInstance the edge points to.
-        """
-        def as_upstream(value) -> Optional['TaskInstance']:
-            if isinstance(value, XComArg):
-                return value.task_instance
-            if isinstance(value, TaskInstance):
-                return value
-            return None
-
-        for arg in list(self.args) + list(self.kwargs.values()):
-            items = arg if isinstance(arg, list) else [arg]
-            for item in items:
-                upstream = as_upstream(item)
-                if upstream is not None:
-                    self._link_upstream(upstream)
-    
     @property
     def output(self) -> XComArg:
         """Get XComArg representing this task's output."""
@@ -120,118 +100,6 @@ class TaskInstance:
         """Set wait_before on underlying Task."""
         self.task.wait_before = value
     
-    def __rshift__(self, other: Union['TaskInstance', List['TaskInstance']]) -> Union['TaskInstance', List['TaskInstance']]:
-        """task1() >> task2() sets task2 downstream of task1"""
-        # Import here to avoid circular imports
-        from .task_group import TaskGroup
-        from .steps import Step
-        from .helpers import Label
-        
-        if isinstance(other, TaskGroup):
-            # Connect to all roots of the group
-            for root in other.roots:
-                root._add_dependency(self.task)
-            return other
-        elif isinstance(other, Label):
-            # TaskInstance >> Label: store upstream in label and return label
-            other._upstream = self
-            return other
-        elif isinstance(other, Step):
-            # TaskInstance >> Step: add task as dependency of step
-            other._add_dependency(self.task)
-            return other
-        elif isinstance(other, list):
-            for t in other:
-                if isinstance(t, Step):
-                    t._add_dependency(self.task)
-                else:
-                    self._set_downstream(t)
-            return other
-        else:
-            self._set_downstream(other)
-            return other
-    
-    def __lshift__(self, other: Union['TaskInstance', List['TaskInstance']]) -> Union['TaskInstance', List['TaskInstance']]:
-        """task2() << task1() sets task2 downstream of task1.
-
-        Two bugs fixed here:
-
-        1. Chain-breaking: every branch previously returned `self` instead
-           of `other`. For `a << b << c` (Python evaluates left-to-right as
-           `(a << b) << c`), returning `self` from `a << b` means the second
-           operation becomes `a << c` again — `b` is silently skipped out of
-           the chain entirely. For `load << transform << extract` (a real,
-           three-or-more-item chain), this silently produced `load` depending
-           on BOTH `transform` and `extract` directly, with `transform` having
-           no dependency on `extract` at all, and no error anywhere to
-           reveal the wrong graph. `__rshift__` already returns `other` for
-           exactly this reason (verified: `>>` chaining is correct); `<<` now
-           matches.
-
-        2. Type-asymmetry: every operand type __rshift__ supports (TaskGroup,
-           Step, Label, list-with-Steps) must also work reversed via <<, or
-           the two operators silently stop being equivalent ways to write the
-           same edge. Previously only a bare TaskInstance/list-of-instances
-           worked; TaskGroup, Step, and Label all raised AttributeError
-           ('object has no attribute _set_downstream'), since that method
-           only exists on TaskInstance.
-        """
-        from .task_group import TaskGroup
-        from .steps import Step
-        from .helpers import Label
-
-        if isinstance(other, TaskGroup):
-            # Mirror of __rshift__'s "connect to all roots": here self is
-            # downstream, so connect it after all of the group's leaves.
-            for leaf in other.leaves:
-                self.task._add_dependency(leaf)
-            return other
-        elif isinstance(other, Label):
-            # Delegate to Label's own reverse-chain support (task2 << Label
-            # << task1 completes as task1 >> task2 once both ends are known).
-            return other.__rlshift__(self)
-        elif isinstance(other, Step):
-            # Mirror of __rshift__'s Step branch (which adds the *task* as a
-            # dependency of the step): here self is downstream, so add the
-            # step as a dependency of self.task instead.
-            self.task._add_dependency(other)
-            return other
-        elif isinstance(other, list):
-            for t in other:
-                if isinstance(t, Step):
-                    self.task._add_dependency(t)
-                else:
-                    t._set_downstream(self)
-            return other
-        else:
-            other._set_downstream(self)
-            return other
-    
-    def __rrshift__(self, other) -> 'TaskInstance':
-        """[task1(), task2()] >> task3() or Step >> task()"""
-        from .steps import Step
-        
-        if isinstance(other, Step):  # pragma: no cover -- Step.__rshift__ handles TaskInstance directly, so `step >> task()` never falls through to here
-            # Step >> TaskInstance: add step as dependency
-            self.task._add_dependency(other)
-            return self
-        elif isinstance(other, list):
-            for t in other:
-                if isinstance(t, Step):
-                    self.task._add_dependency(t)
-                else:
-                    t._set_downstream(self)
-            return self
-        return NotImplemented
-
-    def _set_downstream(self, task_instance: 'TaskInstance'):
-        """Set a task instance as downstream."""
-        if task_instance not in self._downstream:
-            self._downstream.append(task_instance)
-        if self not in task_instance._upstream:
-            task_instance._upstream.append(self)
-        task_instance.task._add_dependency(self.task)
-    
     def set_downstream(self, task_or_list):
         """Explicitly set downstream task(s)."""
         self >> task_or_list
@@ -245,7 +113,7 @@ class TaskInstance:
 # ============================================
 
 @dataclass(eq=False)
-class Task:
+class Task(Wired):
     """
     A task in the pipeline.
     
@@ -314,7 +182,7 @@ class Task:
     launch_type: str = "FARGATE"
     subnets: Optional[List[str]] = None
     security_groups: Optional[List[str]] = None
-    container_overrides: Optional[Dict[str, Any]] = None  # ECS RunTask containerOverrides struct
+    container_overrides: Optional[Dict[str, Any]] = None  # RunTask's Overrides, in Step Functions' PascalCase keys
     assign_public_ip: str = "DISABLED"  # ENABLED for Fargate in a public subnet w/o NAT
 
     # === Athena-specific fields ===
@@ -342,13 +210,33 @@ class Task:
     wait_for: List[Any] = field(default_factory=list)  # List[Asset | AssetRef]
     
     # Internal
-    # Runtime truth: mixed DAGs bridge Steps into task deps (see __rshift__).
+    # Runtime truth: mixed DAGs bridge Steps into task deps (see wiring.Wired).
     # init=False: write path is _add_dependency only; direct constructor kwarg
     # would populate the list without updating _dependency_set (silent desync).
     dependencies: List[Union['Task', 'Step']] = field(default_factory=list, init=False, repr=False)
     _dependency_set: Set[Any] = field(default_factory=set, init=False, repr=False)  # Set[Union[Task, Step]] — Any avoids circular TYPE_CHECKING import
     _dag: Optional['DAG'] = field(default=None, repr=False)
     _task_instances: List[TaskInstance] = field(default_factory=list, repr=False)
+    _used: bool = field(default=False, init=False, repr=False)
+
+    def _use(self) -> None:
+        """Settle where the task belongs at its first use, called or named: in the group open then, if any.
+
+        A task defined in a group belongs to that one (``DAG.add_task``). A later use only names it: in
+        ``clean(orders())``, ``orders`` stays in the group it came from.
+        """
+        if not self._used:
+            self._used = True
+            if self._dag and self._dag._current_task_group:
+                self._dag._current_task_group.hold(self)
+
+    def _begins(self) -> List['Task']:
+        self._use()
+        return [self]
+
+    def _ends(self) -> List['Task']:
+        self._use()
+        return [self]
 
     def _add_dependency(self, dep: Union['Task', 'Step']) -> None:
         if dep not in self._dependency_set:
@@ -405,45 +293,6 @@ class Task:
         self._task_instances.append(instance)
         return instance
     
-    def __rshift__(self, other):
-        """task >> other - works on Task objects directly too"""
-        if isinstance(other, Task):
-            other._add_dependency(self)
-            return other
-        elif isinstance(other, list):
-            for t in other:
-                if isinstance(t, Task):
-                    t._add_dependency(self)
-            return other
-        return NotImplemented
-
-    def __lshift__(self, other):
-        """task << other.
-
-        Returns `other` (not `self`), matching __rshift__'s convention —
-        see TaskInstance.__lshift__'s docstring for why: returning `self`
-        breaks 3+-item chains like `c << b << a`, silently dropping `b` out
-        of the chain (verified: this exact bug, at the raw-Task level).
-        """
-        if isinstance(other, Task):
-            self._add_dependency(other)
-            return other
-        elif isinstance(other, list):
-            for t in other:
-                if isinstance(t, Task):
-                    self._add_dependency(t)
-            return other
-        return NotImplemented
-
-    def __rrshift__(self, other):
-        """[task1, task2] >> task"""
-        if isinstance(other, list):
-            for t in other:
-                if isinstance(t, Task):
-                    self._add_dependency(t)
-            return self
-        return NotImplemented
-
 # ============================================
 # Task Decorator
 # ============================================
@@ -452,9 +301,11 @@ class CommonTaskKwargs(TypedDict, total=False):
     """Parameters shared by every @task.<type> variant decorator (ADR #109).
 
     Single declaration replaces the former 7x-duplicated signature block.
-    Defaults live in ONE place: TaskDecorator._create_task. Adding a common
-    task parameter = add it here + to _create_task (+ Task field); every
-    variant picks it up automatically.
+    Defaults live in ONE place: DEFAULT_ARGS for the parameters a DAG's
+    default_args may set, TaskDecorator._create_task for the others. Adding a
+    common task parameter = add it here + to _create_task (+ Task field), and
+    to DEFAULT_ARGS when default_args may set it; every variant picks it up
+    automatically.
     """
     task_id: Optional[str]
     role: str
@@ -476,6 +327,28 @@ class CommonTaskKwargs(TypedDict, total=False):
     wait_for: Optional[List[Any]]
 
 _COMMON_TASK_PARAMS = frozenset(CommonTaskKwargs.__annotations__)
+
+#: The keys of an EMR StepConfig that run_task sends (Run_Task_EMR in run_task/sfn.tpl.json).
+EMR_STEP_KEYS = frozenset({"Name", "ActionOnFailure", "HadoopJarStep"})
+EMR_JAR_STEP_KEYS = frozenset({"Jar", "Args", "Properties"})
+
+#: The keys of a DAG's ``default_args`` that polyris applies: each sets the common parameter of that name for every
+#: task of the DAG that does not set its own, and a task that sets neither gets the value here. ``_create_task``
+#: applies these and no others; ``polyris-deploy`` and ``polyris-validate -v`` warn about any other key (Airflow's
+#: ``owner``, ``email``).
+DEFAULT_ARGS: Mapping[str, Any] = MappingProxyType({
+    "retries": 0,
+    "retry_delay": timedelta(minutes=5),
+    "retry_exponential_backoff": False,
+    "retry_jitter": False,
+    "max_retry_delay": None,
+    "execution_timeout": None,
+    "orchestration_timeout": None,
+    "trigger_rule": "all_success",
+    "wait_before": 0,
+    "skip_on_backfill": False,
+    "role": "same",
+})
 
 def _validate_common_kwargs(decorator_name: str, common: Mapping[str, object]) -> None:
     """Strict-kwargs guard (ADR #106, parameter parity D5): typos in common params raise
@@ -570,7 +443,7 @@ class TaskDecorator:
         task_id: Optional[str] = None,
         task_type: TaskTypeLiteral = "sfn",
         arn: Optional[str] = None,
-        role: str = "same",
+        role: Optional[str] = None,
         wait_before: Optional[Union[int, timedelta]] = None,
         retries: Optional[int] = None,
         retry_delay: Optional[timedelta] = None,
@@ -628,11 +501,22 @@ class TaskDecorator:
             dag = get_current_dag()
             default_args = dag.default_args if dag else {}
 
-            resolved_retries = retries if retries is not None else default_args.get('retries', 0)
+            # Each key of DEFAULT_ARGS: the task's own value, else the DAG's default_args, else the fallback.
+            # None means the task did not set it, so an explicit falsy value (0, False, timedelta(0)) still wins.
+            own: Dict[str, Any] = {
+                "retries": retries, "retry_delay": retry_delay,
+                "retry_exponential_backoff": retry_exponential_backoff, "retry_jitter": retry_jitter,
+                "max_retry_delay": max_retry_delay, "execution_timeout": execution_timeout,
+                "orchestration_timeout": orchestration_timeout, "trigger_rule": trigger_rule,
+                "wait_before": wait_before, "skip_on_backfill": skip_on_backfill, "role": role,
+            }
+            common: Dict[str, Any] = {key: own[key] if own[key] is not None else default_args.get(key, fallback)
+                                      for key, fallback in DEFAULT_ARGS.items()}
+
             _reject_duplicate_outlets(task_type, tid, outlets or [])
-            if resolved_retries > 9:
+            if common["retries"] > 9:
                 raise ValueError(
-                    f"retries={resolved_retries}: maximum is 9. "
+                    f"retries={common['retries']}: maximum is 9. "
                     "Higher values break timeline event ordering in the Console. "
                     "See docs/features/DSL.md — Common parameters."
                 )
@@ -643,42 +527,9 @@ class TaskDecorator:
                 python_callable=func,
                 task_type=task_type,
                 arn=arn or "",
-                role=role,
-                retries=resolved_retries,
-                retry_delay=(
-                    retry_delay if retry_delay is not None
-                    else default_args.get('retry_delay', timedelta(minutes=5))
-                ),
-                retry_exponential_backoff=(
-                    retry_exponential_backoff if retry_exponential_backoff is not None
-                    else default_args.get('retry_exponential_backoff', False)
-                ),
-                retry_jitter=(
-                    retry_jitter if retry_jitter is not None
-                    else default_args.get('retry_jitter', False)
-                ),
-                max_retry_delay=(
-                    max_retry_delay if max_retry_delay is not None
-                    else default_args.get('max_retry_delay')
-                ),
-                execution_timeout=(
-                    execution_timeout if execution_timeout is not None
-                    else default_args.get('execution_timeout')
-                ),
-                orchestration_timeout=(
-                    orchestration_timeout if orchestration_timeout is not None
-                    else default_args.get('orchestration_timeout')
-                ),
-                trigger_rule=(
-                    trigger_rule if trigger_rule is not None
-                    else default_args.get('trigger_rule', 'all_success')
-                ),
+                **common,
                 doc=docstring,
                 doc_md=doc_md or "",
-                wait_before=(
-                    wait_before if wait_before is not None
-                    else default_args.get('wait_before', 0)
-                ),
                 # Lambda-specific
                 function_name=function_name,
                 payload=payload,
@@ -714,11 +565,6 @@ class TaskDecorator:
                 outlets=outlets or [],
                 inlets=inlets or [],
                 wait_for=wait_for or [],
-                # Backfill
-                skip_on_backfill=(
-                    skip_on_backfill if skip_on_backfill is not None
-                    else default_args.get('skip_on_backfill', False)
-                ),
             )
             
             # Register with current DAG
@@ -963,14 +809,19 @@ class TaskDecorator:
             launch_type: FARGATE or EC2
             subnets: VPC subnets for Fargate (list of subnet IDs)
             security_groups: Security groups
-            container_overrides: Container override config
+            container_overrides: RunTask's Overrides, in Step Functions' PascalCase keys
+                (``ContainerOverrides``, and ``Name``, ``Command``, ``Environment`` in each
+                container). polyris adds its ``POLYRIS_*`` variables (the run's date, xcom's
+                context) to each container listed under ``ContainerOverrides``.
+                ``polyris-validate`` refuses ECS's camelCase keys; ``polyris-deploy`` and
+                ``polyris-validate -v`` warn when no container is named there.
 
         Example:
             @task.ecs_task(
                 cluster="my-cluster",
                 task_definition="my-task-def",
                 subnets=["subnet-0a1b2c3d4e5f"],
-                container_overrides={"containerOverrides": [...]}
+                container_overrides={"ContainerOverrides": [{"Name": "main", "Command": ["python", "job.py"]}]}
             )
             def container_job(): pass
         """
@@ -1115,10 +966,8 @@ class TaskDecorator:
                 "@task.emr_step emr_cluster_id must not be empty — "
                 "pass the EMR cluster ID, e.g. emr_cluster_id='j-2A3BC4D5EF6G'."
             )
-        # emr_step is passed through verbatim as the addStep `Step` argument, so
-        # it must be a valid StepConfig. HadoopJarStep.Jar is required by the EMR
-        # API — enforce it here (the decorator is the validation boundary) rather
-        # than failing opaquely at runtime with an empty Jar.
+        # run_task sends these keys of the StepConfig and no other (Run_Task_EMR), so the decorator
+        # refuses the rest: a MainClass was dropped without a word. Name and Jar are required there.
         if not isinstance(emr_step, dict):
             raise ValueError(
                 f"@task.emr_step emr_step must be a dict (AWS StepConfig), got "
@@ -1130,11 +979,23 @@ class TaskDecorator:
                 "not a list. Pass one step, e.g. "
                 "emr_step={'Name': ..., 'HadoopJarStep': {'Jar': ...}}."
             )
-        if not emr_step.get("HadoopJarStep", {}).get("Jar"):
+        jar_step = emr_step.get("HadoopJarStep")
+        if not isinstance(jar_step, dict) or not jar_step.get("Jar"):
             raise ValueError(
                 "@task.emr_step emr_step requires HadoopJarStep.Jar (e.g. "
                 "'command-runner.jar' or an s3:// jar). Got HadoopJarStep="
-                f"{emr_step.get('HadoopJarStep')!r}."
+                f"{jar_step!r}."
+            )
+        if not str(emr_step.get("Name") or "").strip():
+            raise ValueError("@task.emr_step emr_step requires a Name, e.g. emr_step={'Name': 'sessions', ...}.")
+        unsent = sorted(set(emr_step) - EMR_STEP_KEYS) + sorted(
+            f"HadoopJarStep.{key}" for key in set(jar_step) - EMR_JAR_STEP_KEYS)
+        if unsent:
+            raise ValueError(
+                f"@task.emr_step emr_step: polyris does not send {', '.join(unsent)}. "
+                f"A step takes {', '.join(sorted(EMR_STEP_KEYS))}, and HadoopJarStep takes "
+                f"{', '.join(sorted(EMR_JAR_STEP_KEYS))}. For a main class, use 'command-runner.jar' with "
+                f"Args ['spark-submit', '--class', '<class>', 's3://…/app.jar']."
             )
         _validate_common_kwargs("emr_step", common)
         return self._create_task(

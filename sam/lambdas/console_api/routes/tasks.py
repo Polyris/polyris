@@ -19,7 +19,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from boto3.dynamodb.conditions import Key, Attr
 from botocore.exceptions import ClientError, BotoCoreError
 
-from config import sfn, ASSET_EVENT_TTL_DAYS
+from config import sfn, ASSET_EVENT_TTL_DAYS, RUN_TASK_ARN
 from polyris.constants import TaskConfigKey, TaskSpecKey, WarningKind
 from polyris.coordination import actions, run_input, run_row, task_row
 from polyris.coordination.records import warning_item
@@ -586,12 +586,19 @@ def apply_task_action(action: str, item: Dict, execution_name: str, *, reason: s
                                             "Mark Successful would record none of its facts")
             outlets = list((node or {}).get('outlets') or [])
         stored = executions_repo.get(run_row.input_key(run_execution))
-        return actions.task_action(
+        write = actions.task_action(
             action=action, task=task, run=run_item,
             output=executions_repo.get(f'output#{pipeline}#{task_name}#{date}', consistent=True),
             outlets=outlets, cascade=run_input.from_item(stored).cascade if stored else 'auto',
             operator=operator, reason=reason, now=datetime.now(timezone.utc), tokens_table=executions_repo.table.name,
             asset_events_table=asset_events_repo.table.name, fact_ttl_days=ASSET_EVENT_TTL_DAYS)
+        arn = task.get(task_row.RUN_TASK_ARN)
+        if write.run_task_to_stop and arn and not _is_run_task_execution(str(arn)):
+            # The tasks table is one a pipeline's role writes too: the action would stop whatever its row names.
+            raise actions.ActionRefused(
+                f"{execution_name}: its row names {arn} as its run_task, which is not an execution of this platform's "
+                f"run_task ({RUN_TASK_ARN or 'unknown: RUN_TASK_ARN is not set'}); nothing was stopped or changed")
+        return write
 
     write, item, refusal = _transact(action, execution_name, item, build)
     if refusal is not None:
@@ -601,6 +608,16 @@ def apply_task_action(action: str, item: Dict, execution_name: str, *, reason: s
     log.info(action, "Done", execution_name=execution_name)
     return cors_response(200, {'message': success_message.format(execution_name=execution_name),
                                'execution_name': execution_name})
+
+
+def _is_run_task_execution(arn: str) -> bool:
+    """True for an execution of this platform's run_task (``RUN_TASK_ARN``): the state machine's ARN with
+    ``:execution:`` for ``:stateMachine:``, then a name, which holds no ``:``."""
+    if ':stateMachine:' not in RUN_TASK_ARN:
+        return False
+    prefix = RUN_TASK_ARN.replace(':stateMachine:', ':execution:', 1) + ':'
+    name = arn[len(prefix):] if arn.startswith(prefix) else ''
+    return bool(name) and ':' not in name
 
 
 def _transact(action: str, execution_name: str, item: Dict,

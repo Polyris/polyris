@@ -4,22 +4,27 @@ TaskGroup for SFN-DSL.
 TaskGroup allows grouping tasks together.
 """
 
-from typing import List, Optional, Callable, TYPE_CHECKING
+from typing import Any, Callable, Dict, List, Optional, Set, TYPE_CHECKING, Union
 from dataclasses import dataclass, field
 import functools
 
 from .context import get_current_dag
+from .steps import WRAPPER_STEP_TYPES
+from .wiring import Wired
 
 if TYPE_CHECKING:
+    from .steps import Step
     from .task import Task, TaskInstance
     from .dag import DAG
 
 
-@dataclass
-class TaskGroup:
+@dataclass(eq=False)
+class TaskGroup(Wired):
     """
-    Group tasks together.
-    
+    Group tasks together, to connect them as one. The group holds the tasks defined in it, those defined
+    outside any group and first used in it, the Glue, Lambda, Athena and ECS steps made in it, and the
+    groups inside it. Connect it once it is complete: what joins it later is not connected.
+
     Example:
         with TaskGroup("extract") as extract_group:
             @task
@@ -41,6 +46,8 @@ class TaskGroup:
     ui_fgcolor: str = "#000"
     
     _tasks: List['Task'] = field(default_factory=list, repr=False)
+    # What the operators connect, by id(), in the order it came: tasks, steps and groups.
+    _held: Dict[int, Any] = field(default_factory=dict, repr=False)
     _task_instances: List['TaskInstance'] = field(default_factory=list, repr=False)
     _dag: Optional['DAG'] = field(default=None, repr=False)
     
@@ -49,6 +56,8 @@ class TaskGroup:
         self._dag = get_current_dag()
         if self._dag:
             self.parent_group = self._dag._current_task_group
+            if self.parent_group is not None:
+                self.parent_group.hold(self)
             self._dag._current_task_group = self
         return self
 
@@ -70,81 +79,62 @@ class TaskGroup:
                     f"already registered by {existing!r}"
                 )
         self._tasks.append(task)
+        self.hold(task)
         if self.prefix_group_id:
             task.task_id = new_id
     
-    @property
-    def roots(self) -> List['Task']:
-        """Tasks with no dependencies within the group."""
-        return [t for t in self._tasks if not any(d in self._tasks for d in t.dependencies)]
-    
-    @property
-    def leaves(self) -> List['Task']:
-        """Tasks with no downstream tasks within the group."""
-        # Collect all node_ids that are dependencies of other tasks
-        all_dep_ids = set()
-        for t in self._tasks:
-            for dep in t.dependencies:
-                all_dep_ids.add(dep.node_id)
-        return [t for t in self._tasks if t.task_id not in all_dep_ids]
-    
-    def __rshift__(self, other):
-        """group >> task - all leaves connect to other"""
-        from .task import Task, TaskInstance
-        
-        leaves = self.leaves
-        if isinstance(other, TaskGroup):
-            # TaskGroup >> TaskGroup: connect leaves to roots
-            for leaf in leaves:
-                for root in other.roots:
-                    root._add_dependency(leaf)
-            return other
-        elif isinstance(other, TaskInstance):
-            for leaf in leaves:
-                other.task._add_dependency(leaf)
-            return other
-        elif isinstance(other, Task):
-            for leaf in leaves:
-                other._add_dependency(leaf)
-            return other
-        elif isinstance(other, list):
-            for leaf in leaves:
-                for t in other:
-                    if isinstance(t, TaskInstance):
-                        t.task._add_dependency(leaf)
-                    elif isinstance(t, Task):
-                        t._add_dependency(leaf)
-            return other
-        return NotImplemented
-    
-    def __lshift__(self, other):
-        """group << task - other connects to all roots.
+    def add_step(self, step: 'Step'):
+        """Add a step to the group, under its own id. A direct step has no place in the order of the run."""
+        if step.step_type in WRAPPER_STEP_TYPES:
+            self.hold(step)
 
-        Returns `other` (not `self`), matching __rshift__'s convention —
-        same reasoning as TaskInstance.__lshift__/Task.__lshift__ (see their
-        docstrings): returning `self` breaks 3+-item chains like
-        `group << b << a`, silently connecting both b and a directly to the
-        group's roots instead of chaining a -> b -> group (verified: this
-        exact bug, reproduced with a real TaskGroup).
-        """
-        from .task import Task, TaskInstance
-        
-        roots = self.roots
-        if isinstance(other, TaskGroup):
-            # TaskGroup << TaskGroup: connect other's leaves to our roots
-            for other_leaf in other.leaves:
-                for root in roots:
-                    root._add_dependency(other_leaf)
-            return other
-        elif isinstance(other, TaskInstance):
-            for root in roots:
-                root._add_dependency(other.task)
-            return other
-        elif isinstance(other, Task):
-            for root in roots:
-                root._add_dependency(other)
-            return other
-        return NotImplemented
+    def hold(self, member: Union['Task', 'Step', 'TaskGroup']) -> None:
+        """Let the operators connect ``member`` with the group. A task defined outside keeps its id: only
+        those defined in the group take its prefix."""
+        self._held.setdefault(id(member), member)
+
+    def _rows(self) -> List[Union['Task', 'Step']]:
+        """The tasks and steps the group holds, with those of the groups inside it, each once."""
+        rows: Dict[int, Any] = {}
+        groups: Set[int] = set()
+        left: List[Any] = [self]
+        while left:
+            member = left.pop()
+            if not isinstance(member, TaskGroup):
+                rows.setdefault(id(member), member)
+            elif id(member) not in groups:  # two groups may be entered inside each other
+                groups.add(id(member))
+                left.extend(reversed(member._held.values()))
+        return list(rows.values())
+
+    @property
+    def roots(self) -> List[Union['Task', 'Step']]:
+        """The tasks and steps that wait for nothing in the group."""
+        rows = self._rows()
+        inside = {id(row) for row in rows}
+        return [row for row in rows if all(id(dep) not in inside for dep in row.dependencies)]
+
+    @property
+    def leaves(self) -> List[Union['Task', 'Step']]:
+        """The tasks and steps that nothing in the group waits for."""
+        rows = self._rows()
+        waited_for = {id(dep) for row in rows for dep in row.dependencies}
+        return [row for row in rows if id(row) not in waited_for]
+
+    def _begins(self) -> List[Union['Task', 'Step']]:
+        self._refuse_empty()
+        return self.roots
+
+    def _ends(self) -> List[Union['Task', 'Step']]:
+        self._refuse_empty()
+        return self.leaves
+
+    def _refuse_empty(self) -> None:
+        """In ``a >> group >> b``, a group that holds nothing would leave ``b`` waiting for nothing."""
+        if not self._rows():
+            raise ValueError(f"Task group '{self.group_id}' holds no task, so there is nothing to connect. A task belongs "
+                             f"to the group it is defined in, or else first used in, and a direct step such as SNSTask to "
+                             f"none. Connect the group after its `with` block, and leave it out when it stays empty.")
 
 
 def task_group(

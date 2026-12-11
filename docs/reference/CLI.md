@@ -1,4 +1,4 @@
-# CLI Reference
+# Commands
 
 Every polyris command and its options. install.sh installs them all ([README → Install](../../README.md#install)); each takes `--help`.
 
@@ -26,7 +26,7 @@ Prints the list of commands and exits.
 
 ```bash
 polyris              # print the command index
-polyris --version    # print the installed version, e.g. "polyris 1.3.0"
+polyris --version    # print the installed version, e.g. "polyris 1.4.1"
 ```
 
 The installed version is also the platform version `polyris-up` installs, so quote it in a bug report.
@@ -51,7 +51,7 @@ polyris-up --namespace acme --stage prod     # a second stage next to an existin
 | `--admin-email` | First console admin; Cognito emails a temporary password |
 | `--param KEY=VALUE` | Set a template parameter (repeatable). Unset parameters keep their current value. `Namespace`, `Stage`, `ArtifactsBucket`, `UiArtifactsPrefix` are refused |
 | `--stack` | Platform stack name (default: the one stack tagged as a polyris platform, or `<namespace>-<stage>` when those flags are given). Naming a platform stack created with `sam deploy` switches it to `polyris-up` (asks to confirm); a stack that isn't a polyris platform is refused |
-| `--profile`, `--region` | AWS profile / region (default: `AWS_REGION`, then the standard credential chain; no region anywhere is an error) |
+| `--profile`, `--region` | AWS profile / region (default profile: the standard credential chain, `AWS_PROFILE` included; default region: `POLYRIS_REGION`, then `AWS_REGION`, then the profile's; no region anywhere is an error) |
 | `--archive` | Deploy a local release archive (from `scripts/build_platform_release.py`) instead of downloading one |
 | `--yes` | Don't ask for confirmation |
 | `--accept-data-loss` | Allow a change that replaces or removes a DynamoDB table, S3 bucket, the Cognito user pool or the admin user. `--yes` never does |
@@ -61,22 +61,22 @@ polyris-up --namespace acme --stage prod     # a second stage next to an existin
 
 The release archive is cached in `~/.cache/polyris/<version>/`; artifacts go to the bucket `polyris-artifacts-<account>-<region>`. A change that would replace or remove a DynamoDB table, S3 bucket, the Cognito user pool or the admin user is listed and needs confirmation (or `--accept-data-loss`). At the end of an upgrade, `polyris-up` lists the pipelines that need a redeploy, with the command for each.
 
-`polyris-up` updates a platform from 1.3 or newer. A platform on 1.2 upgrades to 1.3 first with the polyris-up of 1.3: see the guide of polyris 1.3, `docs/how-to/upgrade-1.2-to-1.3.md` at tag `v1.3.2`. Before it uploads or changes anything, it checks the account and stops with a list to fix: [What the checks may refuse](../how-to/manage-the-platform.md#what-the-checks-may-refuse). At its end it prints the deploy policy that pipeline authors need, and last writes the telemetry setting; the first time it turns telemetry on, it prints what is sent and how to turn it off. A choice it cannot write, from `--telemetry` or `DO_NOT_TRACK`, fails the command; the default is only a warning, since a platform without a setting sends nothing.
+`polyris-up` updates a platform from 1.3 or newer. A platform on 1.2 upgrades to 1.3 first with the polyris-up of 1.3: see the guide of polyris 1.3, `docs/how-to/upgrade-1.2-to-1.3.md` at tag `v1.3.2`. Before it uploads or changes anything, it checks the account and stops with a list to fix: [What the checks may refuse](../how-to/upgrade-to-1.4.md#what-the-checks-may-refuse). At its end it prints the deploy policy that pipeline authors need, and last writes the telemetry setting; the first time it turns telemetry on, it prints what is sent and how to turn it off. A choice it cannot write, from `--telemetry` or `DO_NOT_TRACK`, fails the command; the default is only a warning, since a platform without a setting sends nothing.
 
 ---
 
 ## polyris-down
 
-Deletes the platform stack. Lists the DynamoDB tables (always deleted) and buckets with their object counts, then asks you to type the stack name.
+Deletes the platform stack. Shows how many DynamoDB tables go (always all of them, with the run history) and how many objects each bucket holds, then asks you to type the stack name.
 
 ```bash
-polyris-down                    # refuses while ResultsBucket holds task results
-polyris-down --delete-data      # also delete task results
+polyris-down                    # refuses while ResultsBucket holds objects
+polyris-down --delete-data      # also empty and delete ResultsBucket
 ```
 
 | Option | Description |
 |--------|-------------|
-| `--delete-data` | Empty and delete `ResultsBucket` too |
+| `--delete-data` | Empty and delete `ResultsBucket` too. It holds the templates `polyris-deploy` uploads for large pipelines, each kept 30 days |
 | `--stack`, `--profile`, `--region` | As for `polyris-up` |
 | `--yes` | Don't ask for confirmation |
 
@@ -113,7 +113,7 @@ polyris-init my-pipeline -i
 | Option | Description |
 |--------|-------------|
 | `name` | Pipeline name (optional with `--project` or `-i`) |
-| `--hello` | Scaffold a pipeline that runs the platform's built-in test state machine: it deploys and runs without edits. Finds the platform as `polyris-deploy` does; accepts `--profile`, `--region`, `--stack` |
+| `--hello` | Scaffold a pipeline that runs the platform's built-in test state machine: it deploys and runs without edits. Takes the platform `--stack` names, or the one `polyris-up` platform in the region, and reads no `config.py`; also accepts `--profile`, `--region` |
 | `--local` | Scaffold a pipeline with example ARNs (account `123456789012`), to try the commands without AWS. Point the ARNs at your own state machines before you deploy |
 | `--cfn` | Scaffold a pipeline to deploy (default) |
 | `--project` | Write `pipelines/config.py` (creates `pipelines/` if missing) |
@@ -145,7 +145,9 @@ polyris-validate --json       # JSON output
 | `--test` | Run each task's Python body locally and report the ones that raise |
 | `--json` | Output results as JSON |
 
-It also refuses a `dag_id` that ends like one of the platform's state machines (`bulk-backfill`, `test-quick`), and, when `config.py` sets the stage's `account_id`, a task whose `role=` names a role of that account outside the path `/polyris-tasks/`.
+It also refuses a `dag_id` that the platform uses itself: the name of one of its state machines (`bulk-backfill`, `test-quick`) or of a resource its stack exports (`schedule-role`, `orchestration-role`).
+
+It checks each task's `role=` against one stage of `config.py`: `POLYRIS_STAGE`, or else `DEFAULT_STAGE`. It has no `--stage`, so run `POLYRIS_STAGE=prod polyris-validate` for another one. When that stage sets `account_id`, a role of that account outside the path `/polyris-tasks/` is refused.
 
 ---
 
@@ -154,7 +156,7 @@ It also refuses a `dag_id` that ends like one of the platform's state machines (
 Previews, validates and simulates a pipeline without AWS. Run it in the pipeline's folder. Details and the Python API: [LOCAL_TESTING.md](../tools/LOCAL_TESTING.md).
 
 ```bash
-polyris-local                    # dry run: the DAG, the order of its tasks, the validation result
+polyris-local                    # dry run: the DAG, what runs after what, the validation result
 polyris-local --validate         # exit 0 if valid, 1 if not
 polyris-local --mock             # run each task's Python function, with the trigger rules
 polyris-local --dry-run --asl    # dry run, with the generated Step Functions JSON
@@ -179,7 +181,7 @@ Prints what polyris generates from a pipeline file, without AWS.
 polyris-output --json                       # the Step Functions definition and its task specs
 polyris-output --mermaid                    # a Mermaid diagram
 polyris-output --graph                      # an ASCII graph
-polyris-output --assets                     # the assets this file declares
+polyris-output --assets                     # the assets of the file's outlets, inlets and schedules
 polyris-output --json --file my_pipeline.py
 polyris-output --json --select my-dag-id    # one DAG of a file with several
 ```
@@ -189,7 +191,7 @@ polyris-output --json --select my-dag-id    # one DAG of a file with several
 | `--json` | The Step Functions definition (`definition`) and the task specs `polyris-deploy` writes (`specs`: `spec_id`, `task_count`, `format_version` and each task's spec) |
 | `--mermaid` | A Mermaid diagram |
 | `--graph` | An ASCII graph |
-| `--assets` | The assets this pipeline file declares, with their producers and consumers within the file, as JSON |
+| `--assets` | The assets of the file's `outlets` and `inlets`, with their producers and consumers within the file, and those that schedule its pipelines, as JSON. A `wait_for` is not shown |
 | `--file`, `-f` | Pipeline file (default: `dag.py`) |
 | `--select` | One DAG by its ID, for a file with several |
 
@@ -208,9 +210,9 @@ polyris-deploy --all                  # every pipeline folder in this folder
 
 | Option | Description |
 |--------|-------------|
-| `--stage` | Stage (default: `config.py`'s `DEFAULT_STAGE`). The pipeline file reads it as `POLYRIS_STAGE` |
-| `--stack` | The platform stack to read outputs from (default: `config.py`'s `ENVIRONMENTS[stage].stack_name`, or the one `polyris-up` platform in the region) |
-| `--profile` | AWS profile (default: from `config.py`, or the standard credential chain) |
+| `--stage` | Stage (default: `POLYRIS_STAGE`, then `config.py`'s `DEFAULT_STAGE`). The pipeline file reads it as `POLYRIS_STAGE` |
+| `--stack` | The platform stack to read outputs from (default: `POLYRIS_STACK` or `POLYRIS_STACK_NAME`, then `config.py`'s `ENVIRONMENTS[stage].stack_name`, then the one `polyris-up` platform in the region) |
+| `--profile` | AWS profile (default: `POLYRIS_PROFILE`, then `AWS_PROFILE`, then `config.py`'s `profile`, then the standard credential chain). A variable wins over `config.py` without a warning ([CONFIGURATION.md](CONFIGURATION.md#which-configpy-and-what-wins)) |
 | `--region` | AWS region (default: `POLYRIS_REGION` / `AWS_REGION`, then `config.py`, then your profile's region) |
 | `--file` | Pipeline file (default: `dag.py`). Not used with `--all`/`--only` |
 | `--select` | One DAG by its ID, for a file with several; with `--all`/`--only`, the DAG to deploy from each folder |
@@ -223,13 +225,13 @@ polyris-deploy --all                  # every pipeline folder in this folder
 
 **What it deploys.** One stack per pipeline, `<namespace>-<stage>-polyris-<dag_id>`, with:
 - the pipeline's state machine (`AWS::StepFunctions::StateMachine`) and its log group;
-- for a `cron(…)`, `rate(…)` or preset schedule, an EventBridge Scheduler schedule, which starts the state machine with the platform's schedule role. A pipeline scheduled on assets, with `@once` or with `schedule=None`, has none.
+- for a `cron(…)`, `rate(…)` or preset schedule, an EventBridge Scheduler schedule, which starts the state machine with the platform's schedule role. A pipeline scheduled on assets has none, and neither has one you start yourself (`schedule=None` or `"@once"`, which mean the same).
 
 The stack holds no IAM role.
 
 **Before the stack.** `polyris-deploy` refuses a task whose `role=` names a role of the platform's account outside the path `/polyris-tasks/` ([give-a-task-a-role-of-its-own.md](../how-to/give-a-task-a-role-of-its-own.md)). It checks that the AWS resources your tasks name exist, and stops if one does not. It writes each task's spec to the platform's `pipeline-specs` table, reads the version back and checks it; a spec it cannot write or confirm stops the deploy before the stack changes. A pipeline beyond a limit of [DSL.md → Pipeline limits](../features/DSL.md#pipeline-limits) is refused before anything reaches AWS. After the stack deploys, it records the pipeline in the console's registry and prints `✅ <dag_id> deployed successfully!`.
 
-**Which platform.** The stack: `--stack`, then `stack_name` in `config.py`, then the one stack `polyris-up` tagged in the region; several tagged stacks and no name is an error that asks for `--stack`. Without a `config.py`, the namespace and the stage come from that platform stack.
+**Which platform.** The stack: `--stack`, then `POLYRIS_STACK` or `POLYRIS_STACK_NAME`, then `stack_name` in `config.py`, then the one stack `polyris-up` tagged in the region; several tagged stacks and no name is an error that asks for `--stack`. Without a `config.py`, a platform installed with `polyris-up` also gives the namespace and the stage. A platform deployed with `sam deploy` does not: set both in a `config.py` ([FROM_SOURCE.md](../deployment/FROM_SOURCE.md#pipelines-on-a-stack-deployed-with-sam)).
 
 **Needs:** the platform, installed with `polyris-up` ([QUICKSTART.md](../getting-started/QUICKSTART.md)), and AWS credentials for its account and region with the deploy permissions of [IAM_PERMISSIONS.md](../deployment/IAM_PERMISSIONS.md#deploy--per-pipeline-polyris-deploy).
 
@@ -243,7 +245,7 @@ polyris-deploy --only orders inventory            # only these folders
 polyris-deploy --only orders inventory --select orders-daily   # one DAG per folder; a folder without it is skipped
 ```
 
-1. In each folder, `dag.py` and every `.py` file directly in it whose code imports `DAG`, `dag` or `Pipeline` from polyris are loaded, except test files, in a Python process of the folder's own. A folder with several pipeline files (`orders.py`, `inventory.py`) has all of them deployed; a Glue script beside them is never run.
+1. In each folder, `dag.py` and every `.py` file directly in it whose code imports a DAG maker from polyris are loaded, except test files, in a Python process of the folder's own. The DAG makers are `DAG`, `dag` (the `@dag` decorator, which makes a DAG from a function) and `Pipeline` (another name for `DAG`). A folder with several pipeline files (`orders.py`, `inventory.py`) has all of them deployed; a Glue script beside them is never run.
 2. Every DAG found in every file is deployed. A file with no DAG is skipped; a shared `config.py` or `utils.py` that imports no DAG maker is listed as not a pipeline file and never run.
 3. Before anything is deployed, every folder's `dag_id`s are collected: a `dag_id` that two files make, in one folder or two, stops the run and nothing is deployed, since each DAG is one stack. With `--select`, only that `dag_id` counts. A folder whose `dag_id`s could not be read is not deployed and counts as a failure.
 4. With `--all`, a pipeline file in the current folder itself, or deeper than one folder, is not deployed: a warning names it. Move it into its own folder, or deploy it with `--file`.
@@ -269,23 +271,22 @@ It stops the pipeline's running runs until the stack is gone; a task already run
 
 ## polyris-register
 
-Registers a deployed pipeline in the console's registry, without running it. Use it when a deployed pipeline is missing from the console ([REGISTRATION.md](../features/REGISTRATION.md)).
+Registers a deployed pipeline in the console's registry, without running it. Use it when a deployed pipeline is missing from the console ([REGISTRATION.md](../features/REGISTRATION.md)). Pipeline authors pass the ARN: it needs only `states:StartExecution`, which the deploy policy grants. `--name` also lists the account's state machines (`states:ListStateMachines`), which the deploy policy does not grant. When several platforms have a pipeline of that name, it registers none and lists their ARNs: pass the one you mean, or narrow the search with `--namespace`.
 
 ```bash
 polyris-register arn:aws:states:us-east-1:123456789012:stateMachine:mycompany-dev-polyris-my-pipeline
-polyris-register --name my-pipeline
-polyris-register --name my-pipeline --profile prod --region us-east-1
-polyris-register --name my-pipeline --role-arn arn:aws:iam::123456789012:role/deploy
-polyris-register --name my-pipeline --json
+polyris-register arn:aws:states:us-east-1:123456789012:stateMachine:mycompany-dev-polyris-my-pipeline --profile prod
+polyris-register arn:aws:states:us-east-1:123456789012:stateMachine:mycompany-dev-polyris-my-pipeline --json
+polyris-register --name my-pipeline --region us-east-1   # needs states:ListStateMachines
 ```
 
 | Option | Description |
 |--------|-------------|
 | `arn` | The pipeline's state machine ARN (positional, optional) |
-| `--name`, `-n` | Pipeline name (instead of the ARN) |
+| `--name`, `-n` | Pipeline name, or its state machine's full name (instead of the ARN); needs `states:ListStateMachines` |
 | `--region`, `-r` | AWS region (default: the region of the ARN, or of your AWS profile) |
 | `--profile`, `-p` | AWS profile |
-| `--namespace` | Namespace prefix for the search by name |
+| `--namespace` | How the state machine's name starts, for the search by name: `acme`, or `acme-dev` for one stage |
 | `--role-arn` | IAM role ARN to assume (cross-account) |
 | `--json` | Output the result as JSON |
 
@@ -311,7 +312,7 @@ polyris-build-lambda lambdas/load_orders --force  # replace an existing polyris/
 
 `polyris-validate`, `polyris-deploy`, `polyris-output` and `polyris-local` load a pipeline file the same way, so a file that validates also deploys.
 
-- A pipeline is every DAG the file's code makes: with or without `with`, through `@dag`, a helper function, or other files it runs. A DAG that a module it imports makes is not one.
+- A pipeline is every DAG the file's code makes: with or without `with`, through the `@dag` decorator, a helper function, or other files it runs. A DAG that a module it imports makes is not one.
 - While the file runs, its folder and then the folder above it come first on `sys.path`, and `sys.exit(0)` ends it normally.
 - Each DAG is one stack, so a `dag_id` made twice is refused.
-- With `--all`, `polyris-validate` and `polyris-deploy` load the folders directly in the current folder, each in its own Python process, so one folder's modules never reach another's. In each folder they load `dag.py` and every `.py` whose code imports `DAG`, `dag` or `Pipeline` from polyris, except test files: a Glue script that imports only `xcom` is never run, whatever its comments say. Both warn about a pipeline file in the current folder itself or deeper, which `--all` does not load, and refuse a `dag_id` that two files make.
+- With `--all`, `polyris-validate` and `polyris-deploy` load the folders directly in the current folder, each in its own Python process, so one folder's modules never reach another's. In each folder they load `dag.py` and every `.py` whose code imports a DAG maker (`DAG`, `dag` or `Pipeline`) from polyris, except test files: a Glue script that imports only `xcom` is never run, whatever its comments say. Both warn about a pipeline file in the current folder itself or deeper, which `--all` does not load, and refuse a `dag_id` that two files make.

@@ -165,9 +165,13 @@ describe('formatSchedule', () => {
 
     it.each([
         ['@hourly', 'hourly'], ['@daily', 'daily'], ['@weekly', 'weekly'],
-        ['@monthly', 'monthly'], ['@yearly', 'yearly'], ['@annually', 'yearly'], ['@once', 'once'],
+        ['@monthly', 'monthly'], ['@yearly', 'yearly'], ['@annually', 'yearly'],
     ])('shows the preset %s as %j', (preset, label) => {
         expect(formatSchedule(preset)).toBe(label);
+    });
+
+    it('shows @once as "manual": it has no schedule, as an empty one', () => {
+        expect(formatSchedule('@once')).toBe(formatSchedule(''));
     });
 
     it('has a word for every SDK schedule preset, and for nothing else (generated SCHEDULE_PRESETS)', () => {
@@ -183,6 +187,18 @@ describe('formatSchedule', () => {
     it('formats cron expressions', () => {
         expect(formatSchedule('cron(0 9 * * ? *)')).toBe('daily @ 09:00');
         expect(formatSchedule('cron(30 14 ? * MON *)')).toBe('Mon @ 14:30');
+        expect(formatSchedule('cron(0 9 ? * MON-FRI *)')).toBe('Mon-Fri @ 09:00');
+        expect(formatSchedule('cron(0 9 ? * MON,THU *)')).toBe('Mon,Thu @ 09:00');
+    });
+
+    it.each([
+        'cron(0 8 1 * ? *)',       // the 1st of a month read "daily @ 08:00"
+        'cron(0 8 * 12 ? *)',
+        'cron(0 8 * * ? 2027)',
+        'cron(0 8 ? * 2-6 *)',
+        'cron(0/15 * * * ? *)',
+    ])('keeps %s as written: a few words would hide when it runs', (schedule) => {
+        expect(formatSchedule(schedule)).toBe(schedule);
     });
 
     it('keeps an unrecognised schedule as written', () => {

@@ -264,6 +264,30 @@ def test_emr_rejects_step_without_jar():
                 pass
 
 
+@pytest.mark.parametrize(("step", "said"), [
+    ({"HadoopJarStep": {"Jar": "x.jar"}}, "requires a Name"),
+    ({"Name": "  ", "HadoopJarStep": {"Jar": "x.jar"}}, "requires a Name"),
+    ({"Name": "s", "HadoopJarStep": None}, "requires HadoopJarStep.Jar"),
+    ({"Name": "s", "HadoopJarStep": {"Jar": "x.jar", "MainClass": "com.acme.Job"}}, "HadoopJarStep.MainClass"),
+    ({"Name": "s", "HadoopJarStep": {"Jar": "x.jar"}, "ExecutionRoleArn": "arn"}, "ExecutionRoleArn"),
+])
+def test_emr_refuses_a_step_without_a_name_or_with_a_key_it_would_not_send(step, said):
+    """A step without Name failed at its run, and a MainClass was dropped without a word."""
+    from polyris import DAG, task
+    with DAG(dag_id="bad-emr3", schedule="@daily"):
+        with pytest.raises(ValueError, match=said):
+            task.emr_step(emr_cluster_id="j-ABC", emr_step=step)
+
+
+def test_the_emr_keys_the_decorator_accepts_are_those_run_task_sends():
+    from polyris.task import EMR_JAR_STEP_KEYS, EMR_STEP_KEYS
+    states = (Path(__file__).resolve().parents[2] / "sam/sfn_templates/helpers/run_task/sfn.tpl.json").read_text()
+    step = states[states.index('"Run_Task_EMR": {'):]
+    step = step[step.index('"Step": {'):step.index('"Output"')]
+    sent = set(re.findall(r'^\s+"(\w+)":', step, re.M)) - {"Step"}
+    assert sent == EMR_STEP_KEYS | EMR_JAR_STEP_KEYS
+
+
 def test_emr_rejects_plural_steps():
     """Reject the RunJobFlow-style plural 'Steps' — addStep.sync takes one step."""
     from polyris import DAG, task

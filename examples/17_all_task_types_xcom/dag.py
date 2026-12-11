@@ -9,7 +9,7 @@ Console)::
 
     seed_lambda           (Lambda, returns dict)
       → transform_spark   (Glue ETL Spark, xcom.push)
-      → aggregate_pyshell (Glue pythonshell, xcom.push)
+      → aggregate_glue    (Glue ETL Spark, xcom.push)
       → summary_athena    (Athena SQL — see limitation note)
       → resolve_athena    (Lambda, unpacks QueryExecutionId, returns real value)
       → compute_ecs       (ECS Fargate, xcom.push)
@@ -23,11 +23,11 @@ Per-task xcom pattern:
 * ``transform_spark`` — Glue ETL (Spark). Reads seed's ``s3_seed`` via
   ``xcom.get(None, "seed_lambda")`` in job code; enriches; writes bronze
   parquet; publishes ``{"bronze_rows", "s3_bronze"}`` via ``xcom.push()``.
-* ``aggregate_pyshell`` — Glue pythonshell. Reads transform via ``xcom.get()``;
+* ``aggregate_glue`` — Glue ETL (Spark). Reads transform via ``xcom.get()``;
   aggregates; publishes ``{"silver_count", "s3_silver"}`` via ``xcom.push()``.
 * ``summary_athena`` — Athena SQL. Its threshold is baked into the query **at
   DAG-definition time** (``SILVER_THRESHOLD``; Athena SQL can't call xcom at
-  runtime; see DATA_PASSING.md#emr-and-athena--reads-yes-xcompush-no). The
+  runtime; see DATA_PASSING.md#emr-and-athena--no-xcom). The
   task's xcom output is the ``run_task``-captured ``{QueryExecution: {QueryExecutionId: ...}}``
   AWS metadata — Athena has no SDK hook for ``xcom.push()``. Downstream reads
   that metadata and unpacks it.
@@ -45,9 +45,9 @@ Per-task xcom pattern:
   output``; the nested SM returns ``{"published_url"}`` as its Output, which
   ``run_task`` stores as this task's xcom.
 
-EMR is intentionally omitted: ``xcom.push()`` is not supported for EMR
-(``addStep.sync`` has no Environment field to inject POLYRIS_* env vars, and
-injecting via ``HadoopJarStep.Args`` would risk breaking user Spark parsers).
+EMR is intentionally omitted: an EMR step can neither read nor push xcom.
+``run_task`` gives a step no run context: ``addStep.sync`` has no Environment
+field, and the step's ``Args`` are the ones written at deploy.
 See docs/features/DATA_PASSING.md.
 
 The resource names follow the ``polyris-test-*`` style of
@@ -101,7 +101,7 @@ with DAG(
     # -----------------------------------------------------------------------
     #
     # Requires:
-    # - Glue job of Command Name "glueetl" (Spark), GlueVersion "4.0"+, DPUs
+    # - Glue job of Command Name "glueetl" (Spark), GlueVersion "5.0" (Python 3.11), DPUs
     # - the polyris SDK of your platform's version installed on the job; see
     #   docs/features/DATA_PASSING.md#installing-polyris-sdk-in-glue--ecs--batch--emr
     # - IAM: PolyrisTaskReadPolicy (xcom.get) + PolyrisTaskWritePolicy (xcom.push)
@@ -115,19 +115,19 @@ with DAG(
         pass
 
     # -----------------------------------------------------------------------
-    # 3. Aggregate — Glue pythonshell. Reads transform via xcom.get;
-    #    aggregates in-memory; xcom.push()es {silver_count, s3_silver}.
+    # 3. Aggregate — Glue ETL Spark. Reads transform via xcom.get;
+    #    aggregates; xcom.push()es {silver_count, s3_silver}.
     # -----------------------------------------------------------------------
     #
-    # Different Glue Command from #2 — Command Name "pythonshell", cheap
-    # (0.0625 DPU), used for lightweight/scripting workloads. Same xcom API.
+    # The same Glue Command as #2: a Python Shell job runs Python 3.9, and the
+    # polyris SDK needs 3.11 or newer.
     # -----------------------------------------------------------------------
     @task.glue_job(
-        job_name="polyris-test-xcom-all-aggregate-pyshell",
-        glue_arguments={"--variant": "pythonshell"},
+        job_name="polyris-test-xcom-all-aggregate-glue",
+        glue_arguments={"--layer": "silver"},
     )
-    def aggregate_pyshell():
-        """See glue_scripts/aggregate_pyshell.py."""
+    def aggregate_glue():
+        """See glue_scripts/aggregate_glue.py."""
         pass
 
     # -----------------------------------------------------------------------
@@ -158,7 +158,7 @@ with DAG(
     # -----------------------------------------------------------------------
     #
     # This is the documented "Lambda-after-Athena" pattern
-    # (docs/features/DATA_PASSING.md#emr-and-athena) that gives Athena results
+    # (docs/features/DATA_PASSING.md#emr-and-athena--no-xcom) that gives Athena results
     # a real xcom payload for anything downstream. The handler carries polyris
     # SDK (needed for xcom.get to unpack the metadata deterministically).
     #
@@ -249,7 +249,7 @@ with DAG(
     # ------------------------------------------------------------------
     seed = seed_lambda()
     bronze = transform_spark(seed)
-    silver = aggregate_pyshell(bronze)
+    silver = aggregate_glue(bronze)
     query = summary_athena(silver)
     verified = resolve_athena(query)
     metrics = compute_ecs(verified)

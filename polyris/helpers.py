@@ -31,6 +31,10 @@ def chain(*tasks):
         #   task1 >> task2 >> task4 >> task6
         #   task1 >> task3 >> task5 >> task6
     """
+    filled = [i for i, item in enumerate(tasks) if item != []]
+    if filled and filled[-1] - filled[0] + 1 != len(filled):
+        raise ValueError("chain() got an empty list between two others: what comes after it would wait for nothing. "
+                         "Leave the list out when it is empty.")
     for i in range(len(tasks) - 1):
         current = tasks[i]
         next_item = tasks[i + 1]
@@ -64,6 +68,7 @@ def cross_downstream(from_tasks, to_tasks):
         #   op2 >> op3
         #   op2 >> op4
     """
+    to_tasks = list(to_tasks)  # a generator would be used up by the first of from_tasks
     for from_task in from_tasks:
         for to_task in to_tasks:
             from_task >> to_task
@@ -103,7 +108,9 @@ class Label:
     def __lshift__(self, other):
         """Label(...) << task1 — completes the edge as `other >> downstream`,
         mirroring __rshift__'s completion of the forward chain."""
-        if self._downstream is not None:
+        if isinstance(other, Label):  # a << Label("x") << Label("y") << b: the second label waits for b too
+            other._downstream = self._downstream
+        elif self._downstream is not None:
             other >> self._downstream
         return other
     

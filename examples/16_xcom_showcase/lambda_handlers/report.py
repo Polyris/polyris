@@ -12,12 +12,12 @@ IAM: `PolyrisTaskReadPolicy` attached to the Lambda execution role (grants
 Task Detail Input tab after run:
     Three colored per-upstream cards (1.0.0 UI):
       * extract_dict         green success, expandable JSON payload
-      * extract_primitive    green success (or yellow "no output recorded" if
-                             extract_primitive raised — trigger_rule=all_done
-                             still lets this handler run)
-      * aggregate_glue       green if the Glue script called xcom.push(),
-                             yellow "AWS API response, not application data"
-                             banner if the Glue script omitted the push
+      * extract_primitive    green success (or red "failed" if extract_primitive
+                             raised and you marked it failed —
+                             trigger_rule=all_done still lets this handler run)
+      * aggregate_glue       green; the AWS response in place of data if the
+                             Glue script omitted the push (its own Output tab
+                             then shows the warning)
 """
 from polyris import xcom, XComMissingError, XComUpstreamFailedError
 

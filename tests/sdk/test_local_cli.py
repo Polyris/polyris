@@ -12,6 +12,7 @@ Coverage targets (after removing local.py from the omit list):
 - run_cli() all modes
 - main() all modes
 """
+import re
 import sys
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -19,6 +20,7 @@ from types import SimpleNamespace
 import pytest
 
 from polyris import DAG, task
+from polyris.steps import AthenaTask, ECSTask, GlueTask, LambdaTask, SNSTask
 from polyris.local import (
     TaskResult,
     ExecutionResult,
@@ -45,6 +47,41 @@ def _result(task_id, status):
 
 def _dep(node_id):
     return SimpleNamespace(node_id=node_id)
+
+
+_SFN = "arn:aws:states:us-east-1:123456789012:stateMachine:x"
+
+
+def _circle():
+    """Two tasks that wait for each other."""
+    with DAG("circle", schedule=None) as dag:
+        @task.sfn(arn=_SFN)
+        def a(): pass
+
+        @task.sfn(arn=_SFN)
+        def b(): pass
+
+        first, second = a(), b()
+        first >> second
+        second >> first
+    return dag
+
+
+def _with_steps(extracted=None):
+    """``extract``, then the Glue step ``clean``, then ``load``; and an SNS step, a branch of its own."""
+    with DAG("orders", schedule=None) as dag:
+        @task.sfn(arn=_SFN)
+        def extract():
+            if extracted is None:
+                raise ValueError("no file today")
+            return extracted
+
+        @task.sfn(arn=_SFN)
+        def load(): return {"loaded": True}
+
+        extract() >> GlueTask(step_id="clean", job_name="clean-orders") >> load()
+        SNSTask(step_id="notify", topic_arn="arn:aws:sns:us-east-1:123456789012:orders", message="started")
+    return dag
 
 
 def _fake_task(trigger_rule, dep_ids):
@@ -206,16 +243,10 @@ with DAG("blank-arn", schedule=None) as dag:
             _load_dag_from_file(str(f))
         assert exc.value.code == 1
 
-    def test_cyclic_dag_returns_valid_false(self, mocker):
+    def test_cyclic_dag_returns_valid_false(self):
         """validate() must detect cycles — generate_step_function_json never
         calls topological_sort(), so the cycle check must be explicit."""
-        with DAG("cycle-check", schedule=None) as dag:
-            @task.sfn(arn="arn:aws:states:us-east-1:123456789012:stateMachine:x")
-            def t(): pass
-            t()
-
-        mocker.patch.object(dag, 'topological_sort', side_effect=ValueError("Cycle detected: a → b → a"))
-        result = validate(dag, verbose=False)
+        result = validate(_circle(), verbose=False)
         assert result['valid'] is False
         assert any("Cycle" in e for e in result['errors'])
 
@@ -384,34 +415,24 @@ with DAG("blank-arn-dry", schedule=None) as dag:
         assert "check alpha" in out
         assert "check beta" in out
 
-    def test_topo_sort_error_is_printed(self, tmp_path, mocker, capsys):
-        """dry_run catches topological_sort exceptions and prints the error."""
-        dag_file = _make_dag_file(tmp_path, arns_real=True)
-        dag = _load_dag_from_file(dag_file)
-        mocker.patch.object(dag, 'topological_sort', side_effect=ValueError("cycle"))
-        dry_run(dag, show_mermaid=False)
+    def test_a_circle_is_printed_once(self, capsys):
+        """As the order that cannot be, and not again under Validation."""
+        assert dry_run(_circle(), show_mermaid=False)["valid"] is False
         out = capsys.readouterr().out
-        assert "❌ Error" in out
+        assert "❌ Error: Cycle detected in DAG: a -> b -> a" in out
+        assert out.count("Cycle detected") == 1
 
-    def test_cycle_error_not_printed_twice(self, tmp_path, mocker, capsys):
-        """dry_run must not reprint the cycle error in the Validation section —
-        it already appeared in the Execution Order section."""
-        dag_file = _make_dag_file(tmp_path, arns_real=True)
-        dag = _load_dag_from_file(dag_file)
-        mocker.patch.object(dag, 'topological_sort', side_effect=ValueError("Cycle: a → b"))
-        dry_run(dag, show_mermaid=False)
-        out = capsys.readouterr().out
-        assert out.count("Cycle: a → b") == 1
+    def test_show_asl_skipped_on_cycle(self, capsys):
+        """The generator does not sort the graph, so the ASL of a circle would mislead."""
+        dry_run(_circle(), show_asl=True, show_mermaid=False)
+        assert "Generated ASL" not in capsys.readouterr().out
 
-    def test_show_asl_skipped_on_cycle(self, tmp_path, mocker, capsys):
-        """dry_run must not print ASL when topological_sort fails — the generated
-        ASL would be misleading because generate_step_function_json ignores cycles."""
-        dag_file = _make_dag_file(tmp_path, arns_real=True)
-        dag = _load_dag_from_file(dag_file)
-        mocker.patch.object(dag, 'topological_sort', side_effect=ValueError("Cycle: a → b"))
-        dry_run(dag, show_asl=True, show_mermaid=False)
-        out = capsys.readouterr().out
-        assert "Generated ASL" not in out
+    def test_a_glue_step_is_listed_in_its_place(self, capsys):
+        """It runs as a row of the run, as a task does; the SNS step is a branch with no place in the order."""
+        dry_run(_with_steps(extracted={}), show_mermaid=False)
+        order = capsys.readouterr().out.split("Execution Order:")[1].split("Validation:")[0]
+        assert re.findall(r"\d\. (.+)", order) == ["extract", "clean (after: extract)", "load (after: clean)"]
+        assert re.findall(r"Type: +(\w+)", order) == ["sfn", "glue", "sfn"]
 
 
 # ─── run() ────────────────────────────────────────────────────────────────────
@@ -563,17 +584,56 @@ with DAG("cb-skip", schedule="@daily") as dag:
         result = _run_mock(dag, {}, None, None)
         assert result.task_results[0].output == {"result": 42}
 
-    def test_topo_sort_error_returns_failed(self, mocker):
-        """If topological_sort raises (e.g. cycle), status is 'failed'."""
-        with DAG("cycle-dag", schedule=None) as dag:
-            @task.sfn(arn="arn:aws:states:us-east-1:123456789012:stateMachine:x")
-            def t(): pass
-            t()
-
-        mocker.patch.object(dag, 'topological_sort', side_effect=ValueError("cycle"))
-        result = _run_mock(dag, {}, None, None)
+    def test_a_circle_fails_before_any_task_runs(self):
+        result = _run_mock(_circle(), {}, None, None)
         assert result.status == 'failed'
         assert result.task_results == []
+
+    def test_a_task_after_a_glue_step_runs(self):
+        """The mock left the step out, so it skipped every task after one; a deployed run runs them."""
+        result = run(_with_steps(extracted={"rows": 3}), task_mocks={"load": {"loaded": 3}})
+        assert [(r.task_id, r.status) for r in result.task_results] == [
+            ("extract", "success"), ("clean", "success"), ("load", "success")]
+        assert result.status == "success"
+
+    @pytest.mark.parametrize("step", [
+        lambda: GlueTask(step_id="step", job_name="j"),
+        lambda: LambdaTask(step_id="step", function_arn="arn:aws:lambda:us-east-1:123456789012:function:f"),
+        lambda: AthenaTask(step_id="step", query_string="SELECT 1", database="db", output_location="s3://out/"),
+        lambda: ECSTask(step_id="step", cluster="c", task_definition="t", subnets=["subnet-1"]),
+    ], ids=["glue", "lambda", "athena", "ecs"])
+    @pytest.mark.parametrize(("upstreams", "ends"), [
+        (("ok", "ok"), "success"), (("ok", "fails"), "upstream_failed"), (("ok", "skipped"), "skipped"),
+    ])
+    def test_every_kind_of_step_waits_for_every_upstream_to_succeed(self, step, upstreams, ends):
+        """As the engine starts it: a step's rule is ``all_success`` (``generators._step_spec``)."""
+        def made(name, what):
+            def body():
+                if what == "fails":
+                    raise ValueError("no file today")
+            made_task = task.sfn(arn=_SFN, task_id=name, trigger_rule="all_failed" if what == "skipped" else "all_success")(body)
+            return made_task()
+
+        with DAG("orders", schedule=None) as dag:
+            first = made("first", "ok")
+            after = [made(f"up{number}", what) for number, what in enumerate(upstreams)]
+            first >> after >> step() >> made("last", "ok")
+        started, completed = [], []
+        result = run(dag, on_task_start=started.append, on_task_complete=completed.append)
+        statuses = {r.task_id: r.status for r in result.task_results}
+        assert statuses["step"] == statuses["last"] == ends
+        assert started == [r.task_id for r in completed] == [r.task_id for r in result.task_results]
+        if ends == "success":
+            assert result.task_results[3].output == {"status": "completed", "task_id": "step"}
+
+    def test_a_step_takes_a_mock_result(self):
+        result = run(_with_steps(extracted={}), task_mocks={"clean": {"JobRunState": "SUCCEEDED"}})
+        assert result.task_results[1].output == {"JobRunState": "SUCCEEDED"}
+
+    def test_a_failure_before_a_glue_step_stops_what_follows_it(self):
+        result = run(_with_steps())
+        assert [(r.task_id, r.status) for r in result.task_results] == [
+            ("extract", "failed"), ("clean", "upstream_failed"), ("load", "upstream_failed")]
 
 
 # ─── _load_dag_from_file() ────────────────────────────────────────────────────

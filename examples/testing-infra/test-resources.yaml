@@ -203,13 +203,13 @@ Resources:
         ZipFile: |
           def handler(event, context):
               # Return a small, deterministic test output. Any upstream data and the
-              # injected run variables are echoed so you can see them in the console.
+              # run's date are echoed so you can see them in the console.
               return {
                   "ok": True,
                   "rows": 1000,
                   "path": "s3://example/test-output.json",
                   "upstream": event.get("upstream", {}),
-                  "variables": event.get("variables", {}),
+                  "current_date": event.get("current_date"),
               }
 
   # --------------------------------------------------------------- Step Functions

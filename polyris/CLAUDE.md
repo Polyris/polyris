@@ -234,32 +234,72 @@ Use `_flatten_asset_names(node)` (from `polyris/assets.py`) wherever a flat list
 of leaf asset names is needed: the SFN Map `Items` of the asset-subscription
 registration and the `assets` field it writes. `asset_names` is for display/repr only.
 
-## `_create_task` parameters that support `default_args` must default to `None`
+## A parameter `default_args` may set is a key of `task.DEFAULT_ARGS`
 
-Any parameter in `_create_task` that should fall back to `default_args` when not
-explicitly passed **must** have `Optional[...] = None` as its signature default —
-never a concrete value like `0`, `False`, or `"all_success"`.
+`DEFAULT_ARGS` maps each common parameter a DAG's `default_args` may set to its
+fallback. `_create_task` resolves each one in one place: the task's own value, else
+`default_args`, else the fallback; its signature default is `None`, which means "the
+caller did not pass it". `polyris-validate` warns on a `default_args` key that is not
+in `DEFAULT_ARGS`, from the same constant.
 
-A non-None default makes `param is not None` always `True`, so the
-`default_args.get(...)` fallback is never reached — the user's DAG-level default is
-silently ignored with no error.
+A non-None signature default makes the `default_args` fallback unreachable. That hid
+`trigger_rule`, `wait_before` and `skip_on_backfill` until PR #22, and `role` until the
+review of the docs (2026-12-11): a DAG's `default_args={"role": …}` was ignored, and its
+tasks ran as the platform's default task role (`tests/sdk/test_default_args.py`,
+`tests/sdk/test_task_roles.py` runs every role check for a role from `default_args`).
+A new parameter a DAG may share joins `DEFAULT_ARGS`.
 
-The pattern to follow:
+## A check of a pipeline belongs in `validate_asl_from_dag`
 
-```python
-# Signature — None means "caller did not pass this"
-trigger_rule: Optional[TriggerRuleLiteral] = None,
+`polyris-validate`, `polyris-deploy`, and the validation and dry run of `polyris-local`
+all call it. A check that one command makes alone is missing from the others: only
+`polyris-local` sorted the graph, so a circle of tasks was "Valid" and deployable
+(`tests/sdk/test_validation_structure.py`).
 
-# Task constructor — fall back to default_args, then the hardcoded default
-trigger_rule=(
-    trigger_rule if trigger_rule is not None
-    else default_args.get('trigger_rule', 'all_success')
-),
-```
+Whatever walks the graph takes the rows of a run (`generators.rows_of`, `rows_in_order`):
+the tasks, and the Glue, Lambda, Athena and ECS steps (`steps.WRAPPER_STEP_TYPES`), which
+have dependencies as tasks do. The first version of this check sorted the tasks alone, and
+`a >> step >> a` stayed "Valid"; the mock run of `polyris-local` skipped every task after a
+step (`test_a_task_after_a_glue_step_runs`); `polyris-output --graph` ended in an
+`AttributeError` on one (`test_a_step_is_drawn_as_a_task_is`).
 
-Fields affected historically: `trigger_rule`, `wait_before`, `skip_on_backfill`
-(fixed in PR #22). Apply this pattern to every new `_create_task` parameter whose
-value a user might want to set via `DAG(default_args={...})`.
+## An operand is connected in full, or refused
+
+`>>`, `<<` and a task's arguments take what they connect from one place, `polyris/wiring.py`.
+A class that stands for tasks or steps derives from `Wired` and says which of them it begins
+and ends with. It defines no operator of its own; only `Label`, which stands between two
+others and connects nothing itself, does. `connect` raises `TypeError` on an item it does not
+know, and a task group that holds no task raises `ValueError`. An argument may be any value,
+so `held_in` searches the containers it lists and passes over the rest.
+
+Each class had its own operators and its own `isinstance` checks, and many pairs of operands
+lost their connection without a word. `[a(), b()] >> c`, with a Glue step or a task without
+its brackets on the right, started all three at once. A task group held only what was defined
+in it, so the tasks of a file in Airflow's style, defined first and called in the group, were
+not connected at all. `polyris-validate` called both valid (`tests/sdk/test_wiring.py` tries
+every pair).
+
+A task belongs to one group: the one it is defined in, or else first used in (`Task._use`).
+In polyris a second `orders()` is the same task, written to name a dependency. The first fix
+put it into every group that called it, and files whose graphs were right got a circle.
+
+## Whether a pipeline has a schedule is `DAG.schedule_expression`
+
+A preset can stand for no schedule (`@once`), so `dag.schedule` being set says nothing.
+Every decision that depends on a schedule (the template's schedule, the schedule role
+it imports, the name-length guard, the state enforcement after a deploy) reads
+`DAG.schedule_expression`, which is `None` for manual, `@once` and asset schedules.
+`@once` made a `PipelineSchedule` with a null expression until the review of the docs
+(`test_only_a_pipeline_with_a_schedule_expression_has_a_schedule`).
+
+## An AWS override polyris reads is in the API's own spelling
+
+`run_task` adds its `POLYRIS_*` variables to each container under an ECS task's
+`ContainerOverrides` (Step Functions' PascalCase), and nowhere else. The DSL's example
+showed camelCase `containerOverrides`, which reached no container: `polyris-validate`
+refuses that spelling and warns when no container is named
+(`tests/sdk/test_validation_ecs_overrides.py`). A check that reads a user's AWS
+parameters reads the spelling the service takes, and refuses another one it would ignore.
 
 ## `@dag` decorator must forward `**kwargs` to `DAG()`
 
@@ -543,7 +583,7 @@ Rules:
 
 ## Graph traversal over tasks and assets must be iterative, never recursive
 
-`topological_sort` (dag.py) and `discover` (upstream_resolver.py) — and any future DFS over task
+`sorted_nodes` (dag.py) and `discover` (upstream_resolver.py) — and any future DFS over task
 or asset graphs — must use an explicit stack, not recursion. Python's default recursion limit is 1000;
 a linear pipeline with ~1000 tasks hits `RecursionError` with no useful diagnostic.
 

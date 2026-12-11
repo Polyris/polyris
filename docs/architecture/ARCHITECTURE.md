@@ -1,4 +1,6 @@
-# polyris Architecture
+# Architecture
+
+You don't need this page to write or run pipelines. It explains how polyris works inside: what starts a task, where a run's state is kept, and what happens when a part of it fails.
 
 ## Contents
 
@@ -12,7 +14,6 @@
 - [Cost Model](#cost-model)
 - [Task Status Lifecycle](#task-status-lifecycle)
 - [UI Architecture (React Console)](#ui-architecture-react-console)
-- [Debugging Guide](#debugging-guide)
 - [Glossary](#glossary)
 
 ## High-Level Overview
@@ -33,16 +34,15 @@ The sweeper checks what is due every 5 minutes, so a lost wake-up delays a task 
 
 ## Design Principles
 
-These are the load-bearing decisions the rest of the architecture follows from.
-(Each is expanded in its ADR; [the decisions index](../decisions/README.md) lists them.)
+The decisions the rest of the architecture follows from. Their reasons are in the [design decisions](../decisions/README.md) (ADRs), written for contributors.
 
 1. **Nothing to run — AWS runs it.** polyris has no scheduler, no worker pool
    and no orchestrator to operate. A pipeline compiles to a Step Functions state
    machine whose `Start_Run`, after the run's registration, writes its tasks as rows;
    EventBridge Scheduler triggers it. Step Functions runs each task's work
    (`run_task`), and a dispatcher Lambda, woken by the tasks table's stream,
-   decides from the rows which task starts next. Between runs the system scales
-   to zero ([README § Cost](../../README.md#cost)).
+   decides from the rows which task starts next. Between runs only a short
+   check runs, every five minutes ([What polyris costs](../getting-started/COST.md)).
 
 2. **Nothing hidden — decisions from rows and facts.** A task's state is its
    row, so the console shows why each task waits. The dispatcher decides a task
@@ -65,21 +65,21 @@ These are the load-bearing decisions the rest of the architecture follows from.
    output expired.
 
 5. **Single source of truth, generated.** Enum families and shared constants are
-   defined once in `polyris/constants.py` and code-generated into every Lambda
-   (`constants_generated.py`) and the UI (`ui/src/generated/enums.ts`), with CI
-   drift gates. Hand-maintained copies of the same vocabulary are treated as
-   bugs (see ADR #72, #83, #93 and #94, error codes).
+   defined once in `polyris/constants.py` and code-generated into the console's
+   API (`constants_generated.py`) and the UI (`ui/src/generated/enums.ts`), with
+   CI drift gates. The other Lambdas that decide and start tasks import them from
+   the SDK itself.
 
 6. **No silent failures.** A task that fails after its retries waits for an
    operator's decision, with the cause on its row. A failure of the platform
    itself is retried until it succeeds, fails the task it concerns with the real
-   cause, or shows in the console's bell or System status (ADR #130 §9).
+   cause, or shows in the console's bell or System status.
 
 ---
 
 ## Data Flow: "What Calls What"
 
-Use this section to debug "why didn't my task start?" — trace the chain step by step. [ADR #137](../decisions/adr-137-tasks-as-rows.md) is the full design.
+What each event starts, step by step. [ADR #137](../decisions/adr-137-tasks-as-rows.md) is the full design. If a task or a run does not do what you expect, start from [TROUBLESHOOTING.md](../operations/TROUBLESHOOTING.md).
 
 ### Flow 1: A scheduled run
 
@@ -99,7 +99,7 @@ start-run Lambda
      ▼  the tasks table's stream
 reconcile Lambda — the dispatcher: one pass over the run's rows
      ├─ decides each waiting row from its upstreams' rows and the asset facts,
-     │  read consistently, by its trigger rule (ADR #138)
+     │  read consistently, by its trigger rule
      ├─ ready ──────► writes deps_ready, then starts run_task under a derived name
      ├─ blocked ────► upstream_failed, or skipped (skip_origin = rule)
      └─ every row final ─► answers the run's token: the pipeline execution ends
@@ -161,7 +161,7 @@ asset-fanout Lambda
                     push retry row for the sweeper; anything else → warning
 ```
 
-A fact's partition is the partition of the run that produced it; Mark Successful records it for the marked run's date. A task is woken only when a fact serves its own run's date (hourly and daily: that date; weekly and monthly: its period or the one before), so a run for an old date never starts on today's fact.
+A fact's partition is the partition of the run that produced it; Mark Successful records it for the marked run's date. A task is woken only when a fact serves its own run's date: an hourly or daily fact serves the runs of the same day; a weekly or monthly one serves the runs from its own date to the end of the next week or month. So a run for an old date never starts on today's fact.
 
 The waiting task's side (a task with `wait_for`):
 
@@ -191,13 +191,13 @@ The tables involved, all created by the platform stack:
 ```
 The task's work fails after its retries (run_task)
      ├─ the row ─► waiting_decision, with the cause and the decision's deadline
-     └─ the operator decides in the console: Restart, Skip, Fail, Mark Successful
+     └─ the operator decides in the console: Restart, Skip, Mark Successful, Mark Failed
           └─ no decision by the deadline ─► the dispatcher fails the task
-A final failure decides the dependants by their rules (ADR #138); the run ends once
+A final failure decides the dependants by their rules; the run ends once
 every task is final, and fails if a task failed.
 ```
 
-A failure of the platform itself is retried until it succeeds, fails the task it concerns with the real cause, or shows in the console's bell or System status (ADR #130 §9).
+A failure of the platform itself is retried until it succeeds, fails the task it concerns with the real cause, or shows in the console's bell or System status.
 
 ### Flow 6: Pipeline Registration on Deploy
 
@@ -213,7 +213,7 @@ dynamodb.update_item (direct boto3 call from deploy.py)
 sfn.start_execution(register_only=true)  ← fire-and-forget
      ├─ Register_Pipeline ──────► pipeline-registry [updateItem: sfn_arn, spec_id, task_count, ...]
      └─ Register_Asset_Subscriptions (if asset triggers)
-          └─ Map ──────────────► asset-subscriptions [putItem]
+          └─ Map ──────────────► asset-subscriptions [updateItem]
 ```
 
 **On destroy:**
@@ -224,20 +224,6 @@ polyris-destroy
 CloudFormation delete_stack ◄── until the stack is gone: stop the pipeline's running runs
      └─ StateMachine deleted once none of its runs is left
 ```
-
-### Quick Debug Reference
-
-| Symptom | Where to look | Table / Service |
-|---------|--------------|-----------------|
-| Task stuck in `waiting` | The task in the console: why it waits, and since when. reconcile logs for its run | `pipeline-tokens` — the row's `reasons` and `attention_at` (its next check); `asset-events` — a fact for the run's date? |
-| Task never becomes `deps_ready` | reconcile logs for the run; its timeline's decisions | `pipeline-tokens` — the upstreams' rows of the same run |
-| Task `deps_ready` but not running | run_task's execution named by the row's `task_run_id` | `pipeline-tokens` — `start_failed_first`, `start_failures`; the bell |
-| The **System** pill in the console header is amber | "no connection" or "API error": its panel, and the console API's logs for `/api/pipelines`. Else its panel, or `GET /api/health` with a valid token → `findings`; sweeper logs | `pipeline-tokens` — the `_engine_health` row |
-| `wait_for` task not woken | asset_fanout and reconcile logs (`execution_name`) | `asset-events` — a fact for the run's partition? `dep-subscriptions` — `asset:{name}` pointer? |
-| Asset trigger didn't fire | `/aws/lambda/{namespace}-{stage}-polyris-asset-fanout` logs | `asset-events` + `asset-subscriptions` |
-| Pipeline not in UI after deploy | Check `polyris-deploy` output for registration step | `pipeline-registry` — is a row present for the pipeline name? |
-| Wrong DAG in UI for old execution | Check `dag_source` in API response | `run`: the run row's `spec_id` in `pipeline-specs`; `registry` (a run started before 1.3): the version deployed now |
-| Wrong trigger_rule result | The task's timeline: the dispatcher's decision and its reasons | reconcile logs for the run |
 
 ---
 
@@ -263,9 +249,9 @@ Each table's full name is `<namespace>-<stage>-polyris-<name>`.
 
 ## Trigger Rules
 
-Nine rules (ADR #138); `docs/features/DSL.md#trigger-rules` describes each one with an example, and `polyris/coordination/trigger_rules.py` is the one implementation, checked against the ADR's truth table (`tests/fixtures/trigger_rules_truth_table.json`).
+There are nine rules; [DSL.md](../features/DSL.md#trigger-rules) describes each one with an example. `polyris/coordination/trigger_rules.py` is the one implementation, checked against the truth table of [ADR #138](../decisions/adr-138-trigger-rules-after-run-end-change.md).
 
-A rule reads the final outcomes of its task's direct upstreams: a failed task is final only after the decision on it (ADR #114), and `stopped` is a final failure. It runs its task as soon as its condition holds, and decides the rest only once every upstream is final. A rule that needs success or no failure (`all_success`, `one_success`, `none_failed`, `none_failed_min_one_success`) ends a task that a final failure blocks `upstream_failed`; any other unmet rule ends it `skipped`, with `skip_origin = rule`. Only `all_success` reads a skip's origin: a rule's skip cascades, an operator's or a run's passes. A name the engine does not know fails its task.
+A rule reads the final outcomes of its task's direct upstreams: a failed task is final only after the decision on it, and `stopped` is a final failure. It runs its task as soon as its condition holds, and decides the rest only once every upstream is final. A rule that needs success or no failure (`all_success`, `one_success`, `none_failed`, `none_failed_min_one_success`) ends a task that a final failure blocks `upstream_failed`; any other unmet rule ends it `skipped`, with `skip_origin = rule`. Only `all_success` reads a skip's origin: a rule's skip cascades, an operator's or a run's passes. A name the engine does not know fails its task.
 
 ---
 
@@ -279,7 +265,7 @@ A rule reads the final outcomes of its task's direct upstreams: a failed task is
 | `running` | Its `run_task` runs the work |
 | `waiting_decision` | Failed after its retries: waits for an operator's decision until its deadline |
 | `success` | Completed successfully, or marked successful by an operator |
-| `failed` | Failed for good: an operator's Fail, the decision's deadline, a limit, or a start refused |
+| `failed` | Failed for good: marked failed by an operator, or no decision came by the deadline; its wait passed its limit; its start was refused, or kept failing for 6 hours; its work ended without recording an outcome, such as a `run_task` execution stopped in the AWS console; or polyris could not decide it, such as a trigger rule the platform does not know |
 | `skipped` | Skipped — by an operator (`skip_origin = manual`), by the run's `skip_tasks` (`run`), or by a trigger rule (`rule`) |
 | `upstream_failed` | Blocked: a final failure of an upstream means its rule can never hold |
 | `stopped` | Stopped by an operator or with its run |
@@ -303,17 +289,20 @@ One-line inventory — for what each one does see
 | `asset-fanout` | Takes new facts to the runs that wait for them, and starts the pipelines scheduled on them |
 | `sweeper` | Every 5 minutes: a pass over each due run, push retries and catch-up, the engine's self-check |
 | `console-api` | The console's REST API |
-| `notify` | Reserved for alert delivery: `run_task` invokes it when a task fails or recovers, and no route of this console configures a channel for it |
+| `ui-bootstrap` | On a stack installed by `polyris-up`: copies the console's files into its bucket and writes its `config.js` |
+| `bucket-cleanup` | Only with `AutoEmptyBucketsOnDelete=true`: empties the stack's buckets when the stack is deleted |
+| `notify` | Invoked by `run_task` when a task waits for a decision or a later attempt succeeds, and by the console after an operator's action; it logs the call and sends nothing: polyris sends no alert outside the console |
 
 ---
 
 ## Cost Model
 
-Full breakdown (per-run cost per AWS service, small-deployment total)
-is in the root [README § Cost](../../README.md#cost).
+What a task costs, what an idle platform costs and how to estimate your bill:
+[What polyris costs](../getting-started/COST.md).
 The runtime primitives — Step Functions transitions, Lambda invocations,
 DynamoDB read/write units, CloudWatch Logs GB — are all pay-per-request.
-No always-on control plane, so idle cost is near zero.
+No server runs all the time: between runs only the sweeper's check runs, every
+five minutes, so idle cost is near zero.
 
 ---
 
@@ -345,9 +334,9 @@ No always-on control plane, so idle cost is near zero.
                               └──────────────────┘
 ```
 
-A task of a paused run that becomes ready waits as `waiting_paused`: the dispatcher holds it, and starts it after the Resume. Tasks that already run go on. A pause lasts until it is lifted (ADR #137 §5).
+A task of a paused run that becomes ready waits as `waiting_paused`: the dispatcher holds it, and starts it after the Resume. Tasks that already run go on. A pause lasts until it is lifted.
 
-**Final for the engine** (`SETTLED_STATUSES`): success, failed, skipped, upstream_failed and stopped. Any final task can be restarted; a Restart puts it back to `waiting`.
+**Final statuses** (`SETTLED_STATUSES`): `success`, `failed`, `skipped`, `upstream_failed` and `stopped`, and on rows from before 1.3 also `succeeded` and `aborted`. A run ends once each of its tasks has one. A task in a final status, or in `waiting_decision`, can be restarted: a Restart puts it back to `waiting`. It is refused while a Stop of the run is in progress, once the run started more than nine months ago, and for a run from before 1.3.
 
 ---
 
@@ -365,7 +354,7 @@ The web console follows a clear data separation pattern:
 │  │              │  │              │  │               │ │
 │  │ • Pipelines  │  │ • Navigation │  │ ?pipeline=x   │ │
 │  │ • Tasks      │◄─┤ • Modals     │◄─┤ &date=...     │ │
-│  │ • Runs       │  │ • Filters    │  │ &view=dag     │ │
+│  │ • Runs       │  │ • Filters    │  │ &mode=dag     │ │
 │  │ • Health     │  │ • Theme      │  │               │ │
 │  └──────┬───────┘  └──────────────┘  └───────────────┘ │
 │         │                                                │
@@ -376,39 +365,9 @@ The web console follows a clear data separation pattern:
   API Gateway → Lambda (console_api) → DynamoDB
 ```
 
-**Key pattern (ADR #22):** All UI reads come from DynamoDB. The console asks Step Functions nothing about a run (ADR #137 §4): it starts a run, and stops the `run_task` of a task an operator acts on.
-
-**Store subscriptions:** All components use `useShallow` selectors from Zustand to subscribe to only the fields they need, preventing cascade re-renders when unrelated state changes.
-
-**Bundle optimization:** `TaskDetailModal` is lazy-loaded via `React.lazy()` — it's only fetched when first opened (~50KB deferred from initial load).
-
-**Testing:** Vitest + Testing Library. ReactFlow components are tested via mock renderers that output DOM-testable `<div>` elements.
+**Key pattern:** All UI reads come from DynamoDB. The console asks Step Functions nothing about a run: it starts a run, and stops the `run_task` of a task an operator acts on.
 
 Component details, accessibility and testing patterns: [DEVELOPMENT.md](../tools/DEVELOPMENT.md#console-ui).
-
----
-
-## Debugging Guide
-
-> For detailed solutions with commands, see [TROUBLESHOOTING.md](../operations/TROUBLESHOOTING.md).
-
-### Task stuck in "waiting"
-
-1. Open the task in the console: it shows why it waits (its reasons) and since when.
-2. Search the reconcile Lambda's logs for its run: each decision gives its reasons. The sweeper checks a run with waiting rows 10, 20, then every 30 minutes; if the console's System status says the periodic re-check is not running, that check is not happening.
-3. For `wait_for`: `dep-subscriptions` holds one `asset:{name}` pointer per asset, with the task's `execution_name`; `asset-events` must hold a fact for the run's partition.
-
-### Pipeline doesn't start
-
-1. Check the pipeline's **EventBridge schedule** (`…-schedule`) — is it enabled, and is the expression right?
-2. Check the pipeline's **state machine** — a run that fails at once can be a pipeline deployed for 1.2: the console marks it "redeploy needed".
-3. Check the **pipeline registry** — is the pipeline registered?
-
-### Task fails immediately
-
-1. Check the task's **ARN or name** — is it right?
-2. Check **IAM** — may the role the task's work starts as (the default task role, or the task's `role=`) start it? See [TROUBLESHOOTING.md](../operations/TROUBLESHOOTING.md#task-fails-immediately).
-3. Check the task's own **logs** — what is the error?
 
 ---
 
@@ -418,7 +377,6 @@ The engine's own terms, for contributors. The terms a pipeline author meets (run
 
 | Term | Definition |
 |------|------------|
-| **Run** | One execution of a pipeline: a run row and one task row per task |
 | **Run row** | `_run_{execution}`: the run's token, its stop mark, its pauses and its requests |
 | **Task row** | A task's state in a run, keyed `{task}-{date}-{short}` |
 | **Dispatcher** | The reconcile Lambda: decides rows from rows and facts, starts `run_task`, answers the run |

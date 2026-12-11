@@ -26,8 +26,8 @@ Authentication:
 Usage:
     polyris-register <sfn-arn>
     polyris-register arn:aws:states:us-east-1:123456789:stateMachine:my-pipeline
-    polyris-register --name my-pipeline --profile prod
-    polyris-register --name my-pipeline --role-arn arn:aws:iam::123:role/deploy-role
+    polyris-register arn:aws:states:us-east-1:123456789:stateMachine:my-pipeline --profile prod
+    polyris-register --name my-pipeline   # needs states:ListStateMachines, which the deploy policy lacks
 """
 
 import argparse
@@ -36,7 +36,7 @@ import os
 import sys
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
-from typing import Optional
+from typing import Any, Dict, List, Optional
 
 from ._ansi import colorize_parser
 
@@ -197,6 +197,10 @@ def register_pipeline(sfn_arn: str, region: Optional[str] = None, profile: Optio
         }
 
 
+class AmbiguousPipeline(Exception):
+    """Several deployed pipelines have the name to register."""
+
+
 def find_sfn_arn(name: str, region: str, namespace: Optional[str] = None, profile: Optional[str] = None, role_arn: Optional[str] = None) -> Optional[str]:
     """
     Find Step Function ARN by name.
@@ -204,15 +208,16 @@ def find_sfn_arn(name: str, region: str, namespace: Optional[str] = None, profil
     Args:
         name: Pipeline name (dag_id)
         region: AWS region
-        namespace: Optional namespace prefix
+        namespace: How the state machine's name starts: `acme`, or `acme-dev` for one stage
         profile: AWS profile name
         role_arn: IAM role ARN to assume
 
     Returns:
-        Full ARN if the paginator finds an exact or namespace-prefixed match;
-        None if the paginator succeeds with no match (true "not found").
+        The ARN of the one pipeline named ``name``, by its dag_id or by its state
+        machine's full name; None if there is none (true "not found").
 
     Raises:
+        AmbiguousPipeline: several match, such as one per stage.
         ClientError: paginator call failed — AccessDenied, throttling, service
             outage. Callers must distinguish this from None; a bare
             `except ClientError: return None` here turned every IAM denial
@@ -222,33 +227,22 @@ def find_sfn_arn(name: str, region: str, namespace: Optional[str] = None, profil
     """
     sfn = get_sfn_client(region, profile, role_arn)
 
-    paginator = sfn.get_paginator('list_state_machines')
-
-    # None means "paginator succeeded, no match" — a genuine "not found".
-    # ClientError propagates so the caller can distinguish AccessDenied,
-    # throttling, and service outages from "pipeline does not exist"; a
-    # bare `except ClientError: return None` here turned every IAM denial
-    # into a misleading "pipeline not found" message and sent operators
-    # hunting for the wrong problem.
-    for page in paginator.paginate():
-        for sm in page['stateMachines']:
-            sm_name = sm['name']
-            # Match exact name or namespace-prefixed name. When a
-            # namespace is given, it must actually match (as the prefix
-            # segment deploy_pipeline uses: f"{namespace}-{stage}-
-            # polyris-{dag_id}") — previously `namespace` was accepted
-            # and documented (--namespace CLI help, this docstring) but
-            # never actually checked, so two different namespaces
-            # sharing a dag_id (e.g. "orders" registered under both
-            # "team-a" and "team-b") silently resolved to whichever one
-            # the AWS API happened to list first, regardless of which
-            # namespace was explicitly requested.
-            if namespace and not sm_name.startswith(f"{namespace}-"):
-                continue
-            if sm_name == name or sm_name.endswith(f'-{name}'):
-                return sm['stateMachineArn']
-
-    return None
+    # A pipeline's state machine is {namespace}-{stage}-polyris-{dag_id}. Matching any name that ends in
+    # -{name} took `acme-dev-polyris-orders-daily` for a pipeline `daily`, the first one listed won, and a
+    # state machine of the user's own, named exactly `orders`, was started in place of the pipeline.
+    found: List[Dict[str, Any]] = [
+        sm
+        for page in sfn.get_paginator('list_state_machines').paginate()
+        for sm in page['stateMachines']
+        if (not namespace or sm['name'].startswith(f"{namespace}-"))
+        and "-polyris-" in sm['name']
+        and (sm['name'] == name or sm['name'].endswith(f"-polyris-{name}"))
+    ]
+    if len(found) > 1:
+        raise AmbiguousPipeline(
+            f"{len(found)} pipelines are named '{name}': pass the ARN of the one you mean:\n"
+            + "\n".join(f"  {sm['stateMachineArn']}" for sm in found))
+    return found[0]['stateMachineArn'] if found else None
 
 
 def main():
@@ -260,14 +254,14 @@ Examples:
     # Register by ARN (uses default credentials)
     polyris-register arn:aws:states:us-east-1:123456789:stateMachine:my-pipeline
     
-    # Register by name with AWS profile
-    polyris-register --name my-pipeline --profile prod
+    # Register by ARN with an AWS profile (a pipeline author's deploy policy allows it)
+    polyris-register arn:aws:states:us-east-1:123:stateMachine:my-pipeline --profile prod
     
     # Use AWS_PROFILE environment variable
-    AWS_PROFILE=prod polyris-register --name my-pipeline
+    AWS_PROFILE=prod polyris-register arn:aws:states:us-east-1:123:stateMachine:my-pipeline
     
     # Register by assuming IAM role
-    polyris-register --name my-pipeline --role-arn arn:aws:iam::123:role/deploy-role
+    polyris-register arn:aws:states:us-east-1:123:stateMachine:my-pipeline --role-arn arn:aws:iam::123:role/deploy-role
     
     # Cross-account: use profile to assume role in another account
     polyris-register --name my-pipeline --profile dev --role-arn arn:aws:iam::456:role/prod-deploy
@@ -297,7 +291,7 @@ Authentication:
     )
     parser.add_argument(
         '--namespace',
-        help='Namespace prefix for pipeline search'
+        help="How the state machine's name starts, for the search by name: acme, or acme-dev for one stage"
     )
     parser.add_argument(
         '--profile', '-p',
@@ -349,9 +343,15 @@ Authentication:
             else:
                 print(f"❌ {error}")
             sys.exit(1)
+        except AmbiguousPipeline as e:
+            if args.json:
+                print(json.dumps({'success': False, 'error': str(e)}, indent=2))
+            else:
+                print(f"❌ {e}")
+            sys.exit(1)
 
         if not sfn_arn:
-            error = f"Pipeline '{args.name}' not found in {args.region}"
+            error = f"Pipeline '{args.name}' not found in {args.region or 'the region of your AWS profile'}"
             if args.json:
                 print(json.dumps({'success': False, 'error': error}, indent=2))
             else:

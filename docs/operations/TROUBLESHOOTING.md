@@ -1,4 +1,4 @@
-# Troubleshooting Guide
+# Troubleshooting
 
 Symptoms you may meet when you deploy and run pipelines, what to check and how to fix each. Start from the console: the task modal, the bell and the **System** status name most causes.
 
@@ -39,7 +39,7 @@ Then start a run from the console. After an upgrade, redeploy every pipeline.
    aws dynamodb get-item --table-name "${NAMESPACE}-${STAGE}-polyris-pipeline-registry" --key '{"pipeline_name": {"S": "my-pipeline"}}'
    ```
 
-**Fix:** run `polyris-deploy` again, or `polyris-register --name my-pipeline` ([REGISTRATION.md](../features/REGISTRATION.md#manual-registration-cli)). Each run also registers its pipeline as its first step, so a run started in the AWS console brings it back too.
+**Fix:** run `polyris-deploy` again, or `polyris-register` with the pipeline's state machine ARN, `arn:aws:states:<region>:<account>:stateMachine:<namespace>-<stage>-polyris-my-pipeline` ([REGISTRATION.md](../features/REGISTRATION.md#manual-registration-cli)). Each run also registers its pipeline as its first step, so a run started in the AWS console brings it back too.
 
 ---
 
@@ -62,8 +62,8 @@ aws scheduler get-schedule --name "${NAMESPACE}-${STAGE}-polyris-my-pipeline-sch
 **Symptoms:** a run shows running, but none of its tasks is active.
 
 **Check:**
-1. **The bell:** a `coordination` warning about the run names what keeps it from ending. polyris tries again every few minutes.
-2. **Paused or waiting tasks:** a task in `waiting_paused` or `waiting_decision` keeps the run open until you resume the run or decide the task.
+1. **The bell:** a **Coordination problem** about the run names what keeps it from ending. polyris tries again every few minutes.
+2. **Paused or waiting tasks:** a task in `waiting_paused` keeps the run open until you resume the run. One in `waiting_decision` keeps it open until you decide, or until the decision timeout (5 hours by default), when the task fails.
 
 **Fix:** if the cause stays, stop the run from the console, or:
 ```bash
@@ -86,14 +86,16 @@ curl -X POST "${API_URL}/api/execution-stop?pipeline_execution=my-pipeline-run-2
 
 **Fix:**
 - An upstream task or asset is missing: run its producer for that date, or mark the upstream task successful in the console.
-- Everything is in place: polyris re-checks a waiting task after 10 and 20 minutes, then every 30 minutes, and starts it at the next check. A `sweeper` warning in the bell means the instant wake-up was lost.
+- Everything is in place: polyris checks every open run again at least about every 40 minutes, and starts the task at the next check. **Wake-up was delayed** in the bell means the instant wake-up was lost.
 - The task should not wait at all: skip it or mark it successful from the task modal.
 
 ---
 
 ### Task fails immediately
 
-**Symptoms:** a task goes to "failed" within seconds. The task modal's Details tab shows the error.
+**Symptoms:** a task's work fails within seconds of its start, at every retry. After the last one the task stops at **Needs decision** (`waiting_decision`), and fails after 5 hours if nobody decides. The task modal's Details tab shows the error.
+
+For a task that ran a while and then failed, start from [Handle a failed task](../how-to/handle-a-failed-task.md).
 
 **Check:**
 1. **The task's ARN** exists:
@@ -107,7 +109,7 @@ curl -X POST "${API_URL}/api/execution-stop?pipeline_execution=my-pipeline-run-2
    For a task with `role=`, pass that role's ARN as `--policy-source-arn`, with credentials for the account it is in. An error about assuming the role means its trust policy does not name the orchestration role ([give-a-task-a-role-of-its-own.md](../how-to/give-a-task-a-role-of-its-own.md)).
 3. **The work's own logs** in CloudWatch, for an error inside the job.
 
-**Fix:** correct the ARN or the permissions, then restart the task.
+**Fix:** correct the ARN or the permissions, then press **Restart Task**.
 
 ---
 
@@ -153,7 +155,7 @@ A skip by a trigger rule passes on through `all_success`; a skip by an operator,
    ```bash
    aws dynamodb query --table-name "${NAMESPACE}-${STAGE}-polyris-asset-events" --key-condition-expression "asset_name = :asset" --expression-attribute-values '{":asset": {"S": "raw/orders"}}' --no-scan-index-forward --limit 5
    ```
-3. **The bell** has a `push` warning when polyris could not start the pipeline; it tries again.
+3. **The bell** shows **Asset-scheduled run not started** when polyris could not start the pipeline; it tries again.
 
 **Fix:**
 - No subscription: redeploy the consumer pipeline.
@@ -166,7 +168,7 @@ A skip by a trigger rule passes on through `all_success`; a skip by an operator,
 
 The **System** pill in the console's header turns amber when task coordination or the console's own checks need attention, and a toast names each new problem once. Click the pill: the **System status** panel lists each problem with the resource it concerns, what still works, the fix and a command you can copy. After a fix, the next check clears it within 5 minutes. `GET /api/health` with a token returns the same list in `findings` ([API.md → Health](API.md#health)).
 
-Each problem in the panel says what still works and what to do. Until it clears, tasks may start up to 30–40 minutes late. "No check has run yet" is normal for the first 5 minutes after an install or upgrade.
+Each problem in the panel says what still works and what to do. Until it clears, tasks may start up to 40 minutes late, and pipelines scheduled on assets up to an hour late. "No check has run yet" is normal for the first 5 minutes after an install or upgrade.
 
 A grey **System · status unknown** means the console could not read `/api/health`. An amber **System · no connection** means the console cannot reach its API: check your connection, and see [Console shows "Loading..." forever](#console-shows-loading-forever). An amber **System · API error** means the API answers with an error, such as an expired sign-in or a 500: the panel says which. The console retries on its own; **Retry now** retries at once.
 
@@ -191,7 +193,7 @@ The pipeline stack's first create failed, and CloudFormation cannot update such 
    The platform is older than this polyris (1.4.0). Ask whoever installs the platform to run polyris-up 1.4.0.
 ```
 
-**Cause:** the platform is older than your polyris. `PipelineScheduleRoleArn` alone means a platform of 1.3 and a scheduled pipeline: a pipeline without a schedule still deploys to it. **Fix:** the infrastructure engineer upgrades the platform ([manage-the-platform.md](../how-to/manage-the-platform.md#upgrade-to-140)).
+**Cause:** the platform is older than your polyris. `PipelineScheduleRoleArn` alone means a platform of 1.3 and a scheduled pipeline: a pipeline without a schedule still deploys to it. **Fix:** the infrastructure engineer upgrades the platform ([Upgrade to 1.4](../how-to/upgrade-to-1.4.md)).
 
 Also check that `--stack`, or `stack_name` in `config.py`, names the platform stack (`<namespace>-<stage>`, the one `polyris-up` installed), not a pipeline stack:
 ```bash
@@ -227,9 +229,9 @@ aws iam simulate-principal-policy --policy-source-arn "arn:aws:iam::123456789012
 
 **Symptoms:** the first deploy on 1.4 of a pipeline scheduled before 1.4 failed, and its rollback stopped on `PipelineSchedule` with `not authorized to perform: iam:PassRole` on `…-scheduler-role`.
 
-**Cause:** the deploy ran under the deploy policy alone, after the old deploy permissions were detached. Only those, or the infrastructure engineer's credentials, may pass the pipeline's own scheduler role back to its schedule ([Upgrade to 1.4.0](../how-to/manage-the-platform.md#upgrade-to-140)).
+**Cause:** the deploy ran under the deploy policy alone, after the old deploy permissions were detached. Only those, or the infrastructure engineer's credentials, may pass the pipeline's own scheduler role back to its schedule ([Upgrade to 1.4](../how-to/upgrade-to-1.4.md)).
 
-**Fix:** finish the rollback without that step, as the author: `aws cloudformation continue-update-rollback --stack-name <pipeline stack> --resources-to-skip PipelineSchedule`. The schedule keeps the platform's schedule role, which works. Fix the first failure the stack's events name, before the rollback, and deploy again. The old scheduler role is then left behind: the infrastructure engineer deletes it as in step 5 of the upgrade. Don't attach the old permissions again to recover: they let an author make any role.
+**Fix:** the infrastructure engineer finishes the rollback without that step, under the install permissions, since the deploy policy does not grant `cloudformation:ContinueUpdateRollback`: `aws cloudformation continue-update-rollback --stack-name <pipeline stack> --resources-to-skip PipelineSchedule`. The schedule keeps the platform's schedule role, which works. Fix the first failure the stack's events name, before the rollback, and deploy again. The old scheduler role is then left behind: the infrastructure engineer deletes it as in step 5 of the upgrade. Don't attach the old permissions again to recover: they let an author make any role.
 
 ---
 
@@ -254,12 +256,14 @@ aws iam simulate-principal-policy --policy-source-arn "arn:aws:iam::123456789012
 
 ### "its state machine would be named like the platform's own"
 
-**Symptoms:** `polyris-validate` refuses a DAG whose `dag_id` ends like one of the platform's state machines, such as `bulk-backfill` or `test-quick`:
+**Symptoms:** `polyris-validate` refuses a DAG whose `dag_id` is the name of one of the platform's state machines, such as `bulk-backfill` or `test-quick`:
 ```text
 ❌ DAG 'bulk-backfill': its state machine would be named like the platform's own 'bulk-backfill' (<namespace>-<stage>-polyris-bulk-backfill), which no pipeline may start. Pick another dag_id.
 ```
 
-**Fix:** rename the DAG. The platform's roles and policies refuse to start a state machine of that name, so its runs could never start.
+It refuses a `dag_id` such as `schedule-role` or `orchestration-role` in the same way, with `its stack would export its state machine as …, the platform's own export`.
+
+**Fix:** rename the DAG. The platform's roles and policies refuse to start a state machine of that name, and CloudFormation refuses two exports of one name.
 
 ---
 
@@ -267,13 +271,13 @@ aws iam simulate-principal-policy --policy-source-arn "arn:aws:iam::123456789012
 
 **Symptoms:** `polyris-deploy` or `polyris-up` stops with `The template of change set … is not the one uploaded for …: the object was changed between its upload and the change set. Nothing was deployed; the change set is deleted.`
 
-**Cause:** something wrote the template's S3 object between its upload and the change set. **Fix:** check who may write the bucket named in the message (the platform's results bucket for `polyris-deploy`, the artifacts bucket for `polyris-up`), then run the command again.
+**Cause:** something wrote the template's S3 object between its upload and the change set. **Fix:** check who may write the bucket it was uploaded to, then run the command again. That is `<namespace>-<stage>-polyris-results` for `polyris-deploy`, and `polyris-artifacts-<account>-<region>` for `polyris-up`.
 
 ---
 
 ### `Unknown stage 'dev'`
 
-`polyris-deploy` stops with `Unknown stage 'dev'. Configured stages: [...]` when your `config.py` has no such stage. Add it to `ENVIRONMENTS`; the key is the stage name:
+`polyris-deploy` stops with `Unknown stage 'dev'. Configured stages: [...]` when your `config.py` has no such stage. Nothing was deployed. Correct `--stage` or `DEFAULT_STAGE`, or add the stage to `ENVIRONMENTS`; the key is the stage name:
 
 ```python
 ENVIRONMENTS = {
@@ -295,7 +299,7 @@ See [CONFIGURATION.md](../reference/CONFIGURATION.md).
 
 To import polyris in your own Python (tests, CI):
 ```bash
-pip install "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.3.0.tar.gz"
+pip install "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.4.1.tar.gz"
 ```
 Use the tag of your platform's version.
 
@@ -309,7 +313,16 @@ Use the tag of your platform's version.
 1. Open `<console URL>/config.js`: its `API_URL` should be the `ConsoleApiUrl` stack output followed by `/api`.
 2. The browser's console (F12 → Console) for errors.
 
-**Fix:** run `polyris-up` again; it rewrites `config.js` from the stack's outputs.
+**Fix:** the stack writes `config.js` itself (its `UiBootstrap` resource), when it is created and when an update changes the release or a value the file holds. `polyris-up` of the release the stack already runs prints `already up to date` and rewrites nothing. To correct the file on an unchanged stack, fix it by hand with the stack's `ConsoleUiBucket` and `ConsoleUiDistributionId` outputs:
+
+```bash
+aws s3 cp s3://<ConsoleUiBucket>/config.js config.js
+# set API_URL in config.js to the ConsoleApiUrl output followed by /api
+aws s3 cp config.js s3://<ConsoleUiBucket>/config.js --content-type application/javascript --cache-control "public, max-age=0, must-revalidate"
+aws cloudfront create-invalidation --distribution-id <ConsoleUiDistributionId> --paths /config.js
+```
+
+On a stack deployed from a checkout, run `ui/deploy.sh` again instead ([FROM_SOURCE.md](../deployment/FROM_SOURCE.md)).
 
 ---
 

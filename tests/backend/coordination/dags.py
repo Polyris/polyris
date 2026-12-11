@@ -9,7 +9,7 @@ from world import TASK_ARN
 
 with warnings.catch_warnings():
     warnings.simplefilter("ignore")           # the asset API's ExperimentalWarning
-    from polyris import DAG, task
+    from polyris import DAG, S3Task, task
     from polyris.assets import Asset
 
 
@@ -38,6 +38,22 @@ def pipeline(dag_id: str, tasks: Sequence[Tuple[str, Dict[str, Any]]],
                 made[name] = task.sfn(arn=TASK_ARN.format(name), task_id=name, **kwargs)(body)()
             for upstream, downstream in edges:
                 made[upstream] >> made[downstream]
+    return dag
+
+
+def with_marker(dag_id: str, *, schedule: str) -> Any:
+    """docs/features/DSL.md's *Direct steps*: one `load` task beside a direct step that writes
+    `markers/<the run's date>/started` to S3, in a pipeline without variables."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        with DAG(dag_id, schedule=schedule) as dag:
+            def body() -> None:
+                """A user task; the harness finishes it with World.complete."""
+
+            task.sfn(arn=TASK_ARN.format("load"), task_id="load")(body)()
+            S3Task(step_id="write_marker", operation="put_object", bucket="acme-reports",
+                   key="{% 'markers/' & $states.input.current_date & '/started' %}",
+                   body="{% $string({'date': $states.input.current_date}) %}")
     return dag
 
 

@@ -17,12 +17,49 @@
 
 - A run that the `bulk-backfill` state machine starts carries `triggered_by` = `backfill`; it carried `unknown`.
 
+## v1.4.1 - 2026-12-11
+
 ### Fixed
 
+- **A pipeline whose tasks depend on each other in a circle passed `polyris-validate` and `polyris-deploy`**, and its tasks waited for each other: the run stayed open until a timeout or someone in the console ended them. Both now refuse a circle of tasks and steps and name it, as they refuse a dependency on a task of another `DAG`. A pipeline that is already deployed with one keeps running as it is, and its next deploy is refused. That includes one whose runs do finish, because a rule such as `one_success` starts a task of the circle before the rest of it: remove the dependency that closes the circle.
+- `@task.emr_step` refuses a step without a `Name`, which failed when the run started it, and a key polyris does not send, such as `HadoopJarStep.MainClass`, which was dropped without a word.
+- `polyris-register --name` registered the first state machine whose name ended like the pipeline's, and could start a state machine of your own with that name. It now takes the pipeline's name (`orders`) or its state machine's full name, no longer a part such as `dev-polyris-orders`, and lists the ARNs when several platforms have the pipeline.
+- `polyris-deploy` with a stage that `config.py` lacks says so first, instead of ending in a traceback or blaming a task's `role`.
+- The console shows `cron(0 9 ? * MON-FRI *)` as `Mon-Fri @ 09:00`, and a cron limited by a day of the month, a month or a year as written; a monthly one read `daily @ 08:00`.
+- The console's new-password form asks for what the user pool requires: no special character.
+- The API's `MISSING_PARAM` error carries its `request_id`.
+- **A dependency could get lost without a word**, and the task started at once instead of waiting; `polyris-validate` called the pipeline valid. It happened in these forms:
+  - a list next to a task written without its brackets, or next to a `GlueTask`, `LambdaTask`, `AthenaTask` or `ECSTask`: in `[a(), b()] >> c`, `c` waited for neither;
+  - a task group whose tasks are defined before it and used in it, or with another group or one of those steps inside: what stood next to the group was not connected to them;
+  - a task passed to another without its brackets, or inside a tuple, a set, a dict or a generator: `load(extract)`.
+
+  All of these connect now, and `[b(), c()] << a()` works. **A pipeline that lost a dependency gets it back at its next deploy**, so its tasks start in the order that its file says: compare the graph of `polyris-output --graph` with what you meant. Its direct upstreams may change by that, and with them what it finds in its input. With `a(extract())` in a group and `config() >> group`, `extract` waits for `config` now, and `a` no longer gets `config`'s output in its event: if it reads that, connect the two directly.
+
+  Some files that loaded before are refused, each with the reason: one where the dependency closes a circle; one with `None` or another object in a list next to a task or a group; one that connects a task group without tasks, even at the end of a chain; one with an empty list between two others in `chain()`; and one that passes a direct step, such as `SNSTask`, to a task.
+- `polyris-output --graph` ended in an error on a pipeline where a task waits for a `GlueTask`, `LambdaTask`, `AthenaTask` or `ECSTask`, and left such a step out otherwise. The other diagrams left `LambdaTask` out.
+- `polyris-local` left those steps out: its mock run skipped a task that waited for one, which a deployed run does not. The mock run and the dry run's order now take them in; `task_results` and the callbacks name them too.
+- Every deploy of a pipeline with a `Succeed` step, or with `Wait(timestamp_path=…)`, failed: AWS refuses the definition that polyris made of them. Both deploy now.
+- Most examples that an editor shows for the steps did not work. An expression such as `{% $.current_date %}` is refused by AWS: write `$states.input.current_date`. And AWS does not evaluate an expression inside a text: `"input/{% … %}/data.json"` became the name of the S3 object. Make the whole text the expression, as in `"{% 'input/' & $states.input.current_date & '/data.json' %}"`.
+- The console loads its fonts from your platform. They came from Google's servers, so each user's browser called Google.
+- The console is built with Next.js 16.5, and every package with a known vulnerability is updated: `npm audit` listed 22, two of them critical, and now lists none. A deployed console runs none of the affected parts.
+- The console's Help tells you to restart a failed task, as the button does, not to retry it. The pipeline that `polyris-init --hello` writes no longer says that its test takes a second.
+- **A direct step read no date in a scheduled run of a pipeline without `variables=`.** Such a pipeline now starts with a state that adds the run's `current_date` and `PARTITION_ARG` to the input, so `$states.input.current_date` is the run's date in every run; the DSL's own example wrote the key `markers//started`. Redeploy a pipeline with direct steps to pick it up; other pipelines' state machines do not change.
+- **`role` in a DAG's `default_args` was ignored**, and the tasks ran as the platform's default task role. It now applies to every task that sets no role of its own, under every check a task's own role meets. `polyris-deploy` and `polyris-validate -v` warn on a `default_args` key polyris does not apply, such as Airflow's `owner`. If a pipeline already has `role` in `default_args`, its next deploy runs its tasks as that role: check that the role exists and trusts the platform's orchestration role first.
+- **An ECS task got no `POLYRIS_*` variables** (run date, xcom) when `container_overrides` used camelCase keys, as the DSL's example did, or named no container. `polyris-validate` now refuses camelCase keys, and `polyris-deploy` and `polyris-validate -v` warn when no container is named under `ContainerOverrides`; the example uses Step Functions' PascalCase.
+- **`schedule="@once"` created a schedule with a null expression.** It now creates none, as `schedule=None`, and the console shows it as manual.
+- **The console could stop any execution of the account.** A task action stopped the execution its row named; the console now stops only executions of the platform's `run_task` and answers 409 otherwise, and its role reaches `StopExecution` and `DescribeExecution` on `*-polyris-*` executions only.
+- Example 17's aggregate task ran as a Glue Python Shell job (Python 3.9), which cannot import polyris; it is now `aggregate_glue`, a Glue 5.0 Spark job.
+- **The docs and the examples installed polyris 1.3.0.** Every install command, the CI example of *Project structure* among them, now installs the current release: a 1.3 `polyris-deploy` cannot deploy a scheduled pipeline under the 1.4 deploy policy. `scripts/release.sh` sets these versions at each release (`scripts/docs_version.py`), and a docs test fails on one left behind.
+- **Statements of the docs that the code contradicts**, found by a review of polyris.io/docs: point-in-time recovery is off by default; the console sets no Content-Security-Policy; EMR and Athena tasks read no xcom, and a Lambda passes data by returning it, not with `xcom.push()`; a redeploy leaves the tasks of a running run on their version; polyris sends no alert outside the console; and more, listed in the pull request.
 - A test of `polyris-up` took a fixed version for one newer than the installed polyris, and failed on `main` once the release raised the version to 1.4.0; it now derives that version from the installed one.
 
 ### Documentation
 
+- Each pull request now builds polyris.io with its docs (CI job *Docs site build*): a page listed twice, a page without a title or a code fence in an unknown language passed every check, and would have stopped the site's update at the release. `docs/CLAUDE.md` states the site's rules as its code has them. The workflow that was to review pull requests with Claude is gone: it had no key, failed at its start, and showed a green check.
+- *Before your team adopts polyris* answers whoever decides for a team in one place: what happens when a task fails at night, which AWS account polyris needs, who can do what, where data is and for how long, limits, versions and help. `SECURITY.md` says which version gets fixes; it still called polyris pre-1.0.
+- The docs site's menu holds what a user needs: the release process, the deploy from source and the backend's internals are for contributors and stay on GitHub; *Upgrade to 1.4* has a page of its own; titles have one style. About 80 minor statements were checked against the code and corrected. New: how long each kind of data is kept, how to wait for data from outside polyris, what a run's date is in an hourly pipeline.
+- A tutorial, *Your first real pipeline*, and fuller task types in the DSL reference: when to choose each, how its work gets the run's date, what its dependants get, and the code on both sides. Examples 04, 08 and 17 read the run's date from `event["variables"]`, a key the event does not have: a Lambda's `event` carries the date and the DAG's variables as keys of their own.
+- The docs site has a way in for a newcomer: its home page says what polyris is and where to start, and three pages are new: *Try polyris without AWS*, *What polyris costs* and *Handle a failed task*. The Quickstart shows the pipeline it deploys and names the permissions and the region it needs. The actions on a failed task carry the console's button labels on every page.
 - `docs/CLAUDE.md` states the rules polyris.io reads the docs by: `docs/README.md` is the site's index, every page has one `# Title`, section and file names make the URLs, and relative links and anchors must resolve. `tests/docs/test_docs_index.py` fails a pull request that adds a `.md` under `docs/` that is neither in the index nor internal, which would stop the website's build at the release. A published page names another tool only to map its concepts for a reader moving from it; comparisons stay in the README.
 
 ## v1.4.0 - 2026-11-29
@@ -31,7 +68,7 @@
 
 ### Action required: upgrading to 1.4.0
 
-For the infrastructure engineer, who runs `polyris-up`. Do the steps in this order: [manage-the-platform.md → Upgrade to 1.4.0](docs/how-to/manage-the-platform.md#upgrade-to-140).
+For the infrastructure engineer, who runs `polyris-up`. Do the steps in this order: [Upgrade to 1.4](docs/how-to/upgrade-to-1.4.md).
 
 1. **Update the platform** with `polyris-up` 1.4.0. Its checks run before it changes anything; fix what they list and run it again. A platform on 1.2 upgrades to 1.3 first.
 2. **Attach the deploy policy** `<namespace>-<stage>-polyris-deploy-policy` (stack output `PipelineDeployPolicyArn`; `polyris-up` prints it) to every pipeline author's role and to each CI role that deploys pipelines. Keep the policy they hold now attached for the moment.

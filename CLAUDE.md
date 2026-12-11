@@ -152,7 +152,7 @@ Test: *would a user reading only this repo be able to use this?* If no, don't me
 Every doc fits exactly one purpose:
 | Category | Purpose | Lives in |
 |---|---|---|
-| Tutorial | Learning-oriented, zero context assumed | `README.md#try-it-now` |
+| Tutorial | Learning-oriented, zero context assumed | `docs/getting-started/TRY_LOCALLY.md`, `docs/getting-started/FIRST_PIPELINE.md` |
 | How-to | Goal-oriented, "how do I do X" | `docs/getting-started/`, `docs/deployment/` |
 | Reference | Lookup, technical spec | `docs/features/`, `docs/reference/` |
 | Explanation | Understanding-oriented, "why this design" | `docs/architecture/`, ADRs |
@@ -535,7 +535,7 @@ In `template.yaml`, the coordination functions' `SUBSCRIPTIONS_TABLE` (`Reconcil
 
 | Function | Purpose | Key env vars |
 |----------|---------|-------------|
-| `console-api` | All REST API endpoints | `TOKENS_TABLE`, `REGISTRY_TABLE`, etc. |
+| `console-api` | All REST API endpoints | `TOKENS_TABLE`, `REGISTRY_TABLE`, `RUN_TASK_ARN` (the only state machine whose executions it stops), etc. |
 | `reconcile` | The dispatcher (ADR #137 §1, §7; handler `dispatcher.handler`): woken by the tasks table's stream, it passes over a run's rows, decides each, starts `run_task` and answers the run. The EventBridge rule `ExecutionEndRule` wakes it too when a pipeline or `run_task` execution ends without a write (`on_execution_end`): that pass checks the run's execution, or the row's `run_task` in its current generation, as the sweeper's does | `TOKENS_TABLE`, `SUBSCRIPTIONS_TABLE` → `DependencySubscriptionsTable`, `ASSET_EVENTS_TABLE`, `PIPELINES_TABLE`, `SPECS_TABLE` → `PipelineSpecsTable`, `TASK_EVENTS_TABLE` (its decisions in each task's timeline), `RUN_TASK_ARN` |
 | `asset-fanout` | Read the `asset-events` stream (INSERT only), make one narrow pass of the dispatcher over each run with a task waiting on the new fact's asset (ADR #137 §7), and start the pipelines scheduled on it (ADR #130 §6.1) | the same as `reconcile`, plus `ASSET_SUBSCRIPTIONS_TABLE` |
 | `sweeper` | Every 5 minutes (EventBridge Scheduler): one full pass of the dispatcher over each due run (ADR #137 §7), whose passes judge executions (and the pass an execution's end wakes, that execution); the engine stops a run whose execution ended before its answer or that never became active; stop rows whose run row is missing; warn about lost hints once per run; retry failed push starts, hourly push catch-up, write the engine self-check to `_engine_health` (ADR #130 §8, ADR #137 §6); once a UTC day while `_telemetry` says `enable`, send the telemetry ping and record it there, never a failed step or a warning (ADR #143) | the same as `asset-fanout`, plus `ASSET_FANOUT_FUNCTION` and `DISPATCHER_FUNCTION` |
@@ -624,6 +624,8 @@ except (ClientError, BotoCoreError) as e:
 **A new AWS call in `console_api` needs its IAM action on `ConsoleApiRole` in the same change.** Step Functions calls are pinned by `tests/sdk/test_console_api_sfn_iam_parity.py`; a missing `states:ListStateMachines` left `/api/health` at 503 on every stack until the ADR #131 live smoke caught it.
 
 **Operator actions write rows; the engine does the rest (ADR #137 §3, §4).** The console sends a transaction that `polyris/coordination/actions.py` builds from its reads (a task's Skip, Fail, Mark Successful, Stop, Restart; a run's Stop, Pause, Resume) and stops, starts and answers nothing itself, apart from the `run_task` of a task it stops; a stop that fails warns in the bell, as the dispatcher's does, since the work may run on (review of the branch, P-2). A Stop of a run is its stop mark: the dispatcher stops the unfinished rows dependants first, each stopped row's `run_task`, then the run's execution, and answers the run. A grant scoped by name covers every name the code acts on: a pipeline takes the namespace and stage of its own `config.py`, so the engine's grants on executions match `*-polyris-*`, never the platform's prefix (the examples' runs had every check denied, 1.3 live smoke; `test_the_engines_grants_on_executions_cover_a_pipeline_of_any_namespace`). Every AWS call a coordination Lambda makes needs its grant in `sam/template.yaml`; `test_reconcile_role_allows_exactly_the_calls_the_code_makes` walks the dispatcher's paths, so a new path joins that walk (the renewal's pointer write lacked `dynamodb:PutItem` until the walk took a Restart).
+
+**The console stops only an execution of the platform's `run_task`.** A task action stops the execution its row names, and pipelines can write those rows through the orchestration role: the route refuses any ARN that is not an execution of `RUN_TASK_ARN` (`routes/tasks.py::_is_run_task_execution`), and the console's role reaches `StopExecution` and `DescribeExecution` on `*-polyris-*` executions only, as the dispatcher's does. Until the review of the docs (2026-12-11) both were on `*`: a planted ARN stopped any execution of the account (`test_a_stop_of_a_run_task_that_is_not_the_platforms_is_refused_with_nothing_done`).
 
 **A repeated action is a no-op only while the first one is in progress.** Once the state it left is gone, it acts again or refuses, and its answer says what it did, not what was asked. A Stop of a run whose stop was done, after a Restart ran its task again, answered "stopping" and changed nothing, and a Pause was refused for good (review of TR-6; `test_a_stop_after_a_done_stop_and_a_restart_stops_the_rerun`).
 
@@ -785,6 +787,7 @@ After significant changes:
 - `CHANGELOG.md` — new version entry
 - `docs/decisions/adr-N-<slug>.md` — new ADR
 - Version must match across: `pyproject.toml`, `polyris/__init__.py`, `ui/package.json`
+- A version a reader copies is the release's: `scripts/release.sh` sets every install pin and sample version of the README, the docs and the examples (`scripts/docs_version.py`), and `tests/docs/test_docs_version.py` fails on one that differs. The 1.4.0 docs told readers to install 1.3.0 in fourteen places, the CI example among them, whose `polyris-deploy` cannot deploy a scheduled pipeline under the 1.4 deploy policy. Write a new install command in a form `PATTERNS` reads, or add its form there.
 - `CHANGELOG.md` opens with `## Unreleased`; add your entry under it. `scripts/release.sh` refuses an empty one and renames it to `## vX.Y.Z - <date>` (`scripts/changelog_release.py`). Nothing did before, and releases from 1.0.2 to 1.2.2 shipped their notes under `## Unreleased`.
 - A template change that adds or removes a resource updates the counts and inventory tables in `INFRASTRUCTURE.md`, `IAM_PERMISSIONS.md`, `BACKEND.md`, `README.md` and the State Machines table above in the same commit. `tests/docs/test_resource_counts.py` and `tests/docs/test_resource_inventory.py` derive every number and name from `sam/template.yaml` (and the free route count from the console) and fail until the docs agree. Run `make test-docs`.
 

@@ -1,17 +1,17 @@
-"""Generator state-builder + edge tests — optional args and tracked-step paths.
+"""Generator state-builder + edge tests — optional args and the steps that run as rows.
 
 Closes the bulk of the remaining ``polyris.generators`` branches (CLAUDE.md #13):
 the ``if step.<optional>:`` arms of the per-service state builders, the Map-state
-validation in ``validate_asl``, ``generate_debug_info`` enrichment, the tracked
-Glue/ECS/Athena step paths in ``generate_dag_json`` / ``generate_mermaid``, the
+validation in ``validate_asl``, ``generate_debug_info`` enrichment, the steps that
+run as rows in ``generate_dag_json`` / ``generate_mermaid``, the
 asset-lineage iterator and ``generate_all_assets``.
 """
 from __future__ import annotations
 
 from datetime import timedelta
 
-from polyris import DAG, task, Asset
-from polyris.steps import Succeed, DynamoDBTask, SNSTask, SQSTask, S3Task, GlueTask, ECSTask
+from polyris import DAG, chain, task, Asset
+from polyris.steps import AthenaTask, Succeed, DynamoDBTask, LambdaTask, SNSTask, SQSTask, S3Task, GlueTask, ECSTask
 from polyris.generators import (
     _generate_step_state,
     _iter_dag_assets,
@@ -133,20 +133,37 @@ class TestGeneratorOutputs:
             go()
         assert "asset_info" in generate_debug_info(dag)
 
-    def test_tracked_glue_step_in_dag_json_and_mermaid(self):
-        with DAG("tracked", schedule=None) as dag:
+    def test_every_view_of_the_graph_holds_the_rows_of_a_run(self):
+        """The tasks, and the Glue, Lambda, Athena and ECS steps; a direct step is no node of the graph. The
+        diagrams left the Lambda step out, and the debug output's order every step."""
+        with DAG("orders", schedule=None) as dag:
             @task.sfn(arn=ARN)
-            def up():
+            def extract():
                 pass
-            g = GlueTask(job_name="j")
-            up() >> g
+
+            @task.sfn(arn=ARN)
+            def load():
+                pass
+
+            chain(
+                extract(),
+                GlueTask(step_id="clean", job_name="clean"),
+                LambdaTask(step_id="enrich", function_arn="arn:aws:lambda:us-east-1:123456789012:function:enrich"),
+                AthenaTask(step_id="check", query_string="SELECT 1", database="db", output_location="s3://out/"),
+                ECSTask(step_id="train", cluster="c", task_definition="t", subnets=["subnet-1"]),
+                load(),
+            )
+            SNSTask(step_id="notify", topic_arn="arn:aws:sns:us-east-1:123456789012:orders", message="started")
+        order = ["extract", "clean", "enrich", "check", "train", "load"]
+        edges = set(zip(order, order[1:]))
+        assert generate_debug_info(dag)["dag_structure"]["execution_order"] == order
+        assert set(generate_mermaid(dag).splitlines()) == {"graph LR", *(f"    {a} --> {b}" for a, b in edges)}
         blob = generate_dag_json(dag)
-        assert any(n["type"] == "glue" for n in blob["nodes"])
-        mer = generate_mermaid(dag)
-        assert g.step_id in mer
+        assert {node["id"] for node in blob["nodes"]} == set(order)
+        assert {(edge["from"], edge["to"]) for edge in blob["edges"]} == edges
 
     def test_mermaid_lists_isolated_nodes(self):
-        # No dependency edges → mermaid falls back to listing tasks + tracked steps.
+        # No dependency edges → mermaid falls back to listing the rows.
         with DAG("iso", schedule=None) as dag:
             @task.sfn(arn=ARN)
             def solo():

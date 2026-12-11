@@ -194,9 +194,9 @@ def _generate_cfn_template(
     # pipeline's state machine directly (ADR #55)
     # (AWS::Scheduler::Schedule), not the classic AWS::Events::Rule, which
     # AWS's own console now labels "legacy" in favor of Scheduler.
-    if dag.schedule and not dag.is_asset_triggered:
-        schedule_expr = dag._eventbridge_schedule
-
+    # None for a pipeline without a schedule: manual, @once or on assets (DAG.schedule_expression).
+    schedule_expr = dag.schedule_expression
+    if schedule_expr:
         # Logical ID deliberately NOT "PipelineScheduleRule" (the pre-
         # migration name, when this was an AWS::Events::Rule): confirmed via
         # a real deploy attempt that CloudFormation refuses an in-place
@@ -499,7 +499,7 @@ def _check_name_lengths(dag: DAG, namespace: str, stage: str) -> None:
         sys.exit(1)
 
     # Only a time-triggered DAG has a schedule: {namespace}-{stage}-polyris-{dag_id}-schedule.
-    if dag.schedule and not dag.is_asset_triggered:
+    if dag.schedule_expression:
         schedule_name = f"{namespace}-{stage}-polyris-{dag.dag_id}-schedule"
         if len(schedule_name) > SCHEDULE_NAME_MAX_LEN:
             _dag_id_budget = SCHEDULE_NAME_MAX_LEN - len(schedule_name) + len(dag.dag_id)
@@ -864,7 +864,7 @@ def deploy_pipeline(
 
     # A scheduled pipeline's schedule runs as the platform's schedule role, which 1.4 adds: this
     # check is what tells a 1.4 polyris-deploy against an older platform (ADR #142 §4).
-    scheduled = bool(dag.schedule) and not dag.is_asset_triggered
+    scheduled = bool(dag.schedule_expression)
     required = (OUTPUT_ORCHESTRATION_ROLE,) + (() if destroy else (
         (OUTPUT_SPECS_TABLE, OUTPUT_START_RUN) + ((OUTPUT_SCHEDULE_ROLE,) if scheduled else ())))
     missing = [k for k in required if not outputs.get(k)]
@@ -1008,8 +1008,10 @@ def deploy_pipeline(
             # The pipeline's own scheduler role from before 1.4: only the deploy permissions of 1.3, or the
             # infrastructure engineer's, may pass it back to its schedule (ADR #142 §7).
             print("   The rollback could not give the schedule back the pipeline's own scheduler role from before "
-                  f"1.4. Finish it with {_c(f'aws cloudformation continue-update-rollback --stack-name {stack_name} --resources-to-skip PipelineSchedule', CYAN)}, "
-                  "fix the first failure its events name, and deploy again (docs/operations/TROUBLESHOOTING.md).")
+                  "1.4. The infrastructure engineer finishes it under the install permissions, since the deploy "
+                  "policy does not grant cloudformation:ContinueUpdateRollback: "
+                  f"{_c(f'aws cloudformation continue-update-rollback --stack-name {stack_name} --resources-to-skip PipelineSchedule', CYAN)}. "
+                  "Then fix the first failure its events name, and deploy again (docs/operations/TROUBLESHOOTING.md).")
         elif denied:
             policy = outputs.get(OUTPUT_DEPLOY_POLICY)
             print(f"   The role that runs polyris-deploy may not pass the platform's roles. Attach the platform's "
@@ -1033,7 +1035,7 @@ def deploy_pipeline(
     # template's own State property, fixed above, only matters for a
     # from-scratch resource create — CloudFormation doesn't re-apply an
     # unchanged property on an update).
-    if dag.schedule and not dag.is_asset_triggered:
+    if dag.schedule_expression:
         schedule_name = f"{stack_name}-schedule"
         scheduler_client = session.client("scheduler")
         desired_state: Literal["DISABLED", "ENABLED"] = "DISABLED" if dag.is_paused_upon_creation else "ENABLED"
@@ -1357,6 +1359,10 @@ def main(force_destroy: bool = False) -> None:
 
 def _dispatch(args: argparse.Namespace, destroy: bool) -> None:
     """Deploy or destroy what the arguments name: the listed directories, or one pipeline file."""
+
+    # Before any pipeline file runs: a stage that config.py lacks has no roles either, so a file or a task that
+    # names one was blamed for the stage.
+    polyris_config.for_stage(args.stage or polyris_config.stage).check()
 
     if args.all or args.only:
         if args.file is not None:

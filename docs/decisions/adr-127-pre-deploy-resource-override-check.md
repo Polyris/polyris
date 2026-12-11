@@ -1,6 +1,7 @@
 ---
 area: deploy
 accepted: by 2026-11-12
+revised: 2026-12-11
 ---
 # ADR #127 — Pre-deploy resource override check in `polyris-deploy`
 
@@ -16,9 +17,9 @@ accepted: by 2026-11-12
 
 *`OverrideCheckResult.expired_token` flag.* When `ExpiredTokenException` fires mid-loop, the flag is set on the result and propagated to the output message. The user sees "credentials expired mid-check; re-authenticate and re-run polyris-deploy" rather than the generic "access denied, throttled, or other transient error", which would lead them to audit IAM policies instead of refreshing their session.
 
-*Unknown ECS container name is skipped, not compared against an empty base.* When a `containerOverrides` entry names a container that is not in the task definition's `containerDefinitions`, the check skips that entry. Comparing against an empty base dict would produce a spurious conflict for any declared `command` (actual would be `[]` rather than "container not found"). The advisory check cannot produce a meaningful comparison without a baseline.
+*Unknown ECS container name is skipped, not compared against an empty base.* When a `ContainerOverrides` entry names a container that is not in the task definition's `containerDefinitions`, the check skips that entry. Comparing against an empty base dict would produce a spurious conflict for any declared `command` (actual would be `[]` rather than "container not found"). The advisory check cannot produce a meaningful comparison without a baseline.
 
-*ECS task-level and per-container cpu/memory are both checked.* The ECS `overrides` struct supports task-level fields (`overrides.cpu/memory`) and per-container fields (`containerOverrides[*].cpu/memory`). Both are compared against the task definition. Task-level `cpu`/`memory` are compared against the task definition's top-level `cpu`/`memory` string fields using the same int normalization as container-level fields (both sides use CPU units and memory in MiB — 1 vCPU = 1024 CPU units, 1 GiB = 1024 MiB).
+*ECS task-level and per-container cpu/memory are both checked.* The ECS overrides support task-level fields (`Cpu`, `Memory`) and per-container fields (`ContainerOverrides[*].Cpu/Memory`), in Step Functions' PascalCase, the only spelling `polyris-validate` accepts. Both are compared against the task definition. Task-level `cpu`/`memory` are compared against the task definition's top-level `cpu`/`memory` string fields using the same int normalization as container-level fields (both sides use CPU units and memory in MiB — 1 vCPU = 1024 CPU units, 1 GiB = 1024 MiB).
 
 If the task definition has no top-level `cpu`/`memory` (EC2 launch type without explicit task-level resource limits), the check emits a `not checked:` per-parameter line under the resource header. When this is the only finding for a task, it appears in the success block; when other conflicts are also present for the same task, it appears inline alongside those conflicts in the warning block. If the declared or task-definition value is non-numeric (not a valid integer or numeric string), the comparison is silently skipped — no diff and no scope note; this applies to both task-level and container-level fields.
 
@@ -32,7 +33,7 @@ If the task definition has no top-level `cpu`/`memory` (EC2 launch type without 
 
 *Tasks with a different IAM role are skipped.* When `task.role != "same"`, the override check skips the task entirely — the deploy-time session cannot assume a different role, so the task's override parameters are neither fetched nor compared. This is consistent with the existence check (ADR #126) which also skips cross-role tasks. The skipped count is tracked in `OverrideCheckResult._skipped` and shown in the success tick when non-zero.
 
-*No advisory message for unknown ECS container name.* When a `containerOverrides` entry names a container not in `containerDefinitions`, the check skips it silently. Surfacing an advisory would require distinguishing a user typo from a valid cross-definition container reference — out of scope for V1 of the check. The skip-without-output choice prevents a re-introduction of the spurious-conflict bug it replaced.
+*No advisory message for unknown ECS container name.* When a `ContainerOverrides` entry names a container not in `containerDefinitions`, the check skips it silently. Surfacing an advisory would require distinguishing a user typo from a valid cross-definition container reference — out of scope for V1 of the check. The skip-without-output choice prevents a re-introduction of the spurious-conflict bug it replaced.
 
 *`unverified` deduplicates by resource; `reports` does not.* When tasks T1 and T2 both reference the same resource and the fetch fails, only T1 appears in `result.unverified` — T2 is silently skipped via `unverified_seen`. The user sees one unverified entry per unique resource. `result.reports` does NOT deduplicate: when T1 and T2 both reference the same Glue job and the fetch succeeds, the checker runs for both tasks and may produce two separate `OverrideReport` entries for the same resource (one per task, potentially with different declared values). This is intentional — two tasks can declare different override values against the same resource default, and both are worth reporting.
 

@@ -12,6 +12,7 @@ This is the "test the enforcement, not just the verifier" gap called out in #13.
 Route handlers are stubbed via ROUTES so no AWS/DDB is touched.
 """
 
+import json
 
 import main
 from response import cors_response
@@ -130,6 +131,16 @@ def test_disabled_unknown_route_still_404(monkeypatch):
     monkeypatch.setenv('AUTH_ENABLED', 'false')
     resp = main.handler(_event('GET', '/api/does-not-exist'), None)
     assert resp['statusCode'] == 404
+
+
+def test_a_missing_parameter_is_answered_with_the_request_id(monkeypatch):
+    """Every other error of the handler named the request to look for in the logs."""
+    monkeypatch.setenv('AUTH_ENABLED', 'false')
+    event = _event('GET', '/api/pipeline-executions')
+    event['requestContext']['requestId'] = 'req-1'
+    resp = main.handler(event, None)
+    body = json.loads(resp['body'])
+    assert (resp['statusCode'], body['error'], body['request_id']) == (400, 'MISSING_PARAM', 'req-1')
 
 
 def test_only_the_documented_routes_are_public():

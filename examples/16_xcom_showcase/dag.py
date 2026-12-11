@@ -121,9 +121,9 @@ with DAG(
     #
     # Task Detail Input tab after run shows three colored per-upstream cards:
     #   * extract_dict         green, expandable JSON
-    #   * extract_primitive    green success, or yellow "no output recorded"
-    #                          if the handler raised (all_done still fires this)
-    #   * aggregate_glue       green if pushed, yellow AWS-metadata banner if not
+    #   * extract_primitive    green success, or red "failed" if the handler raised
+    #                          and you marked it failed (all_done still runs this)
+    #   * aggregate_glue       green; without the push, the AWS response in place of data
     # -----------------------------------------------------------------------
     @task.lambda_function(
         function_name="polyris-test-xcom-report",

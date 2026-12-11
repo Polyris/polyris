@@ -8,10 +8,10 @@ how each task type consumes the output of its upstream (xcom):
 * A task sends data by returning it. Downstream tasks receive it two ways:
   - **Lambda / Step Functions** get upstream outputs injected into their input
     automatically — read ``event["upstream"]["<task>"]["output"]``. No IAM needed.
-  - **Glue / ECS / Batch / EMR** read it explicitly with
+  - **Glue / ECS / Batch** read it explicitly with
     ``xcom.pull("<task>")`` (attach the published task-read IAM policy). This also
     works for large outputs and is the same call in every container.
-* The run's logical date reaches every task the same way: ``event["variables"]``
+* The run's logical date reaches every task the same way: ``event["current_date"]``
   for Lambda, and ``POLYRIS_RUN_DATE`` (env / job args) for the service tasks.
 
 Dependencies below are declared by *calling* a task with its upstream's result.
@@ -42,7 +42,7 @@ with DAG(
         polyris injects into the event::
 
             def handler(event, _context):
-                run_date = event["variables"]["current_date"]
+                run_date = event["current_date"]
                 return {"manifest": f"s3://raw/{run_date}/events.json", "rows": 12000}
         """
         pass

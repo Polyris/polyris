@@ -154,7 +154,6 @@ function NewPasswordForm() {
         if (!/[a-z]/.test(pwd)) return 'Password must contain a lowercase letter';
         if (!/[A-Z]/.test(pwd)) return 'Password must contain an uppercase letter';
         if (!/[0-9]/.test(pwd)) return 'Password must contain a number';
-        if (!/[^a-zA-Z0-9]/.test(pwd)) return 'Password must contain a special character';
         return '';
     };
     
@@ -225,7 +224,7 @@ function NewPasswordForm() {
                     </button>
                 </div>
                 <div className="lp-password-requirements">
-                    Min 12 chars, uppercase, lowercase, number, special character
+                    Min 12 chars, uppercase, lowercase, number
                 </div>
             </div>
             

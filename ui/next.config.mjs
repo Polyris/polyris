@@ -7,6 +7,10 @@ const nextConfig = {
   transpilePackages: ['aws-amplify'],
   reactStrictMode: true,
 
+  // `next dev` would write an AGENTS.md of its own into ui/. The rules for agents are CLAUDE.md and ui/CLAUDE.md.
+  agentRules: false,
+  experimental: { agentUpgrade: false },
+
   env: {
     NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL || '',
     NEXT_PUBLIC_POLL_INTERVAL: process.env.NEXT_PUBLIC_POLL_INTERVAL || '30000',

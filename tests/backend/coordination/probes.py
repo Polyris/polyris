@@ -117,6 +117,9 @@ PROBES: Tuple[Probe, ...] = (
                         '                "current_date": JSONATA_DATE,\n',
                         '                "current_date": f"{{% {_RUN_DATE} %}}",\n')),
           f"{SCENARIOS}::test_a_pushed_run_of_a_pipeline_with_variables_carries_the_facts_partition"),
+    # Without the run's date added at the start, a direct step of a pipeline without variables reads none.
+    Probe("B-D2", (Edit("polyris/generators.py", "    elif direct_steps:\n", "    elif False:\n"),),
+          f"{SCENARIOS}::test_a_direct_step_of_a_scheduled_run_reads_the_runs_date[daily]"),
     # The old hand-over kept the finished status until the new wrapper registered.
     # A Restart that leaves the old final status: a dependant restarted beside it runs on it (B-R2).
     Probe("B-R2", (Edit("polyris/coordination/transitions.py",

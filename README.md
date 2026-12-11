@@ -4,7 +4,7 @@
 
 For teams on AWS who want scheduled data pipelines without running Airflow.
 
-You write a pipeline in Python. Each task's work runs in AWS Step Functions, which calls your Glue jobs, Lambda functions, containers or queries; there is no server to keep running, and everything stays in your AWS account. When a task fails, the run waits for your decision — retry, mark success, skip or fail — and goes on from there, in the same execution.
+You write a pipeline in Python. Each task's work runs in AWS Step Functions, which calls your Glue jobs, Lambda functions, containers or queries; there is no server to keep running, and everything stays in your AWS account. When a task fails, the run waits for your decision — restart, skip, mark successful or mark failed — and goes on from there, in the same execution.
 
 ```python
 from polyris import DAG, task
@@ -32,10 +32,10 @@ Airflow, Dagster, and Prefect need a scheduler, workers, and a Postgres metadata
 
 | | polyris | Airflow / Dagster / Prefect |
 |---|---|---|
-| **When a task fails** | The run waits for your decision — retry, mark success, skip, fail — then continues in the same execution. Upstream tasks that already succeeded don't re-run. | Retry policy; then you clear the task and re-run it from the UI or CLI. |
+| **When a task fails** | The run waits for your decision — restart, skip, mark successful or mark failed — then continues in the same execution. Upstream tasks that already succeeded don't re-run. | Retry policy; then you clear the task and re-run it from the UI or CLI. |
 | **Debugging a run** | The polyris console shows each task's status, why it waits and its timeline; each task's work is a Step Functions execution with its history in the AWS Console. Familiar to anyone on-call for AWS. | Scheduler UI + per-task logs, one dashboard per orchestrator. |
 | **Where state lives** | DynamoDB — pay per request, no schema to migrate, no cluster to administer. | Postgres you host, patch, and upgrade. |
-| **Assets** | `outlets=`, `wait_for=` and asset-triggered schedules, experimental; `polyris-output --assets` lists the assets a pipeline file declares, with their producers and consumers in that file. | Native in Dagster; Airflow 3 has assets too. |
+| **Assets** | `outlets=`, `wait_for=` and asset-triggered schedules, experimental; `polyris-output --assets` lists the assets of a pipeline file's `outlets` and `inlets`, and those that schedule its pipelines; a `wait_for` is not shown. | Native in Dagster; Airflow 3 has assets too. |
 
 Full DSL reference — `retries`, `trigger_rule`, seven task types (`sfn`, `lambda`, `glue`, `ecs`, `athena`, `emr`, `batch`), asset schedules, `wait_for` freshness checks, `xcom` data passing — in [DSL.md](docs/features/DSL.md).
 
@@ -47,7 +47,7 @@ MWAA Serverless runs Airflow 3 with no environment to keep running, so it serves
 |---|---|---|
 | **Pipelines** | Python | YAML in the DAG Factory format; Python DAGs can be converted |
 | **A task's work** | Step Functions calls Glue, Lambda, ECS, Batch, Athena, EMR or a state machine directly | Each task gets its own compute, provisioned before the task starts |
-| **A failed task** | Waits in the run for your decision: retry, mark success, skip or fail | Airflow's retries; the hosted Airflow UI has a subset of its features |
+| **A failed task** | Waits in the run for your decision: restart, skip, mark successful or mark failed | Airflow's retries; the hosted Airflow UI has a subset of its features |
 | **Integrations** | Seven task types | Airflow operators: AWS, Python, Bash, provider packages and your own |
 | **Where it runs** | A platform you install in your own account; open source | A service AWS runs; tasks can run in your VPC |
 | **Billing** | Per state transition, function call and request: see [Cost](#cost) | Per task for its duration, $0.08 an hour, at least one minute |
@@ -56,7 +56,7 @@ Choose MWAA Serverless for Airflow's operators with nothing to install or upgrad
 
 ## Install
 
-Requires **Python 3.11+** and AWS credentials — no git, Node.js, SAM CLI or AWS CLI. Install the CLI, then the platform into your AWS account:
+Requires **Python 3.11+** and AWS credentials — no git, Node.js, SAM CLI or AWS CLI. (Later, adding users from a terminal, getting a token for a script and some troubleshooting steps use the AWS CLI.) Install the CLI, then the platform into your AWS account:
 
 ```bash
 curl -fsSL https://github.com/Polyris/polyris/releases/latest/download/install.sh | bash
@@ -69,44 +69,18 @@ cd hello-world && polyris-deploy    # then press Run on hello-world in the conso
 
 ## Try it locally (no AWS)
 
-With the CLI from [Install](#install), you can validate a pipeline, generate its Step Functions JSON and mock-run it without an AWS account:
+With the CLI from [Install](#install), you can write a pipeline, check it and simulate a run without an AWS account:
 
 ```bash
 polyris-init my-pipeline --local
 cd my-pipeline
 
-polyris-validate              # Validate structure
-polyris-validate -v           # Verbose: schedule and task count
-polyris-output --json         # The definition and its task specs
-polyris-output --mermaid      # Mermaid diagram source
-polyris-output --graph        # ASCII graph
+polyris-validate          # is the pipeline valid?
+polyris-output --graph    # draw it
+polyris-local --mock      # simulate a run
 ```
 
-CLI (run from the pipeline directory):
-
-```bash
-polyris-local             # dry run — execution plan + validation
-polyris-local --validate  # exit 0/1, suitable for CI
-polyris-local --mock      # simulate execution with mock results
-```
-
-Python API for automated tests. Install polyris into your test environment, at the version of your CLI (`v1.3.0` here):
-
-```bash
-pip install "polyris @ https://github.com/Polyris/polyris/archive/refs/tags/v1.3.0.tar.gz"
-```
-
-Then, from the pipeline's folder:
-
-```python
-from polyris.local import validate, dry_run, run
-from dag import dag                        # dag.py in this folder
-
-validate(dag)                              # DAG structure
-dry_run(dag)                               # Execution plan
-result = run(dag, mock=True)               # Mock execution
-print(result.summary())                    # ✅ 3 succeeded, ❌ 0 failed, ⏭️ 0 skipped
-```
+Step by step: [TRY_LOCALLY.md](docs/getting-started/TRY_LOCALLY.md). In CI and in your tests: [LOCAL_TESTING.md](docs/tools/LOCAL_TESTING.md).
 
 Or browse [examples/](examples/) — 17 self-contained pipelines from hello-world through assets.
 
@@ -115,7 +89,10 @@ Or browse [examples/](examples/) — 17 self-contained pipelines from hello-worl
 | I want to... | Go to |
 |---|---|
 | Set up polyris from a blank AWS account | [QUICKSTART.md](docs/getting-started/QUICKSTART.md) |
+| Build a first real pipeline, step by step | [FIRST_PIPELINE.md](docs/getting-started/FIRST_PIPELINE.md) |
 | Learn the Python DSL — every task type, parameter, trigger rule | [DSL.md](docs/features/DSL.md) |
+| Try polyris without AWS | [TRY_LOCALLY.md](docs/getting-started/TRY_LOCALLY.md) |
+| Handle a failed task | [handle-a-failed-task.md](docs/how-to/handle-a-failed-task.md) |
 | Test pipelines locally (validate / dry_run / mock) | [LOCAL_TESTING.md](docs/tools/LOCAL_TESTING.md) |
 | Pass data between tasks (xcom) | [DATA_PASSING.md](docs/features/DATA_PASSING.md) |
 | Package xcom helpers into a Lambda zip (no pip step) | [DATA_PASSING.md](docs/features/DATA_PASSING.md) |
@@ -127,6 +104,7 @@ Or browse [examples/](examples/) — 17 self-contained pipelines from hello-worl
 | Lay out a repository of pipelines, with CI | [PROJECT_STRUCTURE.md](docs/getting-started/PROJECT_STRUCTURE.md) |
 | Look up a term (run, task, asset, stage…) | [GLOSSARY.md](GLOSSARY.md) |
 | Talk to polyris over REST | [API.md](docs/operations/API.md) |
+| Decide whether your team should use polyris | [BEFORE_YOU_ADOPT.md](docs/getting-started/BEFORE_YOU_ADOPT.md) |
 | Approve an install (IAM / resource inventory) | [IAM_PERMISSIONS.md](docs/deployment/IAM_PERMISSIONS.md) + [INFRASTRUCTURE.md](docs/deployment/INFRASTRUCTURE.md) |
 | Fix a specific problem | [TROUBLESHOOTING.md](docs/operations/TROUBLESHOOTING.md) |
 | Understand the runtime architecture | [ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) |
@@ -136,24 +114,19 @@ Or browse [examples/](examples/) — 17 self-contained pipelines from hello-worl
 
 ## Cost
 
-polyris runs on Step Functions + Lambda + DynamoDB — all pay-per-request, no fleet to keep alive:
+polyris runs on Step Functions, Lambda and DynamoDB, all billed per request, with no server to keep on.
 
-| Component | AWS billing model | Approx. per-run share |
-|---|---|---|
-| Step Functions Standard | Per state transition ($0.025 / 1k) | $0.001 – $0.005 |
-| Lambda (task orchestration) | Per invocation + duration | ~$0.0001 per task |
-| DynamoDB | Per read/write unit | ~$0.001 per run |
-| CloudWatch Logs | GB ingested | $0.50 – $2 / month total |
-
-**Small deployment (10 pipelines, daily, ~10 tasks each) — ~$2–4/month for orchestration.** Your task workloads (Glue jobs, Lambda functions, ECS containers, Athena queries) bill separately against your existing AWS spend; polyris does not add a percentage on top.
-
-Every resource in a polyris stack carries `polyris:` tags, so Cost Explorer can show what polyris costs per installation and stage: see [Track costs](docs/how-to/manage-the-platform.md#track-costs).
+**Small deployment (10 pipelines, daily, ~10 tasks each) — ~$2–4/month for orchestration**, at about $0.40 per 1,000 tasks. Your task workloads (Glue jobs, Lambda functions, ECS containers, Athena queries) bill separately, and polyris adds nothing on top. What each part costs and how to estimate your bill: [COST.md](docs/getting-started/COST.md).
 
 **Amazon MWAA** with an environment costs $0.29 an hour for its smallest class, `mw1.micro`: about $210 a month whether or not a pipeline runs, 50 to 100 times the small deployment above. **MWAA Serverless** bills each task for its duration, $0.08 an hour with a one-minute minimum: about $4 a month for the small deployment if every task finishes within a minute, and more for tasks that run longer. What polyris costs grows with the steps of a run, not with how long they take: a task that waits an hour for its Glue job costs about what a one-minute task does.
 
 *Numbers are estimates at AWS list prices in us-east-1 as of November 2026 — check AWS pricing pages for current figures.*
 
 ---
+
+## Help
+
+Questions and bugs: [GitHub Issues](https://github.com/Polyris/polyris/issues) or polyris@quintagroup.com. A vulnerability: privately, as [SECURITY.md](SECURITY.md) says.
 
 ## Contributing
 

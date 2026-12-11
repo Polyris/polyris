@@ -758,8 +758,7 @@ def _print_deploy_policy_notice(stack: Dict[str, Any]) -> None:
     print(REDEPLOY_SCHEDULED + _c("aws iam list-roles --query \"Roles[?contains(RoleName, '-polyris-') && "
                                   "ends_with(RoleName, '-scheduler-role')].[Path,RoleName]\" --output text", CYAN))
     print("   Order: platform (done) → attach the new policy → authors' CLI 1.4 → redeploy each scheduled pipeline "
-          "→ detach the old permissions → review the roles they could make (docs/how-to/manage-the-platform.md, "
-          "Upgrade to 1.4.0).")
+          "→ detach the old permissions → review the roles they could make (docs/how-to/upgrade-to-1.4.md).")
 
 
 # ── The checks before any change (ADR #142 §8) ───────────────────────
@@ -1163,7 +1162,7 @@ def run_down(args: argparse.Namespace) -> None:
     results = buckets.get("ResultsBucket")
     if results and counts.get("ResultsBucket") and not args.delete_data:
         raise UpError(
-            f"{results} holds {counts['ResultsBucket']} task results. Nothing was deleted.",
+            f"{results} holds {counts['ResultsBucket']} files: templates polyris-deploy uploaded. Nothing was deleted.",
             "Back them up if you need them, then re-run with --delete-data.",
         )
     if not args.yes:
@@ -1272,7 +1271,7 @@ def build_down_parser() -> argparse.ArgumentParser:
     )
     _common_args(parser)
     parser.add_argument("--delete-data", action="store_true",
-                        help="Also delete task results in ResultsBucket (refused without this flag)")
+                        help="Also delete the templates polyris-deploy uploaded to ResultsBucket (refused without this flag)")
     colorize_parser(parser)
     return parser
 

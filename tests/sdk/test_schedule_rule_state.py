@@ -50,7 +50,34 @@ def _scheduled_dag(dag_id="test-pipeline", is_paused_upon_creation=None):
     return dag
 
 
+def _dag_scheduled(schedule, dag_id="test-pipeline"):
+    with DAG(dag_id, schedule=schedule) as dag:
+        @task.sfn(arn=ARN)
+        def t():
+            pass
+        t()
+    return dag
+
+
 class TestScheduleResourceInTemplate:
+    @pytest.mark.parametrize("schedule, expression", [("@daily", "cron(0 0 * * ? *)"), ("@once", None), (None, None)])
+    def test_only_a_pipeline_with_a_schedule_expression_has_a_schedule(self, schedule, expression):
+        """@once stands for no expression (SCHEDULE_PRESETS): its pipeline has no schedule, as one with
+        schedule=None. Its template held a PipelineSchedule with a null ScheduleExpression (the review of the
+        code defects)."""
+        template = _generate_cfn_template(
+            _dag_scheduled(schedule), namespace="test", stage="dev", region="us-east-1",
+            role_arn="arn:aws:iam::000000000000:role/x", start_run_function_arn=ARN,
+            registry_table="registry", tokens_table="tokens", asset_subscriptions_table="asset-subs",
+            schedule_role_export=EXPORT,
+        )
+        schedule_resource = template["Resources"].get("PipelineSchedule")
+        if expression is None:
+            assert schedule_resource is None
+            assert "Fn::ImportValue" not in json.dumps(template)      # nor the platform's schedule role
+        else:
+            assert schedule_resource["Properties"]["ScheduleExpression"] == expression
+
     def test_is_paused_upon_creation_true_yields_disabled_state(self):
         dag = _scheduled_dag(is_paused_upon_creation=True)
         template = _generate_cfn_template(
@@ -266,16 +293,12 @@ class TestPostDeployScheduleStateEnforcement:
         assert call_kwargs["FlexibleTimeWindow"] == {"Mode": "OFF"}
         assert call_kwargs["Target"]["Arn"] == ARN
 
-    def test_asset_triggered_dag_has_no_schedule_to_touch(self, mocker):
-        """A DAG with no time-based schedule (asset-triggered or
-        unscheduled) has no PipelineSchedule resource at all — the
+    @pytest.mark.parametrize("schedule", [None, "@once"])
+    def test_asset_triggered_dag_has_no_schedule_to_touch(self, mocker, schedule):
+        """A DAG with no time-based schedule (asset-triggered, unscheduled
+        or @once) has no PipelineSchedule resource at all — the
         enforcement call must not fire for it."""
-        with DAG("no-schedule-pipeline", schedule=None) as dag:
-            @task.sfn(arn=ARN)
-            def t():
-                pass
-            t()
-        scheduler = self._run_deploy(mocker, dag)
+        scheduler = self._run_deploy(mocker, _dag_scheduled(schedule, dag_id="no-schedule-pipeline"))
         scheduler.get_schedule.assert_not_called()
         scheduler.update_schedule.assert_not_called()
 
@@ -318,15 +341,6 @@ class TestPostDeployScheduleStateEnforcement:
         deploy_pipeline(dag, stage="dev", region="us-east-1")
 
 
-def _unscheduled_dag(dag_id="manual-pipeline"):
-    with DAG(dag_id, schedule=None) as dag:
-        @task.sfn(arn=ARN)
-        def t():
-            pass
-        t()
-    return dag
-
-
 #: A platform older than 1.4: no schedule role, no deploy policy.
 _OUTPUTS_1_3 = [o for o in _SAM_OUTPUTS if o["OutputKey"] not in ("PipelineScheduleRoleArn", "PipelineDeployPolicyArn")]
 
@@ -353,8 +367,10 @@ class TestTheDeployHoldsNoIam:
         assert "Missing outputs: PipelineScheduleRoleArn" in out
         assert "Ask whoever installs the platform to run" in out and "polyris-up" in out
 
-    def test_an_unscheduled_pipeline_deploys_on_a_platform_without_the_schedule_role(self, mocker):
-        cfn = _deploy(mocker, _unscheduled_dag(), outputs=_OUTPUTS_1_3)["cfn"]
+    @pytest.mark.parametrize("schedule", [None, "@once"])
+    def test_an_unscheduled_pipeline_deploys_on_a_platform_without_the_schedule_role(self, mocker, schedule):
+        """@once included: it needs no schedule role, as it has no schedule (the review of the code defects)."""
+        cfn = _deploy(mocker, _dag_scheduled(schedule, dag_id="manual-pipeline"), outputs=_OUTPUTS_1_3)["cfn"]
         cfn.execute_change_set.assert_called_once()
 
     def test_a_scheduled_pipeline_is_destroyed_on_a_platform_without_the_schedule_role(self, mocker):

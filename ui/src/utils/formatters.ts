@@ -331,9 +331,10 @@ const isSchedulePreset = (schedule: string): schedule is SchedulePreset =>
     (SCHEDULE_PRESETS as ReadonlyArray<string>).includes(schedule);
 
 /** The SDK's schedule presets as words; the registry keeps the preset itself. Keyed by the
- *  generated SchedulePreset (sync_enums), so a new preset fails the typecheck until it has a word. */
+ *  generated SchedulePreset (sync_enums), so a new preset fails the typecheck until it has a word.
+ *  `@once` creates no schedule, so its pipeline is run by hand, as one without a schedule. */
 export const SCHEDULE_PRESET_LABELS: Readonly<Record<SchedulePreset, string>> = {
-    '@once': 'once',
+    '@once': 'manual',
     '@hourly': 'hourly',
     '@daily': 'daily',
     '@weekly': 'weekly',
@@ -383,15 +384,16 @@ export function formatSchedule(
         return `every ${val}${abbr[unit.toLowerCase()] || unit}`;
     }
 
-    // Cron: cron(min hour dom month dow year)
-    const cronMatch = schedule.match(/cron\((\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\)/);
+    // Cron: cron(min hour dom month dow year). Words only for one time a day, every day or on named
+    // weekdays; a schedule limited by a day of the month, a month or a year reads as written.
+    const cronMatch = schedule.match(/^cron\((\d+)\s+(\d+)\s+[*?]\s+\*\s+(\S+)\s+\*\)$/);
     if (cronMatch) {
-        const [, min, hour, , , dow] = cronMatch;
+        const [, min, hour, dow] = cronMatch;
         const time = `${hour.padStart(2, '0')}:${min.padStart(2, '0')}`;
-        const dayNames: Record<string, string> = { MON: 'Mon', TUE: 'Tue', WED: 'Wed', THU: 'Thu', FRI: 'Fri', SAT: 'Sat', SUN: 'Sun' };
         if (dow === '*' || dow === '?') return `daily @ ${time}`;
-        if (dayNames[dow]) return `${dayNames[dow]} @ ${time}`;
-        return `@ ${time}`;
+        if (/^(MON|TUE|WED|THU|FRI|SAT|SUN)([-,](MON|TUE|WED|THU|FRI|SAT|SUN))*$/.test(dow)) {
+            return `${dow.replace(/[A-Z]{3}/g, day => day[0] + day.slice(1).toLowerCase())} @ ${time}`;
+        }
     }
 
     // Fallback: the expression as written

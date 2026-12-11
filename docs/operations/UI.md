@@ -1,6 +1,6 @@
-# Web Console (UI)
+# The console
 
-The console shows your pipelines, their runs and their tasks, and lets you act on them: start a run, stop or pause it, and skip, fail, mark successful, stop or restart a task. `polyris-up` installs it and prints its URL. Building or changing the console itself: [DEVELOPMENT.md → Console](../tools/DEVELOPMENT.md#console-ui).
+The console shows your pipelines, their runs and their tasks, and lets you act on them: start a run, stop or pause it, and skip, fail, mark successful, stop or restart a task. `polyris-up` installs it and prints its URL.
 
 ## Contents
 
@@ -38,7 +38,7 @@ The sidebar lists every registered pipeline, one line each. It reads the runs of
 
 **Groups.** Set `group=` on the `DAG` to list a pipeline under that group ([DSL reference](../features/DSL.md#dag-parameters)); case does not matter. Pipelines without a group go under **Ungrouped**, at the bottom; when no pipeline sets a group, the list is flat. Click a group to fold it, or use the button next to the count to fold or unfold all of them; this browser remembers folded groups. A folded group still shows how many of its pipelines need attention. A group you add shows after the pipeline's next deploy or run.
 
-**Search.** Type to filter by pipeline name or group; every word must match. Enter opens the first match. The command palette (`⌘K`) matches pipeline names the same way.
+**Search.** With more than three pipelines the list has a search box. Type to filter by pipeline name or group; every word must match. Enter opens the first match. The command palette (`⌘K`) matches pipeline names the same way.
 
 **Refresh.** A refresh never moves rows under your pointer; they reorder once you leave the list. If a refresh fails, a line above the list says how old the statuses are, and the **System** pill in the header says why.
 
@@ -48,25 +48,30 @@ The sidebar lists every registered pipeline, one line each. It reads the runs of
 | `cron(0 10 ? * MON *)` | `Mon @ 10:00` |
 | `rate(6 hours)` | `every 6h` |
 | `@daily`, `@hourly`, … (presets) | `daily`, `hourly`, … |
-| Anything else | as written, cut to fit the row |
+| `cron(0 9 ? * MON-FRI *)` | `Mon-Fri @ 09:00` |
+| Any other cron, e.g. `cron(0 8 1 * ? *)` | as written, cut to fit the row |
 | `schedule=[asset]` | `on` and the asset, e.g. `on raw_orders`; with several, `on 3 assets` (hover for them, e.g. `on (a & b) \| c`) |
-| No schedule | `manual` |
+| `@once`, or no schedule | `manual` |
 
 ---
 
 ## Pipeline page
 
-The open pipeline's graph, for the run you pick (the date picker and the run selector), with the run's actions. Drag to pan, scroll to zoom, click a task to open its modal. The lock button lets you drag tasks.
+The open pipeline's graph, for the run you pick (the date picker and the run selector), with the run's actions. Drag the background to pan, scroll to zoom, drag a task to move it, click a task to open its modal. The lock button stops tasks from being moved.
 
-| Task status | Colour |
-|--------|-------|
-| waiting | Grey |
-| running | Blue (animated) |
-| success | Green |
-| failed | Red |
-| skipped | Orange |
-| stopped | Grey |
-| waiting_paused | Yellow |
+| Task status | Colour | What it means |
+|--------|-------|-------|
+| `waiting` | Grey | Waits for its upstream tasks, its assets or its `wait_before` countdown |
+| `waiting_paused` | Yellow | Ready, but its run is paused: it starts once you resume the run |
+| `deps_ready` | Blue | Ready: its work is about to start |
+| `running` | Blue, with a turning icon | Its work runs, or an automatic retry of it |
+| `waiting_decision` | Orange | **Needs decision**: it failed after its retries and waits for you to restart it, skip it, or mark it successful or failed |
+| `success` | Green | Its work succeeded, or you marked it successful |
+| `failed` | Red | Failed for good; its **Error** says why |
+| `upstream_failed` | Red | Did not run, because a task before it failed |
+| `skipped` | Slate grey | Skipped by you, by the run's input or by its trigger rule |
+| `stopped` | Amber | You stopped it, or its run was stopped |
+| `aborted` | Orange | Stopped in a run from before polyris 1.3 |
 
 ---
 
@@ -86,7 +91,7 @@ Click a task to open it.
 - **AWS Console**: links to the task's executions in Step Functions.
 - **Task Type**: `sfn`, `lambda`, `glue`, …
 
-**History**: the task's timeline: each decision about it, its starts, automatic retries, its end and any operator's action, with their times.
+**History**: the task's timeline: each decision about it, its starts, automatic retries, its end and any operator's action, with their times. Once a restarted task starts again, it shows only what happened since.
 
 **Input / Output**: the variables and upstream outputs the task read, and its stored output.
 
@@ -120,6 +125,8 @@ Click a task to open it.
 
 While a Stop is in progress the page says so and offers no action on the run.
 
+> **Coming from Airflow:** **Pause** pauses one run, not the pipeline. To stop new runs, [pause the schedule](../how-to/schedule-and-redeploy.md#pause-and-resume-a-schedule).
+
 ---
 
 ## History: runs and tasks
@@ -130,7 +137,7 @@ Without a date, both reach the runs started in the last 90 days. A date reaches 
 
 **Runs**: one row per run. A run is running until every task has finished; while it runs, its status says how many tasks failed (`running, 2 failed`). Filters: pipeline, status, and the run's date.
 
-**Tasks**: one row per task. Filters: pipeline, status, date. The status cell shows ↻ for Restarts and ⭮ for automatic retries; the **Source** column shows what started the run: Console, Schedule or Asset.
+**Tasks**: one row per task. Filters: pipeline, status, date. The status cell shows ↻ for Restarts and ⭮ for automatic retries; the **Source** column shows what started the run: **Manual** (the console or the API), **Scheduled** or **Asset**.
 
 ---
 
@@ -141,7 +148,7 @@ The bell lists, whatever the date of the run:
 - tasks waiting for your decision, the nearest deadline first, with when each fails unless you decide;
 - polyris's warnings, named by their kind ([notifications.md](../features/notifications.md)).
 
-Click a notification to open its task or pipeline.
+The arrow (**View**) on a notification opens its run.
 
 ---
 
@@ -161,7 +168,7 @@ Press **?** for the Help modal: every keyboard shortcut, grouped by where it app
 | `⌘K` | Command palette |
 | `Esc` | Close modal |
 | `⌘R` | Refresh |
-| `/` | Focus the pipeline search (Pipelines page); `Enter` there opens the first match, `↓` moves into the list |
+| `/` | Focus the pipeline search (Pipelines page, with more than three pipelines); `Enter` there opens the first match, `↓` moves into the list |
 | `J` / `K` | Next / previous pipeline or group, while the sidebar list has focus; `Esc` goes back to the search |
 
 ---

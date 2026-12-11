@@ -665,7 +665,7 @@ def _stack_with_buckets(s3, results_objects: int) -> Dict[str, Any]:
 def test_down_refuses_when_results_hold_data(fake_cfn, s3, capsys):
     fake_cfn["cfn"] = FakeCfn([_stack_with_buckets(s3, results_objects=2)])
     assert up._run(up.run_down, _down_args(yes=True)) == 1
-    assert "holds 2 task results" in capsys.readouterr().err
+    assert "holds 2 files: templates polyris-deploy uploaded" in capsys.readouterr().err
     assert "delete_stack" not in fake_cfn["cfn"].names()
     assert up.count_objects(s3, "acme-dev-polyris-console-ui", owner=ACCOUNT) == 1, "nothing emptied"
 

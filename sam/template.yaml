@@ -144,7 +144,7 @@ Parameters:
       ResultsBucket when the stack is deleted. Without this, `sam delete`
       fails on non-empty S3 buckets and you have to empty them by hand.
       NEVER enable in prod without a backup: turning this on means a
-      stack delete SILENTLY wipes every task result in ResultsBucket.
+      stack delete SILENTLY wipes every object in ResultsBucket.
     Default: "false"
     AllowedValues: ["true", "false"]
 
@@ -1542,6 +1542,8 @@ Resources:
           # By name, not !GetAtt: NotifyFunction names the console's API, and a !GetAtt would close a cycle.
           NOTIFY_FUNCTION_ARN: !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:${Namespace}-${Stage}-polyris-notify"
           BULK_BACKFILL_ARN: !Ref BulkBackfillSfn
+          # run_task, named as the coordination functions name it: a task's action stops only an execution of it.
+          RUN_TASK_ARN: !Sub "arn:aws:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${Namespace}-${Stage}-polyris-dep-run-task-helper"
       Events:
         ApiProxy:
           Type: HttpApi
@@ -2077,13 +2079,20 @@ Resources:
                   - dynamodb:Query
                   - dynamodb:BatchGetItem
                 Resource: !GetAtt PipelineSpecsTable.Arn
+              # /api/health (its Step Functions check). ListStateMachines takes no resource.
+              - Effect: Allow
+                Action:
+                  - states:ListStateMachines
+                Resource: "*"
+              # On the executions of polyris state machines alone, as the dispatcher's grant: every one is named
+              # {namespace}-{stage}-polyris-*. A task's action stops its run_task, and the code stops nothing but
+              # an execution of this platform's run_task (RUN_TASK_ARN; routes/tasks.py).
               - Effect: Allow
                 Action:
                   - states:StopExecution
                   - states:DescribeExecution
-                  # /api/health (its Step Functions check).
-                  - states:ListStateMachines
-                Resource: "*"
+                Resource:
+                  - !Sub "arn:aws:states:${AWS::Region}:${AWS::AccountId}:execution:*-polyris-*:*"
               # Run starts a registered pipeline's state machine, and the backfill route
               # bulk_backfill; never run_task, which the dispatcher alone starts for a task row
               # (tests/sdk/test_console_api_sfn_iam_parity.py).
