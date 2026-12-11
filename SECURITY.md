@@ -60,7 +60,7 @@ Out of scope:
 The console ships as a static export (`output: 'export'` in `ui/next.config.mjs`): plain HTML, CSS
 and JavaScript, served from S3 through CloudFront. A deployed platform runs no Next.js server, no
 image optimizer and no build or test tool, so an advisory about one of them does not reach it.
-`npm audit` in a checkout lists such advisories too. They concern whoever builds or develops the
+`npm audit` in a checkout may list such advisories. They concern whoever builds or develops the
 console.
 
 A vulnerability in code that does reach the browser or a Lambda function comes first, a dependency's

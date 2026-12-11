@@ -42,7 +42,7 @@ polyris doesn't install in GovCloud or the China regions.
 
 - **Is the console on the internet?** Yes, with its API, and sign-in, on by default, protects both. Without signing in, anyone who knows the address can read whether the platform is healthy, how many tasks ran today with which status, and how many pipelines there are, but no pipeline's name and none of its data.
 - **Multi-factor sign-in?** It is off, and the console can't register an authenticator app ([security settings](../features/authentication.md#security-settings)).
-- **Does the console call anyone else?** It loads its fonts from Google, so each user's browser does.
+- **Does the console call anyone else?** No. Beyond your platform it calls only Cognito, to sign users in.
 
 ## Where is your data, and for how long?
 
