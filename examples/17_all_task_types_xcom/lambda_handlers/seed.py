@@ -16,10 +16,9 @@ Task Detail Output tab after run:
 
 
 def handler(event, _context):
-    # `event` carries the polyris injections: variables, upstream (empty for
-    # the head), pipeline_name, date.
-    variables = event.get("variables", {})
-    run_date = variables.get("current_date", "unknown")
+    # `event` carries the run's date and its other forms, the DAG's variables as
+    # keys of their own, pipeline_name, and upstream (absent for the head).
+    run_date = event["current_date"]
     return {
         "batch_id": run_date,
         "rows": 5000,

@@ -436,8 +436,8 @@ trust relationship or route through a Lambda proxy in the polyris account.
 | Pass 100k-row list of dicts through XCom | Write parquet to S3, return `{"path": "s3://..."}` |
 | Rely on `event["upstream"]` for a Glue upstream without knowing about metadata leak | Read Console — banner warns; then add `xcom.push()` in the Glue job |
 | `xcom.push()` from a Lambda handler | `return value` — a Lambda's push raises, or the return value overwrites it |
-| Read `event["upstream"][X]["output"]["field"]` without checking status | `xcom.get(event, X)` — loud errors surface bugs earlier |
-| Access the raw `event["upstream"]` dict | `xcom.get(event, X)` — auto-resolves `_s3_ref`, auto-falls-back on truncated |
+| Read `event["upstream"][X]["output"]["field"]` without checking status, when the upstream may have failed or been skipped | `xcom.get(event, X)` — loud errors surface bugs earlier |
+| Access the raw `event["upstream"]` dict for an output that may grow past 25 KB or be an `_s3_ref` pointer | `xcom.get(event, X)` — auto-resolves `_s3_ref`, auto-falls-back on truncated |
 | Read a `XComManuallyResolvedError` marker as if it were data | Catch the error; route on `.resolution` / `.operator` / `.reason` |
 
 ## Where data lives (DDB schema)

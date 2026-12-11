@@ -104,7 +104,7 @@ DAG(schedule="cron(0 9 ? * MON-FRI *)")   # 09:00 UTC on weekdays
 DAG(schedule="rate(6 hours)")
 ```
 
-A run that the schedule starts is dated by the UTC day the schedule fired it for, whatever the preset: every `@hourly` run of 25 July is dated `2025-07-25`. The `@daily` run at 00:00 on 25 July is the run of a day that has just begun. To process the day before, take the run's date minus one day in the task, or schedule a later `cron(...)`. A `rate(...)` schedule fires at intervals counted from when `polyris-deploy` created the schedule; to run at a fixed time, use `cron(...)` or a preset. A bare five-field cron such as `"0 9 * * MON-FRI"` is refused: write `cron(0 9 ? * MON-FRI *)`.
+A run that the schedule starts is dated by the UTC day the schedule fired it for, whatever the preset: every `@hourly` run of 25 July is dated `2025-07-25`. The `@daily` run at 00:00 on 25 July is the run of a day that has just begun. To process the day before, read `previous_date` in a Lambda or state machine task ([Date variables](#date-variables)), take the run's date minus one day in any other task, or schedule a later `cron(...)`. A `rate(...)` schedule fires at intervals counted from when `polyris-deploy` created the schedule; to run at a fixed time, use `cron(...)` or a preset. A bare five-field cron such as `"0 9 * * MON-FRI"` is refused: write `cron(0 9 ? * MON-FRI *)`.
 
 ### Asset-based (cross-pipeline triggers)
 
@@ -141,11 +141,27 @@ DAG(schedule=None)  # No automatic trigger: start runs with Run in the console
 
 ## Task types
 
-Seven decorators are shipped. Each one orchestrates a specific AWS service. All of them accept the shared [common parameters](#common-parameters-apply-to-every-task-type) (retry, timeout, trigger rule, role, assets) on top of their type-specific arguments.
+Seven decorators, one for each kind of AWS work. All of them accept the shared [common parameters](#common-parameters-apply-to-every-task-type) (retry, timeout, trigger rule, role, assets) on top of their own.
+
+| Decorator | Choose it for | Where its work finds the run's date | What its dependants get |
+|---|---|---|---|
+| [`@task.lambda_function`](#tasklambda_function-aws-lambda) | Code that finishes within Lambda's 15 minutes | `event["current_date"]` | What the function returns |
+| [`@task.glue_job`](#taskglue_job-aws-glue) | Spark over a lot of data | The job argument `--POLYRIS_RUN_DATE` | What the job sends with `xcom.push` |
+| [`@task.ecs_task`](#taskecs_task-amazon-ecs-fargate-or-ec2) | Your own container, in any language, for as long as it needs | The variable `POLYRIS_RUN_DATE` | What the container sends with `xcom.push` |
+| [`@task.batch_job`](#taskbatch_job-aws-batch) | Containers that queue for compute, such as many heavy jobs | The variable `POLYRIS_RUN_DATE` | What the container sends with `xcom.push` |
+| [`@task.athena_query`](#taskathena_query-amazon-athena) | SQL over data in S3 | Nowhere: the query runs as you wrote it | The query's id, not its rows |
+| [`@task.emr_step`](#taskemr_step-amazon-emr) | A Spark step on an EMR cluster you keep running | Nowhere: the step runs as you wrote it | The step's id |
+| [`@task.sfn`](#tasksfn-aws-step-functions) | Work that is already a state machine, or several AWS calls that belong together | The input: `$states.input.current_date` | The state machine's output |
+
+How to read and send data in each: [DATA_PASSING.md](DATA_PASSING.md). For a single call to SNS, SQS, S3 or another service, you may not need a task: see [Direct steps](#direct-steps).
+
+The function under a decorator never runs in AWS; polyris starts the resource the decorator names. A simulated run on your machine (`polyris-local --mock`) calls it in place of the work, so it can return a sample output.
+
+> **Coming from Airflow:** there is no PythonOperator. Put your Python in a Lambda function, a Glue job or a container, and point a task at it.
 
 ### `@task.sfn`: AWS Step Functions
 
-Executes a nested Step Function state machine.
+Runs a state machine of yours and waits for it to end. It must be a Standard one, not Express.
 
 **Required:**
 - `arn` (str): full ARN of the state machine to invoke.
@@ -154,14 +170,25 @@ Executes a nested Step Function state machine.
 
 ```python
 @task.sfn(
-    arn="arn:aws:states:us-east-1:123456789012:stateMachine:my-sfn",
-    # Any common parameter is welcome here too:
+    arn="arn:aws:states:us-east-1:123456789012:stateMachine:publish-report",
     retries=2,
-    trigger_rule="all_success",
 )
-def my_task():
-    pass
+def publish():
+    return {"published_url": "https://example.com/report"}  # sample output for a local run
 ```
+
+The state machine gets the run's date, your DAG's `variables` and its upstream tasks' outputs in its input. Its first state reads them like this, in JSONata:
+
+```json
+"Arguments": {
+  "date": "{% $states.input.current_date %}",
+  "rows": "{% $states.input.upstream.build_report.output.rows %}"
+}
+```
+
+A later state reads the same from `$states.context.Execution.Input`. A state machine gets an upstream's output only up to about 25 KB, so pass a path to larger data.
+
+Example: [a chain of three state machines](../../examples/02_linear_chain/dag.py).
 
 ### `@task.lambda_function`: AWS Lambda
 
@@ -169,19 +196,33 @@ Invokes an existing Lambda function directly (not via a nested Step Function).
 
 **Required (one of):**
 - `function_name` (str): function name in the current region.
-- `arn` (str): full function ARN (use this for cross-region / cross-account).
+- `arn` (str): full function ARN (use this for another region or account, with a [role](../how-to/give-a-task-a-role-of-its-own.md) that may invoke it).
 
 **Type-specific (optional):**
-- `payload` (dict): JSON input passed to the Lambda `event`.
+- `payload` (dict): keys added to the function's `event`, fixed at deploy. The date's forms ([Date variables](#date-variables)) and your DAG's `variables` win over a key of the same name.
 
 ```python
 @task.lambda_function(
-    function_name="my-function",
-    payload={"key": "value"},
+    function_name="fetch-orders",
+    payload={"source": "shop-eu"},
 )
-def process_data():
-    pass
+def fetch_orders():
+    return {"rows": 2, "path": "s3://lake/raw/orders.json"}  # sample output for a local run
 ```
+
+The function:
+
+```python
+def lambda_handler(event, context):
+    date = event["current_date"]   # the run's date
+    source = event["source"]       # from payload
+    ...
+    return {"rows": 1240, "path": f"s3://lake/raw/{date}/{source}.json"}
+```
+
+A dependant that is a Lambda function finds that in `event["upstream"]["fetch_orders"]["output"]`. Return a path to the data, not the data: an output over about 25 KB doesn't fit into the event, and the dependant must read it with `xcom.get(event, "fetch_orders")`; one over 256 KB fails the task ([Size limits](DATA_PASSING.md#size-limits)).
+
+Example: [Your first real pipeline](../getting-started/FIRST_PIPELINE.md), step by step.
 
 ### `@task.glue_job`: AWS Glue
 
@@ -198,22 +239,40 @@ Starts an existing Glue job run.
 - `command_name` (str): `"pythonshell"` or `"glueetl"`. Enables cross-type validation (e.g. rejects `worker_type` on a Python Shell job).
 
 ```python
-# PySpark job
 @task.glue_job(
-    job_name="my-etl-job",
-    glue_arguments={"--date": "2024-01-01"},
+    job_name="clean-orders",
+    glue_arguments={"--target": "s3://lake/clean/orders/"},
     worker_type="G.1X",
     number_of_workers=2,
-    command_name="glueetl",  # optional: enables cross-type validation
 )
-def etl_job():
-    pass
-
-# Python Shell with 1/16 DPU
-@task.glue_job(job_name="light-job", max_capacity=0.0625, command_name="pythonshell")
-def light_job():
-    pass
+def clean_orders():
+    return {"rows": 2, "path": "s3://lake/clean/orders/"}  # sample output for a local run
 ```
+
+The job's script:
+
+```python
+import sys
+
+from awsglue.utils import getResolvedOptions
+from pyspark.sql import SparkSession
+
+from polyris import xcom
+
+spark = SparkSession.builder.getOrCreate()
+args = getResolvedOptions(sys.argv, ["POLYRIS_RUN_DATE", "target"])
+raw = xcom.get(None, "fetch_orders")          # what the task before returned
+df = spark.read.json(raw["path"])
+path = f"{args['target']}date={args['POLYRIS_RUN_DATE']}/"
+df.write.mode("overwrite").parquet(path)
+xcom.push({"rows": df.count(), "path": path})  # what the next task gets
+```
+
+polyris adds the date itself, so don't write one into `glue_arguments`: those are fixed at deploy. `xcom` needs the polyris package in the job ([how to add it](DATA_PASSING.md#installing-polyris-sdk-in-glue--ecs--batch--emr)) and two policies on the job's role ([IAM](DATA_PASSING.md#iam)). Without `xcom.push`, dependants get only the job run's id.
+
+A Python Shell job takes `max_capacity`, such as `0.0625`, in place of workers. It runs Python 3.9, which cannot import polyris, so it can read the date but not use `xcom`.
+
+Example: [every task type with xcom](../../examples/17_all_task_types_xcom/dag.py), with its [Glue scripts](../../examples/17_all_task_types_xcom/glue_scripts/transform_spark.py).
 
 ### `@task.ecs_task`: Amazon ECS (Fargate or EC2)
 
@@ -232,25 +291,42 @@ Runs an existing ECS task definition.
 
 ```python
 @task.ecs_task(
-    cluster="my-cluster",
-    task_definition="my-task",
+    cluster="data",
+    task_definition="build-features",
     launch_type="FARGATE",
     subnets=["subnet-0a1b2c3d"],
     security_groups=["sg-0a1b2c3d"],
     container_overrides={
         "ContainerOverrides": [{
-            "Name": "main",
-            "Command": ["python", "script.py"],
+            "Name": "main",                      # the container's name in the task definition
+            "Command": ["python", "features.py"],
         }],
     },
 )
-def container_job():
-    pass
+def build_features():
+    return {"path": "s3://lake/features/"}       # sample output for a local run
 ```
+
+The code in the container:
+
+```python
+import os
+
+from polyris import xcom
+
+date = os.environ["POLYRIS_RUN_DATE"]
+orders = xcom.get(None, "clean_orders")          # what the task before sent
+...
+xcom.push({"path": f"s3://lake/features/{date}/"})
+```
+
+`xcom` needs the polyris package in the image ([how to add it](DATA_PASSING.md#installing-polyris-sdk-in-glue--ecs--batch--emr)) and two policies on the task's role ([IAM](DATA_PASSING.md#iam)). A container in another language reads the date from the same variable.
 
 `polyris-validate` and `polyris-deploy` refuse the camelCase keys of ECS's own API (`containerOverrides`, and `name`, `command` or `environment` in a container). `polyris-deploy` and `polyris-validate -v` warn when no container is named under `ContainerOverrides`: the task's containers would run without a run date and without `xcom`.
 
 `NetworkConfiguration` is sent only when `subnets` are provided; EC2 launch type with `bridge` / `host` networking can omit them.
+
+Example: [every task type with xcom](../../examples/17_all_task_types_xcom/dag.py), with its [container code](../../examples/17_all_task_types_xcom/ecs_task_code/compute.py).
 
 ### `@task.athena_query`: Amazon Athena
 
@@ -266,18 +342,26 @@ Runs a SQL query against an existing Athena database.
 
 ```python
 @task.athena_query(
-    query_string="SELECT * FROM my_table",
-    database="my_database",
-    output_location="s3://bucket/output/",
+    query_string="MSCK REPAIR TABLE silver.orders",  # find the partitions added since
+    database="silver",
     workgroup="primary",
+    output_location="s3://lake/athena-results/",
 )
-def run_query():
+def find_new_partitions():
     pass
 ```
 
+The query runs exactly as it stood at the last `polyris-deploy`, so it can't name the run's date or read another task's output. For a query that depends on either, run it from a Lambda function or a state machine, which get both.
+
+A query that appends, such as `INSERT INTO`, writes its rows again each time it runs: on a retry, on a **Restart Task**, and in the next run. Set `retries=0` on such a task, whatever `default_args` says, and check the table before you restart it.
+
+Dependants get the query's id, not its rows. Read the table the query wrote, or put a Lambda function after it that fetches the result ([EMR and Athena](DATA_PASSING.md#emr-and-athena--no-xcom)). Tables encrypted with your own KMS key, or governed by Lake Formation, need a [role of the task's own](../how-to/give-a-task-a-role-of-its-own.md).
+
+Example: [a pipeline over several services](../../examples/08_composite_example/dag.py).
+
 ### `@task.emr_step`: Amazon EMR
 
-Adds a single step to an existing EMR cluster (`elasticmapreduce:addStep`).
+Adds one step to an EMR cluster that is already running, and waits for it.
 
 **Required:**
 - `emr_cluster_id` (str): existing EMR cluster ID (`j-XXXX...`).
@@ -289,17 +373,19 @@ Adds a single step to an existing EMR cluster (`elasticmapreduce:addStep`).
 @task.emr_step(
     emr_cluster_id="j-XXXXXXXXXXXXX",
     emr_step={
-        "Name": "Spark Job",
+        "Name": "sessions",
         "ActionOnFailure": "CONTINUE",
         "HadoopJarStep": {
             "Jar": "command-runner.jar",
-            "Args": ["spark-submit", "s3://bucket/script.py"],
+            "Args": ["spark-submit", "s3://code/sessions.py", "--days", "7"],
         },
     },
 )
-def spark_job():
+def build_sessions():
     pass
 ```
+
+The step runs with the `Args` of the last `polyris-deploy`. It doesn't get the run's date, and it can't use `xcom`: work that needs them fits a Glue job better. Keep `ActionOnFailure` at `CONTINUE`, so that a failed step doesn't stop the cluster before a retry.
 
 ### `@task.batch_job`: AWS Batch
 
@@ -314,13 +400,17 @@ Submits an existing Batch job definition to a job queue.
 
 ```python
 @task.batch_job(
-    job_definition="my-job-def",
-    job_queue="my-queue",
-    batch_parameters={"param1": "value1"},
+    job_definition="train-model",
+    job_queue="gpu",
+    batch_parameters={"model": "churn"},   # fills Ref::model in the job definition's command
 )
-def batch_job():
-    pass
+def train_model():
+    return {"model": "s3://models/churn/"}  # sample output for a local run
 ```
+
+The container's code is the same as for an [ECS task](#taskecs_task-amazon-ecs-fargate-or-ec2): the date is in `POLYRIS_RUN_DATE`, and `xcom` reads and sends data. Batch needs no container name: a job with one container gets the variables. `batch_parameters` are fixed at deploy.
+
+Example: [every task type with xcom](../../examples/17_all_task_types_xcom/dag.py), with its [container code](../../examples/17_all_task_types_xcom/batch_task_code/render.py).
 
 ---
 

@@ -14,6 +14,7 @@
 
 ### Documentation
 
+- A tutorial, *Your first real pipeline*, and fuller task types in the DSL reference: when to choose each, how its work gets the run's date, what its dependants get, and the code on both sides. Examples 04, 08 and 17 read the run's date from `event["variables"]`, a key the event does not have: a Lambda's `event` carries the date and the DAG's variables as keys of their own.
 - The docs site has a way in for a newcomer: its home page says what polyris is and where to start, and three pages are new: *Try polyris without AWS*, *What polyris costs* and *Handle a failed task*. The Quickstart shows the pipeline it deploys and names the permissions and the region it needs. The actions on a failed task carry the console's button labels on every page.
 - `docs/CLAUDE.md` states the rules polyris.io reads the docs by: `docs/README.md` is the site's index, every page has one `# Title`, section and file names make the URLs, and relative links and anchors must resolve. `tests/docs/test_docs_index.py` fails a pull request that adds a `.md` under `docs/` that is neither in the index nor internal, which would stop the website's build at the release. A published page names another tool only to map its concepts for a reader moving from it; comparisons stay in the README.
 
