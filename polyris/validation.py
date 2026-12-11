@@ -592,6 +592,39 @@ def _default_args_warnings(dag) -> List[str]:
             f"It applies {applied}" for key in (dag.default_args or {}) if key not in DEFAULT_ARGS]
 
 
+def _print_findings(errors: List[str], warnings: List[str]) -> None:
+    for title, color, found in ((f"❌ Errors ({len(errors)}):", RED, errors),
+                                (f"⚠️  Warnings ({len(warnings)}):", YELLOW, warnings)):
+        if found:
+            print(_c(f"  {title}", color))
+            for line in found:
+                print(f"     • {line}")
+
+
+def structure_errors(dag) -> List[str]:
+    """Why the pipeline's dependencies cannot run: one names nothing of this DAG, or tasks and steps form a circle.
+
+    The generator does not sort the graph, so a circle passed ``polyris-validate`` and ``polyris-deploy``, and
+    its tasks waited for each other until a timeout or an operator ended them.
+    """
+    known = {id(t) for t in dag.tasks} | {id(s) for s in dag.steps}
+    errors = [
+        f"{kind} '{node_id}' depends on "
+        f"'{getattr(dep, 'task_id', None) or getattr(dep, 'node_id', 'unknown')}' which is not registered in this DAG"
+        for kind, node_id, dependencies in (
+            [("Task", t.task_id, t.dependencies) for t in dag.tasks]
+            + [("Step", s.step_id, s.dependencies) for s in dag.steps])
+        for dep in dependencies if id(dep) not in known
+    ]
+    if errors:
+        return errors
+    try:
+        dag.topological_sort()
+    except ValueError as e:
+        return [str(e)]
+    return []
+
+
 def validate_asl_from_dag(dag, verbose: bool = False) -> tuple:
     """Validate a single DAG object."""
     from polyris.generators import build_spec_version, generate_step_function_json, validate_asl
@@ -607,6 +640,12 @@ def validate_asl_from_dag(dag, verbose: bool = False) -> tuple:
     placeholder_errors: list = []
 
     try:
+        structure = structure_errors(dag)
+        if structure:  # what follows reads the dependencies as a graph that can run
+            if verbose:
+                _print_findings(structure, [])
+            return False, structure, []
+
         # role must be 'same', a key in config.roles (pyproject.toml), or a
         # raw ARN passed through directly. The common case is a key (see the
         # role field's own inline comment) — but `polyris.roles`'
@@ -704,14 +743,7 @@ def validate_asl_from_dag(dag, verbose: bool = False) -> tuple:
         if verbose:
             print(f"  Schedule: {_c(str(dag.schedule), CYAN) if dag.schedule else 'manual'}")
             print(f"  Tasks: {len(dag.tasks)}")
-            if errors:
-                print(_c(f"  ❌ Errors ({len(errors)}):", RED))
-                for e in errors:
-                    print(f"     • {e}")
-            if warnings:
-                print(_c(f"  ⚠️  Warnings ({len(warnings)}):", YELLOW))
-                for w in warnings:
-                    print(f"     • {w}")
+            _print_findings(errors, warnings)
             if is_valid:
                 print(_c("  ✅ Valid", BOLD_GREEN))
 
@@ -751,9 +783,15 @@ def _run_test_bodies(dag_file: str, dags: list) -> bool:
         print(f"{_c('❌ No DAG found in', RED)} {_c(dag_file, CYAN)}")
         sys.exit(1)
 
-    failures = []
+    failures: List[Tuple[str, Exception]] = []
     for dag in dags:
         print(f"{_c('Testing DAG:', BOLD)} {_c(dag.dag_id, CYAN)}")
+        broken = structure_errors(dag)
+        if broken:  # no order to run its tasks in
+            for error in broken:
+                _print_error(error)
+            failures.append((dag.dag_id, ValueError(broken[0])))
+            continue
         for task in dag.topological_sort():
             print(f"  Task: {_c(task.task_id, CYAN)}")
             if hasattr(task, 'python_callable') and task.python_callable:

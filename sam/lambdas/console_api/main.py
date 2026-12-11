@@ -110,7 +110,7 @@ def handler(event: Dict, context) -> Dict:
         if param_key is not None:
             param_value = params.get(param_key, '')
             if not param_value:
-                return error_response(400, 'MISSING_PARAM', f'{param_key} parameter required')
+                return error_response(400, 'MISSING_PARAM', f'{param_key} parameter required', request_id=request_id)
             return handler_fn(param_value, event)
         else:
             return handler_fn(event)

@@ -83,61 +83,15 @@ def validate(dag: DAG, verbose: bool = True) -> Dict[str, Any]:
     """
     Validate DAG structure and generated ASL.
 
-    Delegates to validate_asl_from_dag for full checks: placeholder ARNs,
-    role errors, trigger_rule errors, and ASL structural validity.
+    Delegates to validate_asl_from_dag, as polyris-validate and polyris-deploy do:
+    dependencies that cannot run (a circle of tasks and steps), placeholder ARNs, role errors,
+    trigger_rule errors, and ASL structural validity.
 
     Returns:
         {'valid': bool, 'errors': [...], 'warnings': [...], 'info': {...}}
     """
     if verbose:
         print(f"🔍 {c('Validating:', BOLD)} {c(dag.dag_id, CYAN)} ({len(dag.tasks)} tasks, schedule={dag.schedule})")
-    # Detect cycles early — generate_step_function_json (called by validate_asl_from_dag)
-    # never calls topological_sort(), so cyclic DAGs would otherwise pass with valid=True.
-    try:
-        dag.topological_sort()
-    except Exception as e:
-        return {
-            'valid': False,
-            'errors': [str(e)],
-            'warnings': [],
-            'info': {
-                'dag_id': dag.dag_id,
-                'task_count': len(dag.tasks),
-                'schedule': dag.schedule,
-            },
-        }
-    # Check that all dependency objects are registered in this DAG — a Task wired via >>
-    # but created outside `with DAG():` won't appear in dag.tasks and would silently
-    # generate a broken SFN template.  Use id() so the check works regardless of whether
-    # dependency objects define __hash__ / __eq__.  Include dag.steps so that valid
-    # step-based wires (wait_step >> task) don't trigger a false-positive error.
-    # Check both task deps and step deps so a foreign TaskInstance wired via
-    # `foreign_instance >> step` is also caught.
-    registered_ids = {id(t) for t in dag.tasks} | {id(s) for s in getattr(dag, 'steps', [])}
-    dep_errors = [
-        f"Task '{t.task_id}' depends on '{getattr(dep, 'task_id', None) or getattr(dep, 'node_id', 'unknown')}'"
-        f" which is not registered in this DAG"
-        for t in dag.tasks
-        for dep in t.dependencies
-        if id(dep) not in registered_ids
-    ] + [
-        f"Step '{s.step_id}' depends on '{getattr(dep, 'task_id', None) or getattr(dep, 'node_id', 'unknown')}'"
-        f" which is not registered in this DAG"
-        for s in getattr(dag, 'steps', [])
-        for dep in s.dependencies
-        if id(dep) not in registered_ids
-    ]
-    if dep_errors:
-        return {
-            'valid': False,
-            'errors': dep_errors,
-            'warnings': [],
-            'info': {
-                'dag_id': dag.dag_id,
-                'task_count': len(dag.tasks),
-                'schedule': dag.schedule,
-            },
-        }
     is_valid, errors, warnings = validate_asl_from_dag(dag, verbose=verbose)
     return {
         'valid': is_valid,

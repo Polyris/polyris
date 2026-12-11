@@ -411,7 +411,7 @@ Adds one step to an EMR cluster that is already running, and waits for it.
 
 **Required:**
 - `emr_cluster_id` (str): existing EMR cluster ID (`j-XXXX...`).
-- `emr_step` (dict): the step, in the form of AWS's `StepConfig`. It must have `Name` and `HadoopJarStep.Jar`. polyris also sends `ActionOnFailure` (`CONTINUE` when you leave it out) and the `Args` and `Properties` of `HadoopJarStep`, and nothing else. `MainClass` is ignored: use `command-runner.jar` and name the class in `Args`, as in `["spark-submit", "--class", "com.acme.Sessions", "s3://code/sessions.jar"]`.
+- `emr_step` (dict): the step, in the form of AWS's `StepConfig`. It must have `Name` and `HadoopJarStep.Jar`. polyris also sends `ActionOnFailure` (`CONTINUE` when you leave it out) and the `Args` and `Properties` of `HadoopJarStep`, and the decorator refuses any other key. For a `MainClass`, use `command-runner.jar` and name the class in `Args`, as in `["spark-submit", "--class", "com.acme.Sessions", "s3://code/sessions.jar"]`.
 
 **Type-specific (optional):** none.
 
@@ -632,6 +632,8 @@ with DAG("orders", schedule="@daily") as dag:
 ---
 
 ## Dependencies
+
+Tasks and steps may not depend on each other in a circle, whatever their trigger rules: `polyris-validate` and `polyris-deploy` refuse it and name the circle.
 
 ### Bitshift operators
 

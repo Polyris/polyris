@@ -61,7 +61,7 @@ aws cognito-idp admin-set-user-password --user-pool-id "$USER_POOL_ID" \
 
 ### First sign-in
 
-A new user signs in with the email and the temporary password, and then chooses a permanent password: at least 12 characters, with an uppercase letter, a lowercase letter, a number and a special character. A temporary password expires after 7 days.
+A new user signs in with the email and the temporary password, and then chooses a permanent password: at least 12 characters, with an uppercase letter, a lowercase letter and a number. A temporary password expires after 7 days.
 
 ## A token for scripts
 
@@ -100,7 +100,7 @@ The check runs in the `console-api` Lambda, not in an API Gateway authorizer: it
 | Setting | Value |
 |---------|-------|
 | User pool | `<namespace>-<stage>-polyris-console`, app client `<namespace>-<stage>-polyris-console-client` |
-| Password | 12+ characters with upper- and lowercase letters and a number; the console's first sign-in also asks for a special character. A temporary password expires after 7 days |
+| Password | 12+ characters with upper- and lowercase letters and a number. A temporary password expires after 7 days |
 | Tokens | Access token 1 hour, refresh token 30 days; the console refreshes the access token on its own. Sign-out clears the tokens from this browser |
 | MFA | Off when the pool is created (`MfaConfiguration` in `sam/template.yaml`). If you turn on TOTP MFA in Cognito, the login page accepts a code from an authenticator app already registered for the user. It cannot register one: it shows no secret or QR code. With MFA required, a user without a registered authenticator cannot sign in |
 

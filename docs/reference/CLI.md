@@ -270,7 +270,7 @@ It stops the pipeline's running runs until the stack is gone; a task already run
 
 ## polyris-register
 
-Registers a deployed pipeline in the console's registry, without running it. Use it when a deployed pipeline is missing from the console ([REGISTRATION.md](../features/REGISTRATION.md)). Pipeline authors pass the ARN: it needs only `states:StartExecution`, which the deploy policy grants. `--name` also lists the account's state machines (`states:ListStateMachines`), which the deploy policy does not grant, and takes the first one named `<name>` or ending in `-<name>`: `--name orders` can match `acme-dev-polyris-daily-orders`. Give the full name, or the ARN, if another pipeline's name ends the same way.
+Registers a deployed pipeline in the console's registry, without running it. Use it when a deployed pipeline is missing from the console ([REGISTRATION.md](../features/REGISTRATION.md)). Pipeline authors pass the ARN: it needs only `states:StartExecution`, which the deploy policy grants. `--name` also lists the account's state machines (`states:ListStateMachines`), which the deploy policy does not grant. When several platforms have a pipeline of that name, it registers none and lists their ARNs: pass the one you mean, or narrow the search with `--namespace`.
 
 ```bash
 polyris-register arn:aws:states:us-east-1:123456789012:stateMachine:mycompany-dev-polyris-my-pipeline
@@ -285,7 +285,7 @@ polyris-register --name my-pipeline --region us-east-1   # needs states:ListStat
 | `--name`, `-n` | Pipeline name, or its state machine's full name (instead of the ARN); needs `states:ListStateMachines` |
 | `--region`, `-r` | AWS region (default: the region of the ARN, or of your AWS profile) |
 | `--profile`, `-p` | AWS profile |
-| `--namespace` | Namespace prefix for the search by name |
+| `--namespace` | How the state machine's name starts, for the search by name: `acme`, or `acme-dev` for one stage |
 | `--role-arn` | IAM role ARN to assume (cross-account) |
 | `--json` | Output the result as JSON |
 

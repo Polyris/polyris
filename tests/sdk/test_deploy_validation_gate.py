@@ -294,3 +294,56 @@ def test_schedule_name_guard_skipped_for_a_pipeline_without_a_schedule(mocker, s
 
     dag = _pipeline("d" * 37, Asset("ns/orders") if schedule == "asset" else schedule)  # 37 fails if the guard fired
     assert _deploy_to_the_guards(mocker, dag) == 2  # reached boto, not the schedule-name guard
+
+
+@pytest.mark.parametrize("command", [deploy.main, deploy.main_destroy])
+@pytest.mark.parametrize("bulk", [False, True], ids=["one file", "--all"])
+@pytest.mark.parametrize("role", ["'same'", "'analytics'", "config.roles['analytics']"])
+def test_an_unknown_stage_is_named_before_any_pipeline_file_runs(
+        tmp_path, monkeypatch, mocker, capsys, command, bulk, role):
+    """``--stage prd`` ended in a ValueError's traceback. Where a task has a role, the role was blamed
+    instead, since an unknown stage has no roles: by the validation, or while the file loaded."""
+    (tmp_path / "config.py").write_text(
+        'ENVIRONMENTS = {"dev": {"namespace": "acme"}, "prod": {"namespace": "acme", '
+        '"roles": {"analytics": "arn:aws:iam::123456789012:role/polyris-tasks/analytics"}}}\n')
+    folder = tmp_path / "orders" if bulk else tmp_path
+    folder.mkdir(exist_ok=True)
+    (folder / "dag.py").write_text(
+        "from pathlib import Path\n"
+        "from polyris import DAG, task\n"
+        "from polyris.config import config\n"
+        f"Path({str(tmp_path / 'ran')!r}).touch()\n"
+        "with DAG('orders', schedule=None) as dag:\n"
+        f"    @task.lambda_function(function_name='x', role={role})\n"
+        "    def load(): pass\n"
+        "    load()\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("POLYRIS_STAGE", "x")  # the command sets it: put back after the test
+    boto = mocker.patch("polyris.deploy.boto3")
+    monkeypatch.setattr("sys.argv", ["polyris-deploy", "--stage", "prd", *(["--all"] if bulk else [])])
+    deploy.polyris_config.reset()
+    try:
+        with pytest.raises(SystemExit) as exit_:
+            command()
+    finally:
+        deploy.polyris_config.reset()
+    assert exit_.value.code == 1
+    assert capsys.readouterr().out.strip() == (
+        "❌ Unknown stage 'prd'. Configured stages: ['dev', 'prod']. Check --stage or DEFAULT_STAGE in config.py.")
+    assert not (tmp_path / "ran").exists()
+    boto.Session.assert_not_called()
+
+
+def test_a_known_stage_still_reaches_the_pipeline_file(tmp_path, monkeypatch, mocker):
+    (tmp_path / "config.py").write_text('ENVIRONMENTS = {"dev": {"namespace": "acme"}}\n')
+    (tmp_path / "dag.py").write_text("from polyris import DAG\nwith DAG('orders', schedule=None) as dag:\n    pass\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("POLYRIS_STAGE", "x")
+    deployed = mocker.patch("polyris.deploy.deploy_pipeline")
+    monkeypatch.setattr("sys.argv", ["polyris-deploy", "--stage", "dev"])
+    deploy.polyris_config.reset()
+    try:
+        deploy.main()
+    finally:
+        deploy.polyris_config.reset()
+    assert deployed.call_args.kwargs["stage"] == "dev"

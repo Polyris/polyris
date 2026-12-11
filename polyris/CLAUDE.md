@@ -249,6 +249,17 @@ tasks ran as the platform's default task role (`tests/sdk/test_default_args.py`,
 `tests/sdk/test_task_roles.py` runs every role check for a role from `default_args`).
 A new parameter a DAG may share joins `DEFAULT_ARGS`.
 
+## A check of a pipeline belongs in `validate_asl_from_dag`
+
+`polyris-validate`, `polyris-deploy`, and the validation and dry run of `polyris-local`
+all call it. A check that one command makes alone is missing from the others: only
+`polyris-local` sorted the graph, so a circle of tasks was "Valid" and deployable
+(`tests/sdk/test_validation_structure.py`).
+
+A check of the graph reads tasks and steps together: a Glue, Lambda, Athena or ECS step is
+a row of the run with dependencies, as a task is (`generators.WRAPPER_STEP_TYPES`). The
+first version of this check sorted the tasks alone, and `a >> step >> a` stayed "Valid".
+
 ## Whether a pipeline has a schedule is `DAG.schedule_expression`
 
 A preset can stand for no schedule (`@once`), so `dag.schedule` being set says nothing.

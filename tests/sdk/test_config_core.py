@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from polyris.config import PolyrisConfig, _RolesDict, _StageConfig
+from polyris.config import ConfigError, PolyrisConfig, _RolesDict, _StageConfig
 
 
 def _cfg(environments=None, default_stage="dev"):
@@ -122,7 +122,7 @@ class TestStageConfig:
     def test_unknown_stage_with_configured_environments_raises(self):
         """--stage prd when only prod is configured must raise immediately,
         before any AWS call — not silently deploy to namespace='polyris'."""
-        with pytest.raises(ValueError, match="prd"):
+        with pytest.raises(ConfigError, match="prd"):  # polyris-deploy prints it, without a traceback
             _cfg({"prod": {"namespace": "pns"}}).for_stage("prd").namespace
 
     def test_unknown_stage_with_no_environments_uses_defaults(self):

@@ -315,13 +315,17 @@ class _StageConfig:
         self._parent = parent
         self._stage = stage
 
+    def check(self) -> None:
+        """Raise ConfigError when config.py names its stages and this is none of them."""
+        self._env_config()
+
     def _env_config(self) -> Dict[str, Any]:
         # polyris-deploy --stage reads only this view; nothing else may have loaded config.py yet.
         self._parent._ensure_loaded()
         envs = self._parent._environments
         if envs and self._stage not in envs:
             configured = sorted(envs.keys())
-            raise ValueError(
+            raise ConfigError(
                 f"Unknown stage {self._stage!r}. "
                 f"Configured stages: {configured}. "
                 f"Check --stage or DEFAULT_STAGE in config.py."
