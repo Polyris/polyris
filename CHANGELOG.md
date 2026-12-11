@@ -14,6 +14,7 @@
 
 ### Documentation
 
+- The docs site's menu holds what a user needs: the release process, the deploy from source and the backend's internals are for contributors and stay on GitHub; *Upgrade to 1.4* has a page of its own; titles have one style. About 80 minor statements were checked against the code and corrected. New: how long each kind of data is kept, how to wait for data from outside polyris, what a run's date is in an hourly pipeline.
 - A tutorial, *Your first real pipeline*, and fuller task types in the DSL reference: when to choose each, how its work gets the run's date, what its dependants get, and the code on both sides. Examples 04, 08 and 17 read the run's date from `event["variables"]`, a key the event does not have: a Lambda's `event` carries the date and the DAG's variables as keys of their own.
 - The docs site has a way in for a newcomer: its home page says what polyris is and where to start, and three pages are new: *Try polyris without AWS*, *What polyris costs* and *Handle a failed task*. The Quickstart shows the pipeline it deploys and names the permissions and the region it needs. The actions on a failed task carry the console's button labels on every page.
 - `docs/CLAUDE.md` states the rules polyris.io reads the docs by: `docs/README.md` is the site's index, every page has one `# Title`, section and file names make the URLs, and relative links and anchors must resolve. `tests/docs/test_docs_index.py` fails a pull request that adds a `.md` under `docs/` that is neither in the index nor internal, which would stop the website's build at the release. A published page names another tool only to map its concepts for a reader moving from it; comparisons stay in the README.
@@ -24,7 +25,7 @@
 
 ### Action required: upgrading to 1.4.0
 
-For the infrastructure engineer, who runs `polyris-up`. Do the steps in this order: [manage-the-platform.md → Upgrade to 1.4.0](docs/how-to/manage-the-platform.md#upgrade-to-140).
+For the infrastructure engineer, who runs `polyris-up`. Do the steps in this order: [Upgrade to 1.4](docs/how-to/upgrade-to-1.4.md).
 
 1. **Update the platform** with `polyris-up` 1.4.0. Its checks run before it changes anything; fix what they list and run it again. A platform on 1.2 upgrades to 1.3 first.
 2. **Attach the deploy policy** `<namespace>-<stage>-polyris-deploy-policy` (stack output `PipelineDeployPolicyArn`; `polyris-up` prints it) to every pipeline author's role and to each CI role that deploys pipelines. Keep the policy they hold now attached for the moment.

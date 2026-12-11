@@ -56,7 +56,7 @@ Choose MWAA Serverless for Airflow's operators with nothing to install or upgrad
 
 ## Install
 
-Requires **Python 3.11+** and AWS credentials — no git, Node.js, SAM CLI or AWS CLI. Install the CLI, then the platform into your AWS account:
+Requires **Python 3.11+** and AWS credentials — no git, Node.js, SAM CLI or AWS CLI. (Later, adding users from a terminal, getting a token for a script and some troubleshooting steps use the AWS CLI.) Install the CLI, then the platform into your AWS account:
 
 ```bash
 curl -fsSL https://github.com/Polyris/polyris/releases/latest/download/install.sh | bash

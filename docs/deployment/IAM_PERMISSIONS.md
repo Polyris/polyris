@@ -1,4 +1,4 @@
-# IAM permissions for the polyris lifecycle
+# Permissions
 
 Reference for AWS administrators who need to approve a polyris installation and grant the right permissions to the humans and CI roles that install, deploy, operate, and remove it.
 
@@ -7,9 +7,9 @@ Two people hold the permissions, and only the first one changes IAM:
 | Person | Runs | Holds | IAM |
 |---|---|---|---|
 | **Infrastructure engineer** | `polyris-up`, `polyris-down` | The installer's permissions ([Install](#install--polyris-up-or-a-from-source-sam-deploy)) | Creates every IAM role: the platform's (through its stack), and the roles a task may name in `role=` ([give-a-task-a-role-of-its-own.md](../how-to/give-a-task-a-role-of-its-own.md)). Attaches the deploy policy to the pipeline authors' roles |
-| **Pipeline author** | `polyris-deploy`, `polyris-destroy`, `polyris-validate` | The platform's deploy policy ([Deploy](#deploy--per-pipeline-polyris-deploy)) | None: no IAM write action |
+| **Pipeline author** | `polyris-deploy`, `polyris-destroy`, `polyris-validate` | The platform's deploy policy ([Deploy](#deploy--per-pipeline-polyris-deploy)) | None: cannot create or change a role or policy |
 
-Distinct from the **runtime task role** (`${Namespace}-${Stage}-polyris-default-task-role`) that pipelines assume to talk to Glue, Athena, ECS, Batch, and S3 — that role is created by polyris itself during install and documented in [DATA_PASSING.md](../features/DATA_PASSING.md#iam). This doc covers the *operator* permissions to run the polyris tooling, not the *task* permissions polyris configures on your behalf.
+Distinct from the **runtime task role** (`${Namespace}-${Stage}-polyris-default-task-role`) that pipelines assume to talk to Glue, Athena, ECS, Batch, and S3 — that role is created by polyris itself during install and described in [Pipeline task role](#pipeline-task-role). This doc covers the *operator* permissions to run the polyris tooling, not the *task* permissions polyris configures on your behalf.
 
 ## Contents
 
@@ -47,7 +47,7 @@ Attach both:
 - `arn:aws:iam::aws:policy/PowerUserAccess` — everything except IAM
 - `arn:aws:iam::aws:policy/IAMFullAccess` — for the 12 IAM roles + 4 managed policies polyris creates
 
-These two together cover install with reasonable blast radius (no root, no billing, no organization changes). Suitable for a dedicated `polyris-installer` IAM user or CI role.
+Together they are close to administrator rights: `IAMFullAccess` can create a role with any permissions, and pass it to a service or assume it. Give them to a dedicated `polyris-installer` role that only the infrastructure engineer or their CI can use. The least-privilege list below is narrower, but whoever holds it can create IAM roles too.
 
 ### Least-privilege alternative
 
@@ -69,13 +69,19 @@ If your org requires enumerated permissions, the installer role needs these serv
 | `cloudfront` | `CreateDistribution`, `CreateDistributionWithTags`, `UpdateDistribution`, `GetDistributionConfig`, `GetOriginAccessControl`, `GetResponseHeadersPolicy`, `DescribeFunction`, `DeleteDistribution`, `GetDistribution`, `CreateOriginAccessControl`, `DeleteOriginAccessControl`, `CreateResponseHeadersPolicy`, `DeleteResponseHeadersPolicy`, `CreateFunction`, `DeleteFunction`, `PublishFunction`, `UpdateFunction`, `TagResource`, `UntagResource`, `ListTagsForResource` | Console UI hosting |
 | `apigateway` | `POST`, `GET`, `PUT`, `DELETE`, `PATCH` on `/apis/*` and `/tags/*`; `TagResource`, `UntagResource` | Console API HTTP endpoint |
 
-Every resource in a polyris stack carries its billing tags ([INFRASTRUCTURE.md#tags](INFRASTRUCTURE.md#tags)), so each service also needs its tag, untag and list-tags actions: an upgrade that changes tags fails without them. If a call is still denied, add the action the error names.
+Every resource in a polyris stack that CloudFormation can tag carries its billing tags ([INFRASTRUCTURE.md#tags](INFRASTRUCTURE.md#tags)), so each service also needs its tag, untag and list-tags actions: an upgrade that changes tags fails without them. If a call is still denied, add the action the error names.
 
 Scope all `Resource` fields to your polyris stack's namespace where the service supports it (e.g. `arn:aws:states:*:*:stateMachine:${Namespace}-${Stage}-polyris-*`). CloudFormation itself cannot be scoped tighter than the stack name.
 
+Some resources fall outside that prefix:
+
+- the artifacts bucket, `polyris-artifacts-<account>-<region>`;
+- the log groups, `/aws/states/${Namespace}-${Stage}-polyris-*` and `/aws/lambda/${Namespace}-${Stage}-polyris-*`;
+- the CloudFront resources (except the function), the HTTP API and the Cognito user pool, whose ARNs carry an ID instead of a name.
+
 ### The checks before any change
 
-`polyris-up` updates a platform from 1.3 or newer; a platform on 1.2 upgrades to 1.3 first with the `polyris-up` of 1.3 (the guide of polyris 1.3, `docs/how-to/upgrade-1.2-to-1.3.md` at tag `v1.3.2`). Before it uploads or changes anything, it checks the account ([what the checks may refuse](../how-to/manage-the-platform.md#what-the-checks-may-refuse)). It reads each deployed pipeline's current task specs, for the roles its tasks name in `role=`, and calls no IAM action. The two managed policies above cover these reads; a least-privilege installer role needs these actions beside the ones listed above:
+`polyris-up` updates a platform from 1.3 or newer; a platform on 1.2 upgrades to 1.3 first with the `polyris-up` of 1.3 (the guide of polyris 1.3, `docs/how-to/upgrade-1.2-to-1.3.md` at tag `v1.3.2`). Before it uploads or changes anything, it checks the account ([what the checks may refuse](../how-to/upgrade-to-1.4.md#what-the-checks-may-refuse)). It reads each deployed pipeline's current task specs, for the roles its tasks name in `role=`, and calls no IAM action. The two managed policies above cover these reads; a least-privilege installer role needs these actions beside the ones listed above:
 
 | AWS service | Actions | Resource | Why |
 |-------------|---------|----------|-----|
@@ -118,13 +124,15 @@ The platform updates the policy with itself: a new release that needs another ac
 | Schedules | `default/*-polyris-*-schedule` |
 | `iam:PassRole` | Two roles, each to one service: the orchestration role to Step Functions, the schedule role to EventBridge Scheduler |
 
-It allows no IAM write action. A pipeline deployed before 1.4 has a scheduler role of its own, which its first redeploy on 1.4 deletes, and which a failed redeploy passes back to its schedule. Run that redeploy while its author still holds the deploy permissions of 1.3, which may do both, and detach them once every scheduled pipeline is redeployed ([Upgrade to 1.4.0](../how-to/manage-the-platform.md#upgrade-to-140)).
+It cannot create or change an IAM role or policy: `iam:PassRole` of those two roles is its only IAM action.
+
+A pipeline deployed before 1.4 has a scheduler role of its own, which its first redeploy on 1.4 deletes, and which a failed redeploy passes back to its schedule. Run that redeploy while its author still holds the deploy permissions of 1.3, which may do both, and detach them once every scheduled pipeline is redeployed ([Upgrade to 1.4](../how-to/upgrade-to-1.4.md)).
 
 Not in the policy: the reads of the pre-deploy resource check beyond `DescribeStateMachine` (`lambda:GetFunction`, `glue:GetJob`, `ecs:DescribeClusters`, `ecs:DescribeTaskDefinition`, `batch:DescribeJobQueues`, `batch:DescribeJobDefinitions`, `athena:GetWorkGroup`). Without them the check warns that it could not verify a resource and the deploy goes on; add them to the author's role for a full check.
 
 `polyris-destroy` finds the pipeline's state machine among the stack's resources and stops its running executions until the stack is gone (`states:ListExecutions`, `states:StopExecution`): CloudFormation deletes a state machine only once its executions have ended. If it may not, it stops before it deletes anything. Once the stack is gone, it removes the pipeline from the console: its row in `pipeline-registry` and its subscriptions to the assets of its schedule (`dynamodb:DeleteItem`). If that is refused, it says so; grant the action and run it again.
 
-A deploy refused `iam:PassRole` says so and prints the policy to attach. A role that still holds a deploy policy written for an earlier release keeps IAM rights the platform no longer needs: detach it once every author deploys with 1.4 ([manage-the-platform.md](../how-to/manage-the-platform.md#upgrade-to-140)).
+A deploy refused `iam:PassRole` says so and prints the policy to attach. A role that still holds a deploy policy written for an earlier release keeps IAM rights the platform no longer needs: detach it once every author deploys with 1.4 ([Upgrade to 1.4](../how-to/upgrade-to-1.4.md)).
 
 ## Operate
 
@@ -185,7 +193,7 @@ Engineers investigating a failing pipeline need read access to CloudWatch logs, 
 
 The role `run_task` assumes to start a task in the platform's account (`role="same"`, the default): it invokes your Lambda, starts your Glue job, ECS task, Batch job, Athena query, EMR step or state machine. Your workload itself runs under its own execution role. Polyris creates this role during install, and every pipeline shares it. A task that needs a right beyond the defaults gets a role of its own instead: [give-a-task-a-role-of-its-own.md](../how-to/give-a-task-a-role-of-its-own.md). A permission attached to the default task role reaches every task of every pipeline.
 
-Default coverage: Athena queries + Glue Data Catalog CRUD + basic S3 + task-service `StartJobRun` / `RunTask` / `SubmitJob` etc. Full list: [DATA_PASSING.md#iam](../features/DATA_PASSING.md#iam).
+Default coverage: Athena queries, the tables and partitions of the Glue Data Catalog, S3 reads and writes of objects in any bucket, and each task service's calls to start, follow and stop its work. The calls per task type: [give-a-task-a-role-of-its-own.md](../how-to/give-a-task-a-role-of-its-own.md#which-roles-a-task-may-use). Every statement: `CrossAccountPipelinePolicy` in [sam/template.yaml](../../sam/template.yaml).
 
 ## Remove — `polyris-down` / stack teardown
 
@@ -223,7 +231,7 @@ Twelve IAM roles the stack creates during Install, two of them only under a temp
 
 What each role may do:
 
-- **orchestration** reads and writes `pipeline-tokens`, invokes task Lambdas, starts `run_task` and the tasks' state machines, and writes CloudWatch logs. On any resource, it starts the work of the task services (ECS, Batch, Glue, Athena, EMR) and makes the calls of the direct steps: `sns:Publish`, `sqs:SendMessage`, `bedrock:InvokeModel`, S3 object reads, writes and deletes, and DynamoDB item calls, queries and scans. A resource encrypted with a customer-managed KMS key needs its key policy to allow the role. Only Step Functions of your account can assume it, so who may deploy a pipeline decides what it touches ([what a pipeline author can reach](#what-a-pipeline-author-can-reach)). Its limits, which hold for the platform's names in any namespace of the account:
+- **orchestration** reads and writes `pipeline-tokens`, `pipeline-registry`, `asset-events`, `task-events` and `asset-subscriptions`, invokes task Lambdas, starts the tasks' state machines, and writes CloudWatch logs. On any resource, it starts the work of the task services (ECS, Batch, Glue, Athena, EMR) and makes the calls of the direct steps: `sns:Publish`, `sqs:SendMessage`, `bedrock:InvokeModel`, S3 object reads, writes and deletes, and DynamoDB item calls, queries and scans. It also may send events to any EventBridge bus (`events:PutEvents` on `*`); no other role holds that action. A resource encrypted with a customer-managed KMS key needs its key policy to allow the role. Only Step Functions of your account can assume it, so who may deploy a pipeline decides what it touches ([what a pipeline author can reach](#what-a-pipeline-author-can-reach)). Its limits, which hold for the platform's names in any namespace of the account:
   - it assumes a role of another account, the default task role, or a role of this account under the path `/polyris-tasks/`; any other role of this account is denied;
   - it reads only the secrets of EventBridge connections (`events!connection/*`), which `HttpTask` needs;
   - it changes only the EventBridge rules that Step Functions manages for its `.sync` calls (`StepFunctions*`);
@@ -232,7 +240,7 @@ What each role may do:
   - it never reaches the platform's own data: the console's tokens, the task specs, the dependency pointers, the console's files, the release's artifacts and the pipeline templates.
 - **default-task** covers Athena, the Glue Data Catalog, S3 and each task service's start call (`StartJobRun`, `RunTask`, `SubmitJob` and the like); on EMR it adds and watches steps on an existing cluster, and creates or ends none. It has the orchestration role's limits on the platform's functions, state machines, data and files, and passes a role only to ECS tasks. For a task in another account, see [CROSS_ACCOUNT_ROLES.md](CROSS_ACCOUNT_ROLES.md).
 - **schedule** starts the state machines named `*-polyris-*`, never the platform's own. Its ARN is exported as `${Namespace}-${Stage}-polyris-schedule-role-arn`, and every scheduled pipeline's stack imports it, so CloudFormation keeps the role while one does.
-- **console-api** reads the DynamoDB tables, starts a registered pipeline's run, writes operator actions and stops the `run_task` of a task, running or about to start, that an action ends. It starts state machines named `*-polyris-*` and never `run_task`. Its `states:StopExecution` and `states:DescribeExecution` are on the executions of polyris state machines (`*-polyris-*`) alone, and it stops nothing but an execution of this platform's `run_task`: a row that names any other execution has the action refused. It asks Step Functions nothing about a run: the run's status is in DynamoDB.
+- **console-api** reads and writes `pipeline-tokens`, `pipeline-registry`, `asset-events`, `task-events` and `api-tokens`, queries and scans included, and reads `pipeline-specs`. It starts a registered pipeline's run, writes operator actions and stops the `run_task` of a task, running or about to start, that an action ends. It starts state machines named `*-polyris-*` and never `run_task`. Its `states:StopExecution` and `states:DescribeExecution` are on the executions of polyris state machines (`*-polyris-*`) alone, and it stops nothing but an execution of this platform's `run_task`: a row that names any other execution has the action refused. It asks Step Functions nothing about a run: the run's status is in DynamoDB.
 - **reconcile** reads the tasks table's stream. When an execution ends without a write, the rule `polyris-execution-end` invokes it, and it checks that execution with `states:DescribeExecution` on the executions of polyris state machines (`*-polyris-*`), as the sweeper does. The rest is the `polyris-reconcile` policy below.
 - **asset-fanout** reads the `asset-events` stream, the `asset:{name}` pointers and the push subscriptions, and each scheduled pipeline's registry entry (`GetItem`). With the `polyris-reconcile` policy it makes one pass of the dispatcher over each run with a waiting task. It deletes a push subscription whose pipeline is no longer scheduled on the asset. It starts a scheduled pipeline with `states:StartExecution` on polyris state machines (`*-polyris-*`) alone, as the sweeper does its push retries.
 - **sweeper** makes one pass of the dispatcher over each due run, with the `polyris-reconcile` policy. It reads the attention index and keeps its lease and health rows. It checks executions with `states:DescribeExecution` on the executions of polyris state machines (`*-polyris-*`): a task's `run_task` and the run's own, whose pipeline may have a namespace and stage of its own. It retries and catches up push starts: it reads `asset-subscriptions` and each consumer's registry entry (`GetItem`), starts the pipelines scheduled on an asset, and deletes the subscriptions their pipelines no longer have. It checks both streams and their mappings (`dynamodb:DescribeTable` on `asset-events` and `pipeline-tokens`, `lambda:ListEventSourceMappings`).
@@ -241,7 +249,8 @@ What each role may do:
 Four AWS::IAM::ManagedPolicy resources the stack also creates. One is the dispatcher's own:
 
 - `${Namespace}-${Stage}-polyris-reconcile` — what the dispatcher reads and writes, wherever it runs. Attached to `polyris-reconcile-role`, `polyris-asset-fanout-role` and `polyris-sweeper-role`:
-  - in `pipeline-tokens`: run rows, task rows and the run's input, asset facts and warnings; a decision is one transaction, so `dynamodb:ConditionCheckItem` too. It queries `pipeline-execution-index` only for a run whose run row is missing, to stop that run's rows;
+  - in `asset-events`: it reads the facts that a `wait_for` or an asset schedule needs (`Query`, on the table and its `asset-partition-index`);
+  - in `pipeline-tokens`: run rows, task rows and the run's input, and warnings; a decision is one transaction, so `dynamodb:ConditionCheckItem` too. It queries `pipeline-execution-index` only for a run whose run row is missing, to stop that run's rows;
   - in `pipeline-specs`: a run's task names (`Query`) and one task's spec at its start (`GetItem`);
   - in `task-events`: each decision's event in the task's timeline;
   - in `dep-subscriptions`: it deletes a task's `asset:` pointers once the task has left its wait, and writes them again for a task that waits again after a Restart (`DeleteItem`, `PutItem`);
@@ -267,7 +276,7 @@ The deploy policy keeps a pipeline author away from IAM and from the platform it
 - the CloudWatch Logs resource policies of the platform's region, which the log delivery of a pipeline's state machine needs the deploy policy to write;
 - any role in **another** account that trusts this one (for example `OrganizationAccountAccessRole` if the platform runs in an Organization's management account, or the roles of `cdk bootstrap --trust`), and any role of this account under `/polyris-tasks/`.
 
-One platform is one trust domain: its authors can disturb each other's pipelines and the platform's run rows, registry and facts (denial of service or confusion, never IAM escalation, once the deploy permissions of earlier releases are detached: [Upgrade to 1.4.0](../how-to/manage-the-platform.md#upgrade-to-140)). polyris keeps no list of the accounts that `role=` may name.
+One platform is one trust domain: its authors can disturb each other's pipelines and the platform's run rows, registry and facts (denial of service or confusion, never IAM escalation, once the deploy permissions of earlier releases are detached: [Upgrade to 1.4](../how-to/upgrade-to-1.4.md)). polyris keeps no list of the accounts that `role=` may name.
 
 ## Isolation is an account
 

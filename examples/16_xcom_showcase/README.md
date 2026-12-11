@@ -123,7 +123,8 @@ Task Detail → **Output** tab: clean JSON, no banner:
 Task Detail → **Output** tab: clean JSON, e.g. `42` (or whatever return value
 you picked in `extract_primitive.py`).
 
-To exercise the failure path, edit the handler to `raise` instead of returning:
+To exercise the failure path, edit the handler to `raise` instead of returning. The task then waits for
+your decision: press **Mark Failed**, and `report` starts.
 
 - Task Detail → **Details** tab shows `status: failed`.
 - Downstream (`report`) → **Input** tab shows a red banner for this dep:
@@ -151,8 +152,8 @@ Task Detail → **Input** tab:
   polyris-injected date variables.
 - **Upstream (3)** section — three colored cards, one per upstream:
   - `extract_dict` — green, summary + expandable JSON payload.
-  - `extract_primitive` — green if it returned; yellow "no output recorded" if
-    it raised (but note that `report` still ran because
+  - `extract_primitive` — green if it returned; red `failed` if
+    it raised and you marked it failed (note that `report` still ran because
     `trigger_rule="all_done"`).
   - `aggregate_glue` — green if Glue script pushed; still green with the
     AWS-metadata JSON inside if it didn't (the metadata-warning banner shows

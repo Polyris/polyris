@@ -141,7 +141,7 @@ The console is a static export of a React app: there is no Next.js server, and t
 | UI state | Zustand 5 (`useAppStore`) | Selected pipeline, date, theme, modal visibility, filters |
 | URL state | `useStoreInit` | Two-way sync of the URL and the store (`?pipeline=x&date=2025-01-15`) |
 
-Components read the store through `useShallow` selectors, so a change to an unrelated field does not re-render them. Query hooks live in `src/hooks/queries/`: `usePipelineQueries.ts` (pipelines, a pipeline's tasks, its runs), `useGlobalQueries.ts` (all tasks, all runs, task events, notifications) and `useSystemStatusQuery.ts` (the **System** pill: `/api/health`, and a failed pipelines read as a lost connection).
+Components read the store through selectors (`useShallow` for several fields), so a change to an unrelated field does not re-render them. Query hooks live in `src/hooks/queries/`: `usePipelineQueries.ts` (pipelines, a pipeline's tasks, its runs), `useGlobalQueries.ts` (all tasks, all runs, task events, notifications) and `useSystemStatusQuery.ts` (the **System** pill: `/api/health`, and a failed pipelines read as a lost connection).
 
 ### Components
 

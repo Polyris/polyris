@@ -10,17 +10,17 @@ can compare the two side by side on the same producer:
   15 (this file):     schedule=AssetAny([clean_orders])    — OR-of-one
 
 Both are satisfied by a single required asset, but they behave differently
-when `orders-clean` runs MORE than once on the same calendar day:
+when `orders-clean` runs MORE than once for the same date:
 
   - `orders-analytics` (12): triggers on the FIRST run only. The second
-    materialization that day hits the same day-scoped dedup key and is
-    silently treated as a duplicate — see
+    materialization for that date starts nothing, since the date's run
+    already exists — see
     docs/design/SPIKE_ASSET_TRIGGER_GRANULARITY.md.
   - `orders-live-feed` (this DAG): triggers on EVERY run, including the
-    second, third, etc. — AssetAny has no day-scoped dedup at all.
+    second, third, etc. — AssetAny starts one run per materialization.
 
 To see the difference live: deploy this alongside `11_assets_outlets_inlets` and
-`12_assets_schedule_trigger`, run `orders-clean` twice in a row (same day), and
+`12_assets_schedule_trigger`, run `orders-clean` twice in a row (same date), and
 compare execution counts — `orders-analytics` should show 1 new run,
 `orders-live-feed` should show 2.
 
