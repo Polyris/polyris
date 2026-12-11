@@ -236,26 +236,22 @@ def test_namespace_stage_length_guardrail_skipped_on_destroy(mocker):
     assert exc.value.code == 2  # reached boto, not the IAM guard
 
 
-@pytest.mark.parametrize("dag_id,code", [("d" * 37, 1), ("d" * 36, 2)])
-def test_schedule_name_dag_id_length_guardrail(mocker, dag_id, code):
-    """deploy_pipeline exits when the schedule's name would exceed EventBridge Scheduler's 64 chars.
+def _pipeline(dag_id, schedule):
+    """A pipeline of one task with ``schedule``."""
+    from polyris import DAG, task
 
-    Schedule: {namespace}-{stage}-polyris-{dag_id}-schedule
-    = len(ns)+1+len(stage)+9+len(dag_id)+9 must be ≤ 64
-    → len(ns)+len(stage)+len(dag_id) ≤ 45.
+    with DAG(dag_id, schedule=schedule) as dag:
+        @task.sfn(arn="arn:aws:states:us-east-1:000000000000:stateMachine:x")
+        def t():
+            pass
+        t()
+    return dag
 
-    With ns=5, stage=4 (total 9), dag_id may have 36 chars and not 37. Since 1.4 the pipeline
-    creates no scheduler role, whose name was the limit before (ADR #142 §4).
-    Guard only fires for time-triggered DAGs (dag.schedule truthy, not asset-triggered).
-    """
-    # A project with config.py: its own naming applies, so the guard runs
-    # before any AWS call (without config.py the platform's naming is
-    # adopted first — see test_deploy_platform_discovery.py).
+
+def _deploy_to_the_guards(mocker, dag):
+    """deploy_pipeline(dag) under a project config.py (its own naming applies, so the guards run before any AWS
+    call); boto3.Session exits with 2, so an exit with 2 says the guards let the deploy through."""
     mocker.patch("polyris.config._find_project_config", return_value="config.py")
-    dag = mocker.MagicMock()
-    dag.dag_id = dag_id
-    dag.schedule = "@daily"       # time-triggered → it has a schedule
-    dag.is_asset_triggered = False
     mocker.patch(
         "polyris.validation.validate_asl_from_dag",
         return_value=(True, [], []),
@@ -272,57 +268,29 @@ def test_schedule_name_dag_id_length_guardrail(mocker, dag_id, code):
 
     with pytest.raises(SystemExit) as exc:
         deploy.deploy_pipeline(dag)  # deploy path: guards are active
-
-    assert exc.value.code == code
-
-
-def test_schedule_name_guard_skipped_for_unscheduled_dag(mocker):
-    """Guard 2 must NOT fire for unscheduled DAGs (they have no schedule)."""
-    dag = mocker.MagicMock()
-    dag.dag_id = "d" * 37  # would fail if the guard fired
-    dag.schedule = None           # no schedule
-    dag.is_asset_triggered = False
-    mocker.patch(
-        "polyris.validation.validate_asl_from_dag",
-        return_value=(True, [], []),
-    )
-    cfg = mocker.patch("polyris.deploy.polyris_config")
-    cfg.stage = "prod"
-    cfg.for_stage.return_value = _stage_cfg(
-        mocker,
-        namespace="my-ns",
-        stack_name="some-stack",
-    )
-    boto = mocker.patch("polyris.deploy.boto3")
-    boto.Session.side_effect = SystemExit(2)  # guard passed → boto reached → arranged exit
-
-    with pytest.raises(SystemExit) as exc:
-        deploy.deploy_pipeline(dag)
-
-    assert exc.value.code == 2  # reached boto, not the schedule-name guard
+    return exc.value.code
 
 
-def test_schedule_name_guard_skipped_for_asset_triggered_dag(mocker):
-    """Guard 2 must NOT fire for asset-triggered DAGs (they have no EventBridge schedule)."""
-    dag = mocker.MagicMock()
-    dag.dag_id = "d" * 37  # would fail if the guard fired
-    dag.schedule = [object()]      # asset schedule object — truthy, but is_asset_triggered=True
-    dag.is_asset_triggered = True  # asset-triggered → no schedule
-    mocker.patch(
-        "polyris.validation.validate_asl_from_dag",
-        return_value=(True, [], []),
-    )
-    cfg = mocker.patch("polyris.deploy.polyris_config")
-    cfg.stage = "prod"
-    cfg.for_stage.return_value = _stage_cfg(
-        mocker,
-        namespace="my-ns",
-        stack_name="some-stack",
-    )
-    boto = mocker.patch("polyris.deploy.boto3")
-    boto.Session.side_effect = SystemExit(2)  # guard passed → boto reached → arranged exit
+@pytest.mark.parametrize("dag_id,code", [("d" * 37, 1), ("d" * 36, 2)])
+def test_schedule_name_dag_id_length_guardrail(mocker, dag_id, code):
+    """deploy_pipeline exits when the schedule's name would exceed EventBridge Scheduler's 64 chars.
 
-    with pytest.raises(SystemExit) as exc:
-        deploy.deploy_pipeline(dag)
+    Schedule: {namespace}-{stage}-polyris-{dag_id}-schedule
+    = len(ns)+1+len(stage)+9+len(dag_id)+9 must be ≤ 64
+    → len(ns)+len(stage)+len(dag_id) ≤ 45.
 
-    assert exc.value.code == 2  # reached boto, not the schedule-name guard
+    With ns=5, stage=4 (total 9), dag_id may have 36 chars and not 37. Since 1.4 the pipeline
+    creates no scheduler role, whose name was the limit before (ADR #142 §4).
+    Guard only fires for a pipeline with a schedule expression (dag.schedule_expression).
+    """
+    assert _deploy_to_the_guards(mocker, _pipeline(dag_id, "@daily")) == code
+
+
+@pytest.mark.parametrize("schedule", [None, "@once", "asset"], ids=["manual", "once", "asset"])
+def test_schedule_name_guard_skipped_for_a_pipeline_without_a_schedule(mocker, schedule):
+    """Guard 2 must NOT fire for a pipeline without a schedule: manual, @once or asset-triggered (they have no
+    EventBridge schedule; the review of the code defects for @once)."""
+    from polyris import Asset
+
+    dag = _pipeline("d" * 37, Asset("ns/orders") if schedule == "asset" else schedule)  # 37 fails if the guard fired
+    assert _deploy_to_the_guards(mocker, dag) == 2  # reached boto, not the schedule-name guard

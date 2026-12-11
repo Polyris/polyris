@@ -1,4 +1,4 @@
-"""Defects ADR #130 fixes, by id, each described here; B-D1 is ADR #133's, and the ids from
+"""Defects ADR #130 fixes, by id, each described here; B-D1 and B-D2 are ADR #133's, and the ids from
 B-RN1 on come from the external review of 1.2.0 (ADR #135 and the CHANGELOG's Fixed entries).
 B-Q1 is D107's: the harness fails like AWS on an expression that evaluates to undefined.
 The ids from R-L1 on are the classes of bug ADR #137 makes impossible, each
@@ -88,6 +88,8 @@ DEFECTS = {
     "B-U2": "The push catch-up starts a consumer deployed after the facts for those older facts",
     "B-D1": "A scheduled run of a pipeline with variables gets no date and fails; each task takes the day it "
             "starts, so a run crossing midnight gets two dates and a 23:59 schedule started late the next day's",
+    "B-D2": "A direct step of a pipeline without variables reads no run date in a scheduled run: its input has "
+            "no current_date, so DSL.md's marker key markers/<date>/started was written as markers//started every day",
     "B-R2": "A restart keeps the old terminal status until the new wrapper registers: a dependant restarted "
             "meanwhile runs on the old success, or is blocked again by the old failure",
     "B-U3": "A push subscription outlives what made it: an asset dropped from the schedule, or a pipeline moved to a cron, "

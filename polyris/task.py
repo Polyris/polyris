@@ -11,6 +11,7 @@ This module contains:
 from typing import List, Optional, Dict, Any, Union, Callable, Tuple, TYPE_CHECKING, TypedDict, Unpack, Mapping, Set
 from dataclasses import dataclass, field
 from datetime import timedelta
+from types import MappingProxyType
 
 from .constants import TriggerRuleLiteral, TaskTypeLiteral
 from .context import get_current_dag
@@ -314,7 +315,7 @@ class Task:
     launch_type: str = "FARGATE"
     subnets: Optional[List[str]] = None
     security_groups: Optional[List[str]] = None
-    container_overrides: Optional[Dict[str, Any]] = None  # ECS RunTask containerOverrides struct
+    container_overrides: Optional[Dict[str, Any]] = None  # RunTask's Overrides, in Step Functions' PascalCase keys
     assign_public_ip: str = "DISABLED"  # ENABLED for Fargate in a public subnet w/o NAT
 
     # === Athena-specific fields ===
@@ -452,9 +453,11 @@ class CommonTaskKwargs(TypedDict, total=False):
     """Parameters shared by every @task.<type> variant decorator (ADR #109).
 
     Single declaration replaces the former 7x-duplicated signature block.
-    Defaults live in ONE place: TaskDecorator._create_task. Adding a common
-    task parameter = add it here + to _create_task (+ Task field); every
-    variant picks it up automatically.
+    Defaults live in ONE place: DEFAULT_ARGS for the parameters a DAG's
+    default_args may set, TaskDecorator._create_task for the others. Adding a
+    common task parameter = add it here + to _create_task (+ Task field), and
+    to DEFAULT_ARGS when default_args may set it; every variant picks it up
+    automatically.
     """
     task_id: Optional[str]
     role: str
@@ -476,6 +479,24 @@ class CommonTaskKwargs(TypedDict, total=False):
     wait_for: Optional[List[Any]]
 
 _COMMON_TASK_PARAMS = frozenset(CommonTaskKwargs.__annotations__)
+
+#: The keys of a DAG's ``default_args`` that polyris applies: each sets the common parameter of that name for every
+#: task of the DAG that does not set its own, and a task that sets neither gets the value here. ``_create_task``
+#: applies these and no others; ``polyris-deploy`` and ``polyris-validate -v`` warn about any other key (Airflow's
+#: ``owner``, ``email``).
+DEFAULT_ARGS: Mapping[str, Any] = MappingProxyType({
+    "retries": 0,
+    "retry_delay": timedelta(minutes=5),
+    "retry_exponential_backoff": False,
+    "retry_jitter": False,
+    "max_retry_delay": None,
+    "execution_timeout": None,
+    "orchestration_timeout": None,
+    "trigger_rule": "all_success",
+    "wait_before": 0,
+    "skip_on_backfill": False,
+    "role": "same",
+})
 
 def _validate_common_kwargs(decorator_name: str, common: Mapping[str, object]) -> None:
     """Strict-kwargs guard (ADR #106, parameter parity D5): typos in common params raise
@@ -570,7 +591,7 @@ class TaskDecorator:
         task_id: Optional[str] = None,
         task_type: TaskTypeLiteral = "sfn",
         arn: Optional[str] = None,
-        role: str = "same",
+        role: Optional[str] = None,
         wait_before: Optional[Union[int, timedelta]] = None,
         retries: Optional[int] = None,
         retry_delay: Optional[timedelta] = None,
@@ -628,11 +649,22 @@ class TaskDecorator:
             dag = get_current_dag()
             default_args = dag.default_args if dag else {}
 
-            resolved_retries = retries if retries is not None else default_args.get('retries', 0)
+            # Each key of DEFAULT_ARGS: the task's own value, else the DAG's default_args, else the fallback.
+            # None means the task did not set it, so an explicit falsy value (0, False, timedelta(0)) still wins.
+            own: Dict[str, Any] = {
+                "retries": retries, "retry_delay": retry_delay,
+                "retry_exponential_backoff": retry_exponential_backoff, "retry_jitter": retry_jitter,
+                "max_retry_delay": max_retry_delay, "execution_timeout": execution_timeout,
+                "orchestration_timeout": orchestration_timeout, "trigger_rule": trigger_rule,
+                "wait_before": wait_before, "skip_on_backfill": skip_on_backfill, "role": role,
+            }
+            common: Dict[str, Any] = {key: own[key] if own[key] is not None else default_args.get(key, fallback)
+                                      for key, fallback in DEFAULT_ARGS.items()}
+
             _reject_duplicate_outlets(task_type, tid, outlets or [])
-            if resolved_retries > 9:
+            if common["retries"] > 9:
                 raise ValueError(
-                    f"retries={resolved_retries}: maximum is 9. "
+                    f"retries={common['retries']}: maximum is 9. "
                     "Higher values break timeline event ordering in the Console. "
                     "See docs/features/DSL.md — Common parameters."
                 )
@@ -643,42 +675,9 @@ class TaskDecorator:
                 python_callable=func,
                 task_type=task_type,
                 arn=arn or "",
-                role=role,
-                retries=resolved_retries,
-                retry_delay=(
-                    retry_delay if retry_delay is not None
-                    else default_args.get('retry_delay', timedelta(minutes=5))
-                ),
-                retry_exponential_backoff=(
-                    retry_exponential_backoff if retry_exponential_backoff is not None
-                    else default_args.get('retry_exponential_backoff', False)
-                ),
-                retry_jitter=(
-                    retry_jitter if retry_jitter is not None
-                    else default_args.get('retry_jitter', False)
-                ),
-                max_retry_delay=(
-                    max_retry_delay if max_retry_delay is not None
-                    else default_args.get('max_retry_delay')
-                ),
-                execution_timeout=(
-                    execution_timeout if execution_timeout is not None
-                    else default_args.get('execution_timeout')
-                ),
-                orchestration_timeout=(
-                    orchestration_timeout if orchestration_timeout is not None
-                    else default_args.get('orchestration_timeout')
-                ),
-                trigger_rule=(
-                    trigger_rule if trigger_rule is not None
-                    else default_args.get('trigger_rule', 'all_success')
-                ),
+                **common,
                 doc=docstring,
                 doc_md=doc_md or "",
-                wait_before=(
-                    wait_before if wait_before is not None
-                    else default_args.get('wait_before', 0)
-                ),
                 # Lambda-specific
                 function_name=function_name,
                 payload=payload,
@@ -714,11 +713,6 @@ class TaskDecorator:
                 outlets=outlets or [],
                 inlets=inlets or [],
                 wait_for=wait_for or [],
-                # Backfill
-                skip_on_backfill=(
-                    skip_on_backfill if skip_on_backfill is not None
-                    else default_args.get('skip_on_backfill', False)
-                ),
             )
             
             # Register with current DAG
@@ -963,14 +957,19 @@ class TaskDecorator:
             launch_type: FARGATE or EC2
             subnets: VPC subnets for Fargate (list of subnet IDs)
             security_groups: Security groups
-            container_overrides: Container override config
+            container_overrides: RunTask's Overrides, in Step Functions' PascalCase keys
+                (``ContainerOverrides``, and ``Name``, ``Command``, ``Environment`` in each
+                container). polyris adds its ``POLYRIS_*`` variables (the run's date, xcom's
+                context) to each container listed under ``ContainerOverrides``.
+                ``polyris-validate`` refuses ECS's camelCase keys; ``polyris-deploy`` and
+                ``polyris-validate -v`` warn when no container is named there.
 
         Example:
             @task.ecs_task(
                 cluster="my-cluster",
                 task_definition="my-task-def",
                 subnets=["subnet-0a1b2c3d4e5f"],
-                container_overrides={"containerOverrides": [...]}
+                container_overrides={"ContainerOverrides": [{"Name": "main", "Command": ["python", "job.py"]}]}
             )
             def container_job(): pass
         """

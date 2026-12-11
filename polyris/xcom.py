@@ -633,7 +633,8 @@ def push(
         value: JSON-serializable output (``dict``, ``list``, primitive, ``None``).
         pipeline / task / date / table / run_id: context, resolved from
             ``POLYRIS_*`` env vars if omitted. run_task gives them to every
-            Glue, ECS and Batch task (a Glue job: as job arguments).
+            Glue, ECS and Batch task (a Glue job: as job arguments; an ECS
+            task: to each container its overrides name under ``ContainerOverrides``).
         ddb_client: injected for tests; created on demand otherwise.
 
     Raises:

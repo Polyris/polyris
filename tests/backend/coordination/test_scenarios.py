@@ -17,7 +17,7 @@ here, as in AWS; test_scenarios_rows.py delivers it by hand to order passes.
 import itertools
 
 import pytest
-from dags import asset, chain, pipeline, waits_for
+from dags import asset, chain, pipeline, waits_for, with_marker
 
 from polyris.coordination import sweep
 
@@ -260,6 +260,24 @@ def test_a_scheduled_run_carries_the_day_it_was_scheduled_for(world):
     assert load["triggered_by"] == "schedule"
     world.complete(run, "load")
     assert world.running_tasks(run) == ["report"]
+
+
+@defect("B-D2")
+@pytest.mark.parametrize("schedule, fired_for", [("cron(59 23 * * ? *)", f"{DATE}T23:59:00Z"),
+                                                 ("cron(0 * * * ? *)", f"{DATE}T23:00:00Z")],
+                         ids=["daily", "hourly"])
+def test_a_direct_step_of_a_scheduled_run_reads_the_runs_date(world, schedule, fired_for):
+    """A pipeline without variables: a state at the start of its run gives the step the run's date, the day its
+    schedule fired it for, even when it starts after midnight (DSL.md, *Direct steps*)."""
+    orders = world.deploy(with_marker("orders-daily", schedule=schedule))
+    world.clock.jump_to("2026-11-13T00:01:00.000Z")         # Scheduler started it late, the next day
+    run = world.fire_schedule(orders, scheduled_time=fired_for)
+    load = world.row(run, "load")
+    assert load is not None and load["date"] == DATE
+    [marker] = world.service_calls("arn:aws:states:::aws-sdk:s3:putObject")
+    assert marker["Key"] == f"markers/{DATE}/started" and marker["Body"] == f'{{"date":"{DATE}"}}'
+    world.complete(run, "load")
+    assert world.pipeline_status(run) == "SUCCEEDED"
 
 
 @defect("B-D1")

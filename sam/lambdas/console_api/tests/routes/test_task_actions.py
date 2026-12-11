@@ -24,7 +24,9 @@ _spec.loader.exec_module(kit)
 RUN = "orders-run-2026-11-21-abcd1234"
 KEY = "load-2026-11-21--2026-11-21-abcd1234"
 OUTPUT = "output#orders#load#2026-11-21"
-ARN = "arn:aws:states:us-east-1:123456789012:execution:acme-dev-polyris-run-task-helper:load-x"
+#: The platform's run_task (the console's RUN_TASK_ARN), and an execution of it.
+RUN_TASK = "arn:aws:states:us-east-1:123456789012:stateMachine:acme-dev-polyris-dep-run-task-helper"
+ARN = "arn:aws:states:us-east-1:123456789012:execution:acme-dev-polyris-dep-run-task-helper:load-x"
 
 
 @pytest.fixture
@@ -49,6 +51,7 @@ def world(mocker):
         from dal import pipelines_repo
         mocker.patch.object(pipelines_repo, "_table_name", kit.TABLES["PIPELINES_TABLE"][1])
         sfn = mocker.patch.object(tasks, "sfn")                    # the boundary: Step Functions
+        mocker.patch.object(tasks, "RUN_TASK_ARN", RUN_TASK)       # its environment, as the template sets it
         registry = deploy_specs(resource, "orders", [spec("load", outlets=[{"name": "ns/orders"}])])
         resource.Table(kit.TABLES["PIPELINES_TABLE"][1]).put_item(Item={"pipeline_name": "orders", **registry})
         table = resource.Table(tokens)
@@ -168,6 +171,48 @@ def test_an_action_on_a_task_whose_run_task_is_gone_warns_of_nothing(world):
 
     assert act(world, "fail_task")["statusCode"] == 200
     assert _warnings(world) == []
+
+
+@pytest.mark.parametrize("planted", [
+    "arn:aws:states:us-east-1:123456789012:execution:acme-dev-polyris-orders:orders-run-2026-11-21-abcd1234",
+    "arn:aws:states:us-east-1:123456789012:execution:acme-dev-polyris-bulk-backfill:bf-1",
+    "arn:aws:states:us-east-1:123456789012:execution:other-dev-polyris-dep-run-task-helper:load-x",
+    "arn:aws:states:us-east-1:999999999999:execution:acme-dev-polyris-dep-run-task-helper:load-x",
+    "arn:aws:states:eu-west-1:123456789012:execution:acme-dev-polyris-dep-run-task-helper:load-x",
+    "arn:aws:states:us-east-1:123456789012:execution:acme-dev-polyris-dep-run-task-helper-2:load-x",
+    "arn:aws:states:us-east-1:123456789012:execution:acme-dev-polyris-dep-run-task-helper:",
+    "arn:aws:states:us-east-1:123456789012:stateMachine:acme-dev-polyris-dep-run-task-helper",
+], ids=["a-pipeline-run", "a-backfill", "another-platforms-run-task", "another-account", "another-region",
+        "a-longer-machine-name", "no-execution-name", "the-state-machine"])
+def test_a_stop_of_a_run_task_that_is_not_the_platforms_is_refused_with_nothing_done(world, planted):
+    """A pipeline's role writes the tasks table: a row may name any execution as its run_task. The console stopped
+    whatever ARN the row held (the review of the code defects); it refuses, with the cause, and changes nothing."""
+    seed(world, "running", run_task_helper_arn=planted)
+    response = act(world, "stop_task")
+    assert response["statusCode"] == 409, response
+    error = json.loads(response["body"])["error"]
+    assert planted in error and "not an execution of this platform's run_task" in error
+    world.sfn.stop_execution.assert_not_called()
+    assert (row(world)["status"], row(world)["generation"]) == ("running", 2)
+    assert not world.events.scan()["Items"]
+
+
+@pytest.mark.parametrize("route", ["skip_task", "fail_task", "mark_success"])
+def test_every_action_that_stops_a_run_task_refuses_one_that_is_not_the_platforms(world, route):
+    planted = "arn:aws:states:us-east-1:123456789012:execution:acme-dev-polyris-orders:run-1"
+    seed(world, "running", run_task_helper_arn=planted)
+    assert act(world, route)["statusCode"] == 409
+    world.sfn.stop_execution.assert_not_called()
+    assert row(world)["status"] == "running"
+
+
+def test_without_the_platforms_run_task_the_console_stops_none(world, mocker):
+    """RUN_TASK_ARN unset: nothing tells the console which executions are run_task's, so it stops none."""
+    mocker.patch.object(world.tasks, "RUN_TASK_ARN", "")
+    seed(world, "running", run_task_helper_arn=ARN)
+    response = act(world, "stop_task")
+    assert response["statusCode"] == 409 and "RUN_TASK_ARN" in json.loads(response["body"])["error"]
+    world.sfn.stop_execution.assert_not_called()
 
 
 def test_a_stop_of_a_running_task_stops_its_run_task(world):

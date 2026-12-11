@@ -119,6 +119,15 @@ class TestScheduling:
         assert dag.is_asset_triggered is False
         assert dag._eventbridge_schedule is None
 
+    @pytest.mark.parametrize("schedule, expression", [
+        ("@daily", "cron(0 0 * * ? *)"), ("rate(6 hours)", "rate(6 hours)"),
+        ("@once", None), (None, None), ("asset", None)])
+    def test_only_a_time_schedule_has_an_expression(self, schedule, expression):
+        """@once stands for no expression: its pipeline has no schedule, as one with schedule=None. Deploy read
+        dag.schedule and gave it a schedule with a null expression (the review of the code defects)."""
+        schedule = Asset("ns/z") if schedule == "asset" else schedule
+        assert DAG("d", schedule=schedule).schedule_expression == expression
+
     def test_invalid_trigger_mode_raises(self):
         """B-17: trigger_mode must be 'all' or 'any'; anything else silently
         defaulted to 'all' behaviour before this fix."""

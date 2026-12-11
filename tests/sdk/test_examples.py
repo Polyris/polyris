@@ -40,3 +40,22 @@ def test_example_generates_valid_asl(dag_file):
 def test_all_examples_discovered():
     # Guard against the glob silently matching nothing.
     assert len(_EXAMPLES) >= 5
+
+
+def test_example_17_deploys_its_glue_tasks_where_polyris_imports():
+    """A Glue Python Shell job runs Python 3.9 and cannot import polyris, which needs 3.11 or newer: example 17's
+    aggregate task ran on one (the review of the code defects). Each Glue task of the example has its script, named
+    after the task, which names the task's job and deploys it as a Spark ETL job on Glue 5.0."""
+    example = _EXAMPLES[0].parents[1] / "17_all_task_types_xcom"
+    spec = importlib.util.spec_from_file_location("ex_17_glue", example / "dag.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    glue = [t for t in module.dag.tasks if t.task_type == "glue"]
+    scripts = {p.stem: p.read_text() for p in (example / "glue_scripts").glob("*.py")}
+    assert sorted(scripts) == sorted(t.task_id for t in glue)
+    for task in glue:
+        script = scripts[task.task_id]
+        assert f"``{task.job_name}``" in script, task.task_id
+        assert "Name: glueetl" in script and 'GlueVersion: "5.0"' in script, task.task_id
+        assert "from polyris import xcom" in script, task.task_id
