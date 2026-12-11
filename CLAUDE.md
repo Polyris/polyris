@@ -152,7 +152,7 @@ Test: *would a user reading only this repo be able to use this?* If no, don't me
 Every doc fits exactly one purpose:
 | Category | Purpose | Lives in |
 |---|---|---|
-| Tutorial | Learning-oriented, zero context assumed | `README.md#try-it-now` |
+| Tutorial | Learning-oriented, zero context assumed | `docs/getting-started/TRY_LOCALLY.md` |
 | How-to | Goal-oriented, "how do I do X" | `docs/getting-started/`, `docs/deployment/` |
 | Reference | Lookup, technical spec | `docs/features/`, `docs/reference/` |
 | Explanation | Understanding-oriented, "why this design" | `docs/architecture/`, ADRs |

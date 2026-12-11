@@ -42,7 +42,7 @@ These are the load-bearing decisions the rest of the architecture follows from.
    EventBridge Scheduler triggers it. Step Functions runs each task's work
    (`run_task`), and a dispatcher Lambda, woken by the tasks table's stream,
    decides from the rows which task starts next. Between runs the system scales
-   to zero ([README § Cost](../../README.md#cost)).
+   to zero ([What polyris costs](../getting-started/COST.md)).
 
 2. **Nothing hidden — decisions from rows and facts.** A task's state is its
    row, so the console shows why each task waits. The dispatcher decides a task
@@ -191,7 +191,7 @@ The tables involved, all created by the platform stack:
 ```
 The task's work fails after its retries (run_task)
      ├─ the row ─► waiting_decision, with the cause and the decision's deadline
-     └─ the operator decides in the console: Restart, Skip, Fail, Mark Successful
+     └─ the operator decides in the console: Restart, Skip, Mark Successful, Mark Failed
           └─ no decision by the deadline ─► the dispatcher fails the task
 A final failure decides the dependants by their rules (ADR #138); the run ends once
 every task is final, and fails if a task failed.
@@ -309,8 +309,8 @@ One-line inventory — for what each one does see
 
 ## Cost Model
 
-Full breakdown (per-run cost per AWS service, small-deployment total)
-is in the root [README § Cost](../../README.md#cost).
+What a task costs, what an idle platform costs and how to estimate your bill:
+[What polyris costs](../getting-started/COST.md).
 The runtime primitives — Step Functions transitions, Lambda invocations,
 DynamoDB read/write units, CloudWatch Logs GB — are all pay-per-request.
 No always-on control plane, so idle cost is near zero.

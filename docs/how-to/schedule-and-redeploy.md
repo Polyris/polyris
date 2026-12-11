@@ -64,7 +64,7 @@ A changed schedule takes effect at its next tick: change `cron(0 8 * * ? *)` to 
 
 ### What a redeploy cannot change
 
-- **A task that waits for a decision** (`waiting_decision`). A redeploy doesn't change it: act from the console with Skip, Restart, Fail or Mark Successful.
+- **A task that waits for a decision** (`waiting_decision`). A redeploy doesn't change it: act from the console ([Handle a failed task](handle-a-failed-task.md)).
 - **A change to `dag_id`.** That's a *new* pipeline as far as polyris is concerned — the old CFN stack (`{namespace}-{stage}-polyris-{old_dag_id}`) stays put unless you run `polyris-destroy` first. Rename with care.
 - **A change to a task's `task_id`.** The next run has the task under its new name only. Runs in flight finish with the old `task_id`.
 
