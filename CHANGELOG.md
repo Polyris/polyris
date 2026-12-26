@@ -1,5 +1,10 @@
 ## Unreleased
 
+### Fixed
+
+- **Installing polyris keeps working after 2027-02-18.** pip builds polyris from source at every install, with the newest setuptools, which promises to read the old form of the license in `pyproject.toml` only until that date. polyris now uses the current form. Releases up to 1.4.1 keep the old one: if pip fails to build one of them after that date, install a newer release.
+- `NOTICE` and the trademark policy name the same owner as `LICENSE`, Quintagroup Software OÜ, and the README links to the policy.
+
 ## v1.4.1 - 2026-12-11
 
 ### Fixed
