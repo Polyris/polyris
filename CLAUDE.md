@@ -9,6 +9,7 @@ Read this fully before writing any code. When in doubt, `grep` first.
 
 - **Never add proprietary/paid code here.** Paid code lives only in `polyris-ee`. `polyris._ee*` is excluded from the wheel; no `ee/` directory in this checkout.
 - **The seam is enforced.** Free UI reaches paid surface only through the generated `@/ee-active.generated` stub (empty in OSS). `ui/scripts/check-oss-build.sh` CI gate strips `src/ee/` and asserts the build still typechecks.
+- **License: Apache 2.0, copyright Quintagroup Software OÜ.** `LICENSE`, `NOTICE` and `docs/reference/TRADEMARK.md` name the same owner (`tests/docs/test_license.py`). In prose the company is Quintagroup.
 - **Self-contained build/test:** `pip install -e ".[dev]"` then `python -m pytest tests/sdk tests/backend tests/integration` and `make test-docs` (its own session: in one session with `tests/backend`, `tests` resolves to console_api's test package); for the UI, `cd ui && npm ci && npm run typecheck && npm test -- --run && npm run build`.
 
 Adding a feature? Decide the tier first: authoring + basic read → free (here); operations / observability / governance → paid (private repo).
