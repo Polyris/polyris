@@ -74,7 +74,7 @@ polyris records each run in DynamoDB and checks the running ones again on a sche
 
 ## Versions, fixes and help
 
-- **Who makes it.** polyris is open source under the [Apache License 2.0](../../LICENSE), and QuintaGroup maintains it.
+- **Who makes it.** polyris is open source under the [Apache License 2.0](../../LICENSE), and Quintagroup maintains it.
 - **Fixes**, security fixes included, come in the latest release only.
 - **Upgrades** go one minor version at a time, for example from 1.3 to 1.4. `polyris-up` checks the platform before it changes anything, and by default a failed upgrade rolls itself back. A platform on 1.4 or newer can't go back below 1.4. The [CHANGELOG](../../CHANGELOG.md) says what each release breaks.
 - **Questions and bugs** go to [GitHub Issues](https://github.com/Polyris/polyris/issues) or polyris@quintagroup.com. We promise no response time.

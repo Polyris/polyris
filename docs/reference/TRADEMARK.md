@@ -1,6 +1,6 @@
 # Polyris Trademark Policy
 
-The **Polyris** name and logo are trademarks of Maksym Koval, QuintaGroup ("the Project Owner"). This policy explains how you may use them.
+The **Polyris** name and logo are trademarks of Quintagroup Software OÜ ("the Project Owner"). This policy explains how you may use them.
 
 > **Why this exists.** Polyris's *code* is open source under Apache License 2.0,
 > and you are free to use, modify, and redistribute it under that license.

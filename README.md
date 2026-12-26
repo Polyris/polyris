@@ -140,4 +140,4 @@ make check                # Lint + sync + test (before PR)
 
 ## License
 
-Apache License 2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Apache License 2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE). The license does not cover the Polyris name and logo: [TRADEMARK.md](docs/reference/TRADEMARK.md) says how you may use them.
