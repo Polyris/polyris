@@ -238,7 +238,7 @@ def test_route_table_completeness():
     assert ('PUT', '/api/task-config') not in ROUTES, "no build has the task-config PUT: run_task reads the spec"
 
     # Loose free-floor sanity check; the full build adds Team routes on top.
-    assert len(ROUTES) >= 24
+    assert len(ROUTES) >= 26
 
     # Critical *free* routes must always exist (present in both tiers).
     critical = [
@@ -247,6 +247,9 @@ def test_route_table_completeness():
         ('GET', '/api/runs'),
         ('GET', '/api/health'),
         ('POST', '/api/pipeline-run'),
+        # Anyone, on any build, can see and turn off telemetry (ADR #143 §5).
+        ('GET', '/api/telemetry'),
+        ('PUT', '/api/telemetry'),
     ]
     for method, path in critical:
         assert (method, path) in ROUTES, f"Missing free route: {method} {path}"

@@ -26,6 +26,12 @@ lease; a run that cannot take it exits. Within its budget it:
       System status reads (``sweep.engine_findings``).
 A hint lost by any primary path therefore delays a task; it never loses it
 (Principle #41).
+
+Last, on the time those steps leave, it sends the day's telemetry ping when
+it is due (ADR #143 §1), and records it in ``_telemetry``. That is no step of
+the self-check, and nothing it raises reaches the steps or the self-check: a
+ping that fails shows in the console's Settings → Telemetry alone, and the next
+UTC day tries again (§6).
 """
 
 import heapq
@@ -38,10 +44,12 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set,
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import BotoCoreError, ClientError
 
-from polyris.constants import WarningKind
+from polyris import telemetry
+from polyris.constants import TelemetryOutcome, TelemetrySetting, WarningKind
 from polyris.coordination import attention as att
-from polyris.coordination import dispatch_writes, run_row, sweep, task_row
+from polyris.coordination import dispatch_writes, run_row, spec_store, sweep, task_row
 from polyris.coordination.records import warning_item
+from polyris.coordination.task_spec import SpecError
 from polyris.coordination.times import format_utc, parse_utc
 import env
 import dispatcher as dispatching
@@ -99,6 +107,11 @@ class Sweeper:
                     failed.append(f"{step}: {failure}"[:_FAILURE_CHARS])
                 result.update(counts)
             result.update(self.self_check(failed_steps=failed, lost_hint_runs=int(result.get("lost_hint_runs", 0))))
+            try:
+                result.update(self.ping(deadline=deadline))
+            except Exception as exc:  # noqa: BLE001 — ADR #143 §1: no step; the next sweep tries again
+                log.error("sweeper", "the telemetry ping failed; the next sweep tries again", error=str(exc))
+                result["telemetry"] = "error"
         finally:
             self._release_lease()
         log.info("sweeper", "done", **result)
@@ -454,6 +467,112 @@ class Sweeper:
         except (ClientError, BotoCoreError) as exc:
             # The next run starts the catch-up over: replaying is idempotent.
             log.error("sweeper", "could not save the catch-up progress", error=str(exc))
+
+    # ── telemetry (ADR #143) ────────────────────────────────────────────
+
+    def ping(self, *, deadline: float) -> Dict[str, Any]:
+        """The day's ping when it is due, recorded as the last ping with its answer (ADR #143 §1, §6).
+
+        It runs after the engine's steps and the self-check, on the time they
+        leave. No outcome of it is a failed step or a warning: it shows in Settings →
+        Telemetry alone, and the next UTC day tries again. A ping that could not
+        be built is recorded too, with its cause, so a lasting fault is read once
+        a day, not at every sweep.
+        """
+        now = self.clock()
+        try:
+            row = self.tasks.get_item(Key={run_row.TABLE_KEY: telemetry.ROW_KEY}, ConsistentRead=True).get("Item")
+        except (ClientError, BotoCoreError) as exc:
+            log.error("sweeper", "the telemetry row could not be read; the next sweep tries again", error=str(exc))
+            return {"telemetry": "unread"}
+        if not telemetry.due(row, now):
+            return {"telemetry": "not due"}
+        reads = telemetry.READ_BUDGET.total_seconds()
+        if self.monotonic() >= deadline - telemetry.TIMEOUT_SECONDS - reads:
+            return {"telemetry": "no time"}         # the steps left too little for its reads and its request: a later sweep
+        first: Optional[str] = None
+        reads_end = self.monotonic() + reads
+        try:
+            ping = telemetry.build(row=row, pipelines=self._pipelines(reads_end), runs=self._recent_runs(now), now=now,
+                                   region=os.environ.get("AWS_REGION", ""))
+            body = telemetry.encode(ping)
+        except Exception as exc:  # noqa: BLE001 — ADR #143 §6: recorded with its cause in Settings → Telemetry
+            log.error("sweeper", "the telemetry ping could not be built; the next UTC day tries again", error=str(exc))
+            record = telemetry.not_built(error=f"{type(exc).__name__}: {exc}", now=now)
+        else:
+            enabled = self._still_enabled()
+            if not enabled:
+                return {"telemetry": "unread" if enabled is None else "turned off"}   # nothing sent, nothing recorded
+            answer = telemetry.send(body)
+            record, first = telemetry.last_ping(body=body, answer=answer, now=now), ping["first_success_at"]
+            if record[telemetry.OUTCOME] == TelemetryOutcome.DELIVERED:
+                log.info("sweeper", "telemetry ping sent", status=answer.status)
+            else:
+                log.error("sweeper", "the telemetry ping was not delivered; the next UTC day tries again",
+                          status=answer.status, error=answer.text)
+        try:
+            self.tasks.update_item(Key={run_row.TABLE_KEY: telemetry.ROW_KEY},
+                                   **telemetry.record_update(record, first_success_at=first))
+        except (ClientError, BotoCoreError) as exc:
+            # The next sweep sends the ping again; the receiver answers a second one of the day with 409.
+            log.error("sweeper", "could not record the telemetry ping", error=str(exc))
+        return {"telemetry": record[telemetry.OUTCOME]}
+
+    def _pipelines(self, reads_end: float) -> List[telemetry.Pipeline]:
+        """Every pipeline of the registry with its tasks' spec fields, as the ping counts them; a read that runs past
+        ``reads_end`` (monotonic) gives up, and the day's ping is recorded as not built."""
+        registry = self.dispatcher.resource.Table(self.dispatcher.pipelines_table)
+        kwargs: Dict[str, Any] = {"ProjectionExpression": "pipeline_name, #schedule, asset_schedule, spec_id, task_count",
+                                  "ExpressionAttributeNames": {"#schedule": "schedule"}}
+        pipelines: List[telemetry.Pipeline] = []
+        while True:
+            response = registry.scan(**kwargs)
+            for item in response.get("Items", []):
+                if self.monotonic() >= reads_end:
+                    raise TimeoutError(f"its reads took longer than {telemetry.READ_BUDGET.total_seconds():.0f} s")
+                if telemetry.is_pipeline(item):
+                    pipelines.append(telemetry.pipeline(item, self._tasks_of(item)))
+            if "LastEvaluatedKey" not in response:
+                return pipelines
+            kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+
+    def _tasks_of(self, item: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """A pipeline's tasks' spec fields; none for a pipeline deployed before 1.3, or whose version cannot be
+        read, which is said (Principle #51)."""
+        if not item.get("spec_id"):
+            return []
+        try:
+            specs = spec_store.read(self.dispatcher.client, self.dispatcher.specs_table, str(item["spec_id"]),
+                                    expected_count=int(item.get("task_count") or 0))
+        except SpecError as exc:
+            log.warn("sweeper", "a pipeline's task specs cannot be read; the ping counts no task of it",
+                     pipeline_name=str(item.get("pipeline_name", "")), error=str(exc))
+            return []
+        return [dict(specs[task_id].fields) for task_id in sorted(specs)]
+
+    def _recent_runs(self, now: datetime) -> List[Dict[str, Any]]:
+        """The run rows of the UTC day before the ping (``telemetry.runs_day``), from run-start-index (ADR #137 §5)."""
+        kwargs: Dict[str, Any] = {"IndexName": run_row.START_INDEX,
+                                  "KeyConditionExpression": Key(run_row.START_DAY).eq(telemetry.runs_day(now))}
+        runs: List[Dict[str, Any]] = []
+        while True:
+            response = self.tasks.query(**kwargs)
+            runs += response.get("Items", [])
+            if "LastEvaluatedKey" not in response:
+                return runs
+            kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+
+    def _still_enabled(self) -> Optional[bool]:
+        """Whether the setting is still ``enable`` right before the request: a disable written during the ping's
+        reads stops it (ADR #143 §2). None when the row cannot be read."""
+        try:
+            item = self.tasks.get_item(Key={run_row.TABLE_KEY: telemetry.ROW_KEY}, ConsistentRead=True,
+                                       ProjectionExpression="#s",
+                                       ExpressionAttributeNames={"#s": telemetry.SETTING}).get("Item") or {}
+        except (ClientError, BotoCoreError) as exc:
+            log.error("sweeper", "the telemetry row could not be read again; nothing is sent", error=str(exc))
+            return None
+        return item.get(telemetry.SETTING) == TelemetrySetting.ENABLE
 
     # ── self-check ──────────────────────────────────────────────────────
 

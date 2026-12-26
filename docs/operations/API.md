@@ -313,6 +313,24 @@ GET /api/settings/decision-timeout
 
 `{"decision_timeout_seconds": 18000}`: a failed task that waits for an operator's decision fails after 5 hours.
 
+```http
+GET /api/telemetry
+PUT /api/telemetry       # {"setting": "enable"} or {"setting": "disable"}; needs the write scope
+```
+
+Settings → Telemetry reads and writes these ([TELEMETRY.md](../reference/TELEMETRY.md)). Both answer the same object:
+
+| Field | Value |
+|---|---|
+| `setting` | `enable`, `disable`, or `null` when none was ever written: the platform then sends nothing |
+| `installation_id` | The platform's id in every ping; `null` until telemetry is first turned on |
+| `last_ping` | `null`, or `sent_at`, `status` (the receiver's HTTP status, `null` for no answer), `answer`, `outcome` (`delivered`, `refused`, `failed`) and `body`, the JSON as sent |
+| `next_ping_at` | The earliest time of the next ping, or `null` while none will go |
+| `next_ping` | The next ping, built for `next_ping_at` from what the tables hold now; while telemetry is off, the ping as it would be sent now. `null` when it cannot be built, with the cause in `next_ping_error` |
+| `link` | The "What we collect" page |
+
+A `PUT` with any other `setting` answers `400` and writes nothing. Neither route contacts the receiver.
+
 ---
 
 ## Health

@@ -36,6 +36,18 @@ polyris-up --param EnablePitr=true
 
 `Namespace` and `Stage` can't be changed this way — they name every resource.
 
+## Turn telemetry off
+
+The platform sends one anonymous ping a day to the polyris maintainers ([what it sends](../reference/TELEMETRY.md)). Turn it off in the console, Settings → Telemetry, or with:
+
+```bash
+polyris-up --telemetry disable
+```
+
+`DO_NOT_TRACK=1` does the same for a `polyris-up` run without the flag. The setting written last wins, and `polyris-up` without the flag keeps it through upgrades. `polyris-up --telemetry enable` turns it back on.
+
+`polyris-up --telemetry disable` is a full `polyris-up` run: when your polyris is newer than the platform, it upgrades the platform as well. To change only the setting, use Settings → Telemetry.
+
 ## Add console users
 
 The first admin comes from `polyris-up --admin-email`. Add more in the AWS console (Cognito → user pool `<namespace>-<stage>-polyris-console` → **Create user**), or with the AWS CLI:

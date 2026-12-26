@@ -351,9 +351,10 @@ def test_asset_fanout_role_allows_every_call_and_its_own_grants_are_all_used(
 
 
 def test_sweeper_role_allows_every_call_and_its_own_grants_are_all_used(
-        resources, rows, tokens, asset_events, consumers, registry, sfn, ddb):
+        resources, rows, tokens, asset_events, consumers, registry, sfn, ddb, mocker):
     """The sweeper's paths: a due run, its liveness and execution checks and the engine's stop; a run whose run row
-    is missing; a lost hint; a push retry, the catch-up's push and a stale subscription; the self-check."""
+    is missing; a lost hint; a push retry, the catch-up's push and a stale subscription; the self-check; the
+    telemetry ping, which reads the registry, the pipelines' spec versions and the runs of its window (ADR #143)."""
     from datetime import timedelta
 
     import sweeper
@@ -403,8 +404,24 @@ def test_sweeper_role_allows_every_call_and_its_own_grants_are_all_used(
     retry[att.DUE] = format_utc(clock - timedelta(minutes=1))
     tokens.put_item(Item=retry)
     asset_events.put_item(Item=fact("ns/orders", "2026-11-12", event_time=format_utc(clock - timedelta(hours=1))))
+    # A due telemetry ping, over a pipeline with a spec version.
+    from polyris import telemetry
+    from polyris.coordination import task_spec
+
+    version = task_spec.build_version("orders", [{"task_id": "extract", "task_type": "sfn", "dependencies": [],
+                                                  "trigger_rule": "all_success"},
+                                                 {"task_id": "load", "task_type": "sfn", "dependencies": ["extract"],
+                                                  "trigger_rule": "all_success",
+                                                  "wait_for": [{"asset_name": "ns/orders", "freshness_hours": None}]}])
+    registry.update_item(Key={"pipeline_name": "orders"}, UpdateExpression="SET spec_id = :s, task_count = :n",
+                         ExpressionAttributeValues={":s": version.spec_id, ":n": version.task_count})
+    tokens.put_item(Item={"execution_name": telemetry.ROW_KEY, "setting": "enable", "installed_at": "2026-11-01",
+                          "installation_id": "3f2c1a4e-8b7d-4c6e-9a1f-2d3b4c5e6f70",
+                          "enabled_at": format_utc(clock - timedelta(days=2))})
+    receiver = mocker.patch("urllib.request.urlopen", side_effect=TimeoutError("timed out"))
     with recording(ddb, rows.client) as used:
         sweep_once()
+    assert receiver.called and tokens.get_item(Key={"execution_name": telemetry.ROW_KEY})["Item"]["last_ping"]["body"]
     stopped = tokens.get_item(Key={"execution_name": run_row.key(RUN)})["Item"]
     assert stopped["stop"]["by"] == "the engine" and sfn.failed, "the walk must stop the run its execution left"
     assert tokens.get_item(Key={"execution_name": old})["Item"]["status"] == "stopped"

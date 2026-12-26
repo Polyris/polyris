@@ -8,6 +8,7 @@ Domain-specific route handlers. Each module handles one domain:
 - tasks: Task operations (retry, skip, fail, mark_success, stop, config)
 - executions: Execution control (stop, pause, resume, extend)
 - health: Health checks and metrics
+- telemetry: Settings → Telemetry (the setting, the last ping and the next)
 
 (Team-tier route modules — backfill, notifications, slack, matrix, drift —
 live under ee/team/ and are registered separately; see ADR #98.)
@@ -34,6 +35,7 @@ from .pipelines_list import (
 from .pipelines_actions import run_pipeline
 from .pipelines_info import get_pipeline_dag
 from .health import health_check, health_check_live, get_metrics
+from .telemetry import get_telemetry, put_telemetry
 
 __all__ = [
     # executions
@@ -61,4 +63,7 @@ __all__ = [
     'health_check',
     'health_check_live',
     'get_metrics',
+    # telemetry
+    'get_telemetry',
+    'put_telemetry',
 ]

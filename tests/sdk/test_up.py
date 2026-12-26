@@ -39,8 +39,12 @@ REGION = "eu-central-1"
 #: An older platform that polyris-up updates: 1.3 or newer, by its version or, for a stack that names none,
 #: by the output 1.3 adds.
 OLDER = "1.3.0a1"
+#: The platform's tasks table, where polyris-up writes the telemetry setting (ADR #143 §4); moto holds it.
+TOKENS = "acme-dev-pipeline-tokens"
+TOKENS_OUTPUT = {"OutputKey": "PipelineTokensTable", "OutputValue": TOKENS}
 ROWS_OUTPUTS = [{"OutputKey": "StartRunFunctionArn",
-                 "OutputValue": f"arn:aws:lambda:{REGION}:{ACCOUNT}:function:acme-dev-polyris-start-run"}]
+                 "OutputValue": f"arn:aws:lambda:{REGION}:{ACCOUNT}:function:acme-dev-polyris-start-run"},
+                TOKENS_OUTPUT]
 
 
 # ── Fixtures ─────────────────────────────────────────────────────────────────
@@ -195,7 +199,8 @@ class FakeCfn:
             **{key: previous[key] for key in ("Parameters", "Description") if key in previous},
             "StackName": kw["StackName"], "Tags": kwargs["Tags"],
             "StackStatus": f"{kwargs['ChangeSetType']}_COMPLETE",
-            "Outputs": [{"OutputKey": "ConsoleUiUrl", "OutputValue": "https://d123.cloudfront.net"}],
+            "Outputs": [{"OutputKey": "ConsoleUiUrl", "OutputValue": "https://d123.cloudfront.net"}, TOKENS_OUTPUT],
+            "CreationTime": previous.get("CreationTime", datetime(2026, 11, 20, 9, 30, tzinfo=timezone.utc)),
             **self.updated,
         }
         self._progress = list(self.progress)
@@ -237,6 +242,10 @@ def fake_cfn(aws, mocker):
     """
     holder: Dict[str, Any] = {"cfn": FakeCfn()}
     real_client = boto3.Session.client
+    boto3.client("dynamodb", region_name=REGION).create_table(
+        TableName=TOKENS, BillingMode="PAY_PER_REQUEST",
+        KeySchema=[{"AttributeName": "execution_name", "KeyType": "HASH"}],
+        AttributeDefinitions=[{"AttributeName": "execution_name", "AttributeType": "S"}])
 
     def client(self, service, *a, **kw):
         if service == "cloudformation":
@@ -1454,3 +1463,137 @@ def test_down_refuses_while_a_pipeline_schedules_with_the_platforms_schedule_rol
     assert "1 pipeline stack(s) still schedule with this platform's schedule role: acme-dev-polyris-orders." in err
     assert "Destroy the scheduled pipelines first" in err
     assert "delete_stack" not in fake_cfn["cfn"].names()
+
+
+# ── Telemetry (ADR #143 §4) ──────────────────────────────────────────────────
+
+
+def _telemetry_row() -> Dict[str, Any]:
+    from boto3.dynamodb.types import TypeDeserializer
+
+    item = boto3.client("dynamodb", region_name=REGION).get_item(
+        TableName=TOKENS, Key={"execution_name": {"S": "_telemetry"}}).get("Item") or {}
+    return {k: TypeDeserializer().deserialize(v) for k, v in item.items()}
+
+
+def _install(tmp_path, **over) -> argparse.Namespace:
+    """A new install, after which the platform is one this polyris-up upgrades."""
+    return _up_args(namespace="acme", stage="dev", admin_email="", archive=str(_write_archive(tmp_path / "a.zip")),
+                    **over)
+
+
+def test_a_new_install_turns_telemetry_on_and_prints_the_notice_once(fake_cfn, s3, tmp_path, capsys, monkeypatch):
+    fake_cfn["cfn"] = FakeCfn(updated={"Description": f"Polyris platform v{__version__}", "Outputs": ROWS_OUTPUTS})
+    from polyris import telemetry
+
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    assert up._run(up.run_up, _install(tmp_path)) == 0
+
+    row = _telemetry_row()
+    assert row["setting"] == "enable" and row["installed_at"] == "2026-11-20"     # the stack's creation day
+    assert re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", row["installation_id"])
+    assert row["enabled_at"].endswith("Z")
+    out = capsys.readouterr().out
+    assert "── Telemetry" in out and all(line in out for line in telemetry.notice())
+
+    # An upgrade without the flag keeps the setting, the id and the notice's time, and prints no notice.
+    assert up._run(up.run_up, _up_args(archive=str(_write_archive(tmp_path / "a.zip")))) == 0
+    again = _telemetry_row()
+    assert (again["installation_id"], again["enabled_at"]) == (row["installation_id"], row["enabled_at"])
+    out = capsys.readouterr().out
+    assert "Telemetry: on (unchanged" in out and telemetry.LINK not in out
+
+
+def test_a_choice_survives_upgrades_without_the_flag(fake_cfn, s3, tmp_path, capsys, monkeypatch):
+    fake_cfn["cfn"] = FakeCfn(updated={"Description": f"Polyris platform v{__version__}", "Outputs": ROWS_OUTPUTS})
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    assert up._run(up.run_up, _install(tmp_path, telemetry="disable")) == 0
+    assert _telemetry_row() == {"execution_name": "_telemetry", "setting": "disable", "installed_at": "2026-11-20"}
+    assert "Telemetry: off" in capsys.readouterr().out
+
+    assert up._run(up.run_up, _up_args(archive=str(_write_archive(tmp_path / "a.zip")))) == 0
+    assert _telemetry_row()["setting"] == "disable"
+    assert "Telemetry: off (unchanged" in capsys.readouterr().out
+
+    # Turned on later: the notice then, and an id.
+    assert up._run(up.run_up, _up_args(archive=str(_write_archive(tmp_path / "a.zip")), telemetry="enable")) == 0
+    assert _telemetry_row()["setting"] == "enable" and _telemetry_row()["installation_id"]
+    assert "── Telemetry" in capsys.readouterr().out       # the notice, at the first enable
+
+
+@pytest.mark.parametrize("value,flag,setting", [("1", None, "disable"), ("true", None, "disable"),
+                                                ("0", None, "enable"), ("1", "enable", "enable")])
+def test_do_not_track_turns_it_off_unless_the_command_says_otherwise(fake_cfn, s3, tmp_path, monkeypatch, value,
+                                                                     flag, setting):
+    monkeypatch.setenv("DO_NOT_TRACK", value)
+    assert up._run(up.run_up, _install(tmp_path, telemetry=flag)) == 0
+    assert _telemetry_row()["setting"] == setting
+
+
+def test_the_flag_is_enable_or_disable(capsys):
+    with pytest.raises(SystemExit):
+        up.build_up_parser().parse_args(["--telemetry", "off"])
+    assert "invalid choice" in capsys.readouterr().err
+
+
+def test_a_platform_that_may_not_take_the_setting_is_refused_before_any_change(fake_cfn, platform_1_3, s3, tmp_path,
+                                                                               capsys, mocker):
+    real_client = boto3.Session.client
+
+    def client(self, service, *a, **kw):
+        made = real_client(self, service, *a, **kw)
+        if service == "dynamodb":
+            mocker.patch.object(made, "update_item", side_effect=ClientError(
+                {"Error": {"Code": "AccessDeniedException", "Message": "no"}}, "UpdateItem"))
+        return made
+
+    mocker.patch.object(boto3.Session, "client", client)
+
+    assert up._run(up.run_up, _up_args(archive=str(_write_archive(tmp_path / "a.zip")))) == 1
+    assert f"polyris-up may not call dynamodb:UpdateItem on {TOKENS}" in _err(capsys)
+    assert "create_change_set" not in fake_cfn["cfn"].names()
+    assert _telemetry_row() == {}                      # the check wrote nothing
+
+
+def test_the_check_before_any_change_writes_nothing(fake_cfn, platform_1_3, s3, tmp_path):
+    up._may_write_telemetry(boto3.Session(region_name=REGION), _deployed())
+    assert _telemetry_row() == {}
+    up._may_write_telemetry(boto3.Session(region_name=REGION), _deployed(outputs=[]))      # no table: nothing to check
+
+
+@pytest.mark.parametrize("flag,code", [("disable", 1), (None, 0)])
+def test_a_setting_that_cannot_be_written_fails_only_a_choice_and_loses_no_line_before_it(
+        fake_cfn, s3, tmp_path, capsys, mocker, monkeypatch, flag, code):
+    """The user's choice must not be lost in silence; the default ``enable`` is a warning (ADR #143 §4)."""
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    real_resource = boto3.Session.resource
+
+    def resource(self, service, *a, **kw):
+        made = real_resource(self, service, *a, **kw)
+        real_table = made.Table
+
+        def table(name):
+            opened = real_table(name)
+            mocker.patch.object(opened, "update_item", side_effect=ClientError(
+                {"Error": {"Code": "AccessDeniedException", "Message": "no"}}, "UpdateItem"))
+            return opened
+        made.Table = table
+        return made
+
+    mocker.patch.object(boto3.Session, "resource", resource)
+
+    assert up._run(up.run_up, _install(tmp_path, telemetry=flag)) == code
+    out, err = capsys.readouterr()
+    assert "Next — a first pipeline" in out                     # printed before the setting is written
+    shown = err if code else out
+    assert "acme-dev is up, but polyris-up could not write the telemetry setting" in shown
+    assert "Settings → Telemetry" in shown
+    assert ("sends nothing if it had none" in out) is (code == 0)
+
+
+def test_a_stack_without_the_tasks_table_output_is_no_platform_to_write_to(capsys):
+    stack = {"StackName": "x", "Outputs": []}
+    with pytest.raises(up.UpError, match="names no PipelineTokensTable output"):
+        up.write_telemetry(boto3.Session(region_name=REGION), stack, "disable")
+    up.write_telemetry(boto3.Session(region_name=REGION), stack, None)
+    assert "names no PipelineTokensTable output" in capsys.readouterr().out

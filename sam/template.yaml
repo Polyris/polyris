@@ -1908,12 +1908,26 @@ Resources:
                   - dynamodb:DeleteItem
                 Resource:
                   - !GetAtt AssetSubscriptionsTable.Arn
-              # A push consumer's registry entry, read by the retries and the catch-up (ADR #130 §6.1).
+              # A push consumer's registry entry, read by the retries and the catch-up (ADR #130 §6.1); the
+              # telemetry ping counts every pipeline of the registry (ADR #143 §1).
               - Effect: Allow
                 Action:
                   - dynamodb:GetItem
+                  - dynamodb:Scan
                 Resource:
                   - !GetAtt PipelineRegistryTable.Arn
+              # The telemetry ping: the runs of the UTC day before it, and the task types of each pipeline's
+              # spec version (ADR #143 §1); the policy above allows the spec version's Query.
+              - Effect: Allow
+                Action:
+                  - dynamodb:Query
+                Resource:
+                  - !Sub "${PipelineTokensTable.Arn}/index/run-start-index"
+              - Effect: Allow
+                Action:
+                  - dynamodb:BatchGetItem
+                Resource:
+                  - !GetAtt PipelineSpecsTable.Arn
               # Push retries and the catch-up start consumer pipelines (deterministic names), of any namespace, and
               # its passes run_task: the platform's names alone.
               - Effect: Allow

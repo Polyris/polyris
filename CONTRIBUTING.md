@@ -98,7 +98,7 @@ polyris/
 │
 ├── sam/                  # AWS infrastructure
 │   ├── lambdas/          # Code of the 8 Lambda functions
-│   │   ├── console_api/  # REST API (24 free endpoints)
+│   │   ├── console_api/  # REST API (26 free endpoints)
 │   │   ├── coordination/ # Start_Run, the dispatcher, the sweeper and asset fan-out (ADR #137)
 │   │   └── _shared/      # logger.py, copied into each Lambda (make sync-loggers)
 │   ├── sfn_templates/    # The 2 orchestration definitions: run_task, bulk_backfill
@@ -147,7 +147,7 @@ git checkout -- sam/lambdas/console_api/requirements.txt sam/lambdas/coordinatio
 |------|-----------|----------|---------------|
 | SDK core (DAG, tasks, DSL) | `tests/sdk/test_smoke.py` | `pytest tests/sdk/` | DAG structure, dependencies, ASL generation, constants |
 | ASL snapshots | `tests/sdk/test_asl_snapshots.py` | `pytest tests/sdk/` | Golden file comparison of generated Step Functions JSON |
-| Template features | `tests/sdk/test_templates.py` | `pytest tests/sdk/` | All 24 free console_api routes registered and callable, orchestration_timeout, run_task Catch |
+| Template features | `tests/sdk/test_templates.py` | `pytest tests/sdk/` | All 26 free console_api routes registered and callable, orchestration_timeout, run_task Catch |
 | API routes | `tests/backend/test_api_routes.py` | `pytest tests/backend/` | Route handlers' answers |
 | Trigger rules | `tests/sdk/test_coordination_trigger_rules.py` | `pytest tests/sdk/` | The nine trigger rules' truth table, and an unknown rule failing its task |
 | SFN flow graphs | `tests/sdk/test_sfn_flow.py` | `pytest tests/sdk/` | State references, reachability, Catch, cycles for every template in `sam/sfn_templates/` |

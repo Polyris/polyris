@@ -20,8 +20,12 @@ vi.mock('./DecisionTimeoutSection', () => ({
     DecisionTimeoutSection: () => <div data-testid="decision-timeout-section">decision</div>,
 }));
 
+vi.mock('./TelemetrySection', () => ({
+    TelemetrySection: () => <div data-testid="telemetry-section">telemetry</div>,
+}));
+
 vi.mock('lucide-react', () => ({
-    KeyRound: () => null, Settings: () => null, Bell: () => null, Clock: () => null,
+    KeyRound: () => null, Settings: () => null, Bell: () => null, Clock: () => null, BarChart3: () => null,
 }));
 
 import { SettingsModal } from './SettingsModal';
@@ -34,7 +38,9 @@ describe('SettingsModal (Team)', () => {
         // Team sections are wired into the nav.
         expect(screen.getByText('API Tokens')).toBeInTheDocument();
         expect(screen.getByText('Alerts')).toBeInTheDocument();
-        // Free section's nav entry is also present.
-        expect(screen.getByText('Decision Timeout')).toBeInTheDocument();
+        // The free sections' nav entries are also present, before the Team ones.
+        const nav = screen.getByRole('navigation', { name: 'Settings sections' });
+        const labels = Array.from(nav.querySelectorAll('button')).map((b) => b.textContent);
+        expect(labels).toEqual(['Decision Timeout', 'Telemetry', 'API Tokens', 'Alerts']);
     });
 });

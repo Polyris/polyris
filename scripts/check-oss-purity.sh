@@ -67,6 +67,7 @@ USER_FACING_PATHS=(
   docs/operations
   docs/reference/CLI.md
   docs/reference/CONFIGURATION.md
+  docs/reference/TELEMETRY.md
   README.md
   GLOSSARY.md
   examples

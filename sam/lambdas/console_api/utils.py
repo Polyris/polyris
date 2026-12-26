@@ -71,6 +71,8 @@ def is_internal_record(execution_name: str) -> bool:
     - _run_{pipeline_execution} — the run row (its pauses, stop mark and requests); _run_{…}#input — its input
     - _pause_{pipeline_execution} — a 1.2 run's pause; 1.3 writes none
     - _notify_warn_{kind}_{execution_name} — infrastructure warning (visible in Notifications bell)
+    - _engine_health, _sweeper_lease — the sweeper's self-check and its lease
+    - _telemetry — the telemetry setting, the installation id and the last ping (ADR #143 §2)
 
     Canonical output store records (``output#pipeline#task#date``, written by the
     run_task wrapper for upstream reads) are also internal — they carry a task's
