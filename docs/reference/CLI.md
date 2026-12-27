@@ -148,6 +148,8 @@ It also refuses a `dag_id` that the platform uses itself: the name of one of its
 
 It checks each task's `role=` against one stage of `config.py`: `POLYRIS_STAGE`, or else `DEFAULT_STAGE`. It has no `--stage`, so run `POLYRIS_STAGE=prod polyris-validate` for another one. When that stage sets `account_id`, a role of that account outside the path `/polyris-tasks/` is refused.
 
+A warning names something valid that is probably not what you meant, such as a task that reads an asset which another task of the pipeline writes, with nothing to order the two ([Inlets](../features/ASSETS.md#inlets-documentation)), or a task whose function requires a parameter ([Function call style](../features/DSL.md#function-call-style)). The pipeline stays valid and the exit code 0. `--json` lists the warnings under `warnings`. `polyris-deploy` prints those of each pipeline it deploys.
+
 ---
 
 ## polyris-local

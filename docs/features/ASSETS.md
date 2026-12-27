@@ -445,7 +445,7 @@ def transform():
     pass
 ```
 
-**Note:** Inlets don't affect execution - they're for lineage tracking.
+**Note:** Inlets don't affect execution - they're for lineage tracking. They don't order the tasks either: when another task of the same pipeline writes the asset, connect the two with `>>`, or the reader may run before the asset is written. `polyris-validate` and `polyris-deploy` warn about two such tasks that nothing orders.
 
 ---
 

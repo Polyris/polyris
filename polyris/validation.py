@@ -16,6 +16,8 @@ Usage:
         sys.exit(1)
 """
 
+import functools
+import inspect
 import io
 import sys
 from contextlib import nullcontext, redirect_stdout
@@ -294,27 +296,29 @@ class _Report(io.StringIO):
 
 
 def _collect_dag_info(files: List[str], *, check_asl: bool = False, verbose: bool = False,
-                      report: Optional[IO[str]] = None) -> Tuple[List[DAGInfo], List[str]]:
-    """Load each file once, in this process: its DAG info, and with ``check_asl`` its ASL,
-    role and trigger-rule errors (their output goes to ``report`` when given). A file that does
-    not load is an error."""
+                      report: Optional[IO[str]] = None) -> Tuple[List[DAGInfo], List[str], List[str]]:
+    """Load each file once, in this process: its DAG info, and with ``check_asl`` the errors and
+    the warnings of the per-DAG checks (their output goes to ``report`` when given). A file that
+    does not load is an error."""
     from polyris.loader import load_pipeline
 
     infos: List[DAGInfo] = []
     errors: List[str] = []
+    warnings: List[str] = []
     for file_path in files:
         try:
             dags = load_pipeline(file_path).dags
             file_infos = _dag_infos(file_path, dags)
             with redirect_stdout(report) if report is not None else nullcontext():
-                valid, asl_errors = _validate_dags(dags, verbose) if check_asl else (True, [])
+                valid, asl_errors, asl_warnings = _validate_dags(dags, verbose) if check_asl else (True, [], [])
         except Exception as e:  # PipelineLoadError, or a bug of ours: this file's error, never the folder's crash
             errors.append(f"{file_path}: {e}")
             continue
         infos.extend(file_infos)
         if not valid:
             errors.append(f"{file_path}: {'; '.join(asl_errors) or 'ASL validation failed'}")
-    return infos, errors
+        warnings.extend(f"{file_path}: {warning}" for warning in asl_warnings)
+    return infos, errors, warnings
 
 
 def _dag_info_as_json(info: DAGInfo) -> Dict[str, Any]:
@@ -327,18 +331,18 @@ def _dag_info_as_json(info: DAGInfo) -> Dict[str, Any]:
 def collect_folder(files: List[str], check_asl: bool = False, verbose: bool = False,
                    color: bool = False) -> Dict[str, Any]:
     """A folder's process (``polyris.folder_process``, command ``collect``): its files' DAG
-    info, errors and the per-DAG checks' output, as JSON for ``validate_all``."""
+    info, errors, warnings and the per-DAG checks' output, as JSON for ``validate_all``."""
     import json
 
     report = _Report(color)
-    infos, errors = _collect_dag_info(files, check_asl=check_asl, verbose=verbose, report=report)
+    infos, errors, warnings = _collect_dag_info(files, check_asl=check_asl, verbose=verbose, report=report)
     as_json = []
     for info in infos:
         try:
             as_json.append(json.loads(json.dumps(_dag_info_as_json(info))))
         except (TypeError, ValueError) as e:  # e.g. a schema default that is a date: this file's error
             errors.append(f"{info.file_path}: {e}")
-    return {"infos": as_json, "errors": errors, "report": report.getvalue()}
+    return {"infos": as_json, "errors": errors, "warnings": warnings, "report": report.getvalue()}
 
 
 def validate_all(directory: str = './pipelines', verbose: bool = True, check_asl: bool = False,
@@ -350,7 +354,7 @@ def validate_all(directory: str = './pipelines', verbose: bool = True, check_asl
     - Asset cycles between DAGs
     - Missing asset producers (optional warning)
     - One dag_id made by two files (error: each DAG is one stack)
-    - With ``check_asl``: each DAG's ASL, roles and trigger rules (``_validate_dags``)
+    - With ``check_asl``: each DAG's own errors and warnings (``_validate_dags``)
 
     Loads the pipeline files of each folder directly in ``directory``, once, in a Python
     process of the folder's own (ADR #139); a pipeline file in ``directory`` itself or deeper
@@ -411,6 +415,7 @@ def validate_all(directory: str = './pipelines', verbose: bool = True, check_asl
                 continue
             dags = [DAGInfo(**d) for d in answer.payload["infos"]]
             results['errors'].extend(answer.payload["errors"])
+            results['warnings'].extend(answer.payload["warnings"])
             reports.append(answer.payload["report"])
             all_dags.extend(dags)
             results['pipelines'].extend(dags)
@@ -424,15 +429,12 @@ def validate_all(directory: str = './pipelines', verbose: bool = True, check_asl
         print("".join(reports), end="")
 
     if not all_dags:
-        # Surface load errors here — the verbose summary block below is never
-        # reached when we return early, and main()'s elif not effective_verbose
-        # branch is skipped when effective_verbose=True, so without this print
-        # the user would see a silent exit 1 under --all -v with broken imports.
-        if verbose and results['errors']:
-            print(_c(f"\n❌ {len(results['errors'])} error(s) loading pipeline files:", RED))
-            for err in results['errors']:
-                print(f"   {err}")
         results['warnings'].append("No DAGs found in pipeline files")
+        # Print the findings here: the verbose summary below is not reached, and main() prints
+        # them only without -v, or when there is no error.
+        if verbose and results['errors']:
+            print()
+            _print_findings(results['errors'], results['warnings'])
         return results
 
     # Build asset graph
@@ -484,11 +486,11 @@ def validate_all(directory: str = './pipelines', verbose: bool = True, check_asl
     return results
 
 
-def _validate_single(dag_file: str, verbose: bool) -> Tuple[bool, List[str]]:
-    """Validate a single pipeline file. Returns (valid, errors).
+def _validate_single(dag_file: str, verbose: bool) -> Tuple[bool, List[str], List[str]]:
+    """Validate a single pipeline file. Returns (valid, errors, warnings).
 
-    Prints progress lines when verbose=True. Produces no stdout when
-    verbose=False — the caller must pass verbose=False (via effective_verbose)
+    Prints its progress and what it finds when verbose=True. Produces no stdout
+    when verbose=False — the caller must pass verbose=False (via effective_verbose)
     when --json is active so that JSON consumers receive clean stdout.
 
     Loads the file through ``polyris.loader.load_pipeline``, the loader every CLI uses
@@ -498,19 +500,23 @@ def _validate_single(dag_file: str, verbose: bool) -> Tuple[bool, List[str]]:
 
     try:
         dags = load_pipeline(dag_file).dags
+        failure = None if dags else f"No DAG found in {dag_file}"
     except PipelineNotFoundError:
-        return False, [f"Pipeline file not found: {dag_file}"]
+        failure = f"Pipeline file not found: {dag_file}"
     except PipelineLoadError as e:
-        return False, [f"Failed to load {dag_file}: {e}"]
-    if not dags:
-        return False, [f"No DAG found in {dag_file}"]
+        failure = f"Failed to load {dag_file}: {e}"
+    if failure:
+        if verbose:  # there is no DAG whose check would print it
+            _print_error(failure)
+        return False, [failure], []
     return _validate_dags(dags, verbose)
 
 
-def _validate_dags(dags: list, verbose: bool) -> Tuple[bool, List[str]]:
-    """The ASL, role and trigger-rule checks of DAGs already loaded; (valid, errors)."""
+def _validate_dags(dags: list, verbose: bool) -> Tuple[bool, List[str], List[str]]:
+    """The checks of each of the DAGs already loaded; (valid, errors, warnings)."""
     all_valid = True
     all_errors: List[str] = []
+    all_warnings: List[str] = []
     for dag in dags:
         if verbose:
             print(f"{_c('Validating:', BOLD)} {_c(dag.dag_id, CYAN)}")
@@ -519,7 +525,8 @@ def _validate_dags(dags: list, verbose: bool) -> Tuple[bool, List[str]]:
         if not is_valid:
             all_valid = False
             all_errors.extend(errors)
-    return all_valid, all_errors
+        all_warnings.extend(warnings)
+    return all_valid, all_errors, all_warnings
 
 
 def same_account_role_errors(dag, *, account: str, default_task_role: Optional[str] = None) -> List[str]:
@@ -590,6 +597,80 @@ def _default_args_warnings(dag) -> List[str]:
     applied = ", ".join(DEFAULT_ARGS)
     return [f"DAG '{dag.dag_id}': default_args key {key!r} does nothing: polyris does not apply it to its tasks. "
             f"It applies {applied}" for key in (dag.default_args or {}) if key not in DEFAULT_ARGS]
+
+
+def _upstreams(node: Any) -> Set[Any]:
+    """Every task and step that ``node`` runs after, directly or through another."""
+    found: Set[Any] = set()
+    stack = list(node.dependencies)
+    while stack:
+        upstream = stack.pop()
+        if upstream not in found:
+            found.add(upstream)
+            stack.extend(upstream.dependencies)
+    return found
+
+
+def _unordered_reader_warnings(dag) -> List[str]:
+    """A warning for each asset that a task reads (``inlets``) and other tasks of ``dag`` write, when nothing orders
+    them: ``inlets`` orders nothing, so the reader may run before the asset is written.
+
+    A wait for the asset (``wait_for``) orders them, the reader's own or that of a task before it. A reader that
+    runs before the writer is ordered too: it reads what was there before.
+    """
+    from polyris.assets import _flatten_asset_names
+
+    writers: Dict[str, List[Any]] = {}
+    for t in dag.tasks:
+        for asset in t.outlets:  # one may be a plain name
+            writers.setdefault(getattr(asset, 'name', None) or str(asset), []).append(t)
+
+    before = functools.cache(_upstreams)  # many readers may run before the same writers
+    warnings: List[str] = []
+    for reader in dag.tasks:
+        read = dict.fromkeys(asset.name for asset in reader.inlets if asset.name in writers)
+        if not read:
+            continue
+        upstreams = _upstreams(reader)
+        waits_for = {name for node in (reader, *upstreams) for asset in getattr(node, 'wait_for', ())
+                     for name in _flatten_asset_names(asset)}
+        for name in read:
+            unordered = [writer.task_id for writer in writers[name]
+                         if writer is not reader and writer not in upstreams and reader not in before(writer)]
+            if unordered and name not in waits_for:
+                more = f" and {len(unordered) - 3} more" if len(unordered) > 3 else ""
+                warnings.append(
+                    f"Task '{reader.task_id}' reads asset '{name}', written by {', '.join(map(repr, unordered[:3]))}"
+                    f"{more}, but nothing orders the tasks (inlets does not), so it may run before the asset is "
+                    f"written. Connect them, e.g. {unordered[0]} >> {reader.task_id}")
+    return warnings
+
+
+def _required_parameters(function: Any) -> List[str]:
+    """The parameters that a call of ``function`` must pass."""
+    try:
+        # Not the function that a decorator wraps: the decorator's own is the one called, and it may supply them.
+        parameters = inspect.signature(function, follow_wrapped=False).parameters.values()
+    except Exception:
+        # No function, or no signature to read. From Python 3.14 reading one evaluates the annotations, and those may
+        # raise anything: a check that only warns must not refuse the pipeline for it.
+        return []
+    return [p.name for p in parameters if p.default is p.empty and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)]
+
+
+def _function_parameter_warnings(dag) -> List[str]:
+    """A warning for each task whose function requires a parameter, as ``def transform(rows)`` does for
+    ``transform(extract())``: the argument only makes ``extract`` a dependency, and nothing ever passes a value."""
+    warnings: List[str] = []
+    for t in dag.tasks:
+        required = _required_parameters(t.python_callable)
+        if required:
+            warnings.append(
+                f"Task '{t.task_id}': nothing passes {', '.join(map(repr, required))} to its function. A call such as "
+                f"load(extract()) only sets the order of the tasks; data goes between them through xcom. Give the "
+                f"function no required parameter: in AWS it never runs, and polyris-local --mock calls it with no "
+                f"arguments and fails")
+    return warnings
 
 
 def _print_findings(errors: List[str], warnings: List[str]) -> None:
@@ -735,7 +816,8 @@ def validate_asl_from_dag(dag, verbose: bool = False) -> tuple:
         specs = build_spec_version(dag)
         limit_errors = limits.spec_errors(specs)
         ecs_errors, ecs_warnings = _ecs_override_problems(specs)
-        warnings = warnings + limits.spec_warnings(specs) + ecs_warnings + _default_args_warnings(dag)
+        warnings = (warnings + limits.spec_warnings(specs) + ecs_warnings + _default_args_warnings(dag)
+                    + _unordered_reader_warnings(dag) + _function_parameter_warnings(dag))
         errors = role_errors + trigger_rule_errors + placeholder_errors + limit_errors + ecs_errors + errors
         is_valid = (is_valid and not role_errors and not trigger_rule_errors and not placeholder_errors
                     and not limit_errors and not ecs_errors)
@@ -750,8 +832,10 @@ def validate_asl_from_dag(dag, verbose: bool = False) -> tuple:
         return is_valid, errors, warnings
 
     except Exception as e:
-        return False, role_errors + trigger_rule_errors + placeholder_errors + [str(e)], []
-
+        errors = role_errors + trigger_rule_errors + placeholder_errors + [str(e)]
+        if verbose:
+            _print_findings(errors, [])
+        return False, errors, []
 
 
 def _run_test(dag_file: str) -> bool:
@@ -922,12 +1006,14 @@ def main():
         print(_c("✅ All tasks passed", BOLD_GREEN))
 
     else:
-        valid, errors = _validate_single(args.file, verbose=effective_verbose)
-        if not valid and not args.json and not effective_verbose:
+        valid, errors, warnings = _validate_single(args.file, verbose=effective_verbose)
+        if not args.json and not effective_verbose:
             for e in errors:
                 _print_error(e)
+            for w in warnings:
+                print(_c(f"⚠️  {w}", YELLOW))
         if args.json:
-            print(json.dumps({'file': args.file, 'valid': valid, 'errors': errors}, indent=2))
+            print(json.dumps({'file': args.file, 'valid': valid, 'errors': errors, 'warnings': warnings}, indent=2))
         elif valid and not effective_verbose:
             # Silent success was confusing — the user sees the shell prompt
             # return with no output and can't tell if the command ran or

@@ -82,6 +82,16 @@ SYSEXIT_DAG = """
     sys.exit(42)
 """
 
+CHECK_RAISES_DAG = """
+    from polyris import DAG, task
+    ARN = "arn:aws:states:us-east-1:123456789012:stateMachine:test"
+    with DAG("raises", schedule=None) as dag:
+        @task.sfn(arn=ARN, wait_for=["raw/orders"])
+        def step():
+            pass
+        step()
+"""
+
 
 # ============================================================ #
 # discovery + test runner
@@ -189,13 +199,13 @@ class TestSingleAndVerbose:
         records a DAG when it is made: vars(mod) only finds names bound at module level
         and misses DAGs written as `with DAG("name"):` without an `as dag` clause."""
         f = _write(tmp_path, "dag.py", UNBOUND_DAG)
-        valid, errors = _validate_single(str(f), verbose=False)
+        valid, errors, _ = _validate_single(str(f), verbose=False)
         assert valid is True
         assert errors == []
 
     def test_validate_single_load_failure_returns_false(self, tmp_path):
         f = _write(tmp_path, "dag.py", BROKEN_DAG)
-        valid, errors = _validate_single(str(f), verbose=False)
+        valid, errors, _ = _validate_single(str(f), verbose=False)
         assert valid is False
         assert errors
         assert "Failed to load" in errors[0]
@@ -204,9 +214,50 @@ class TestSingleAndVerbose:
         """_validate_single must catch SystemExit and return (False, [...]) —
         not let the SystemExit propagate and kill the process."""
         f = _write(tmp_path, "dag.py", SYSEXIT_DAG)
-        valid, errors = _validate_single(str(f), verbose=False)
+        valid, errors, _ = _validate_single(str(f), verbose=False)
         assert valid is False
         assert any("sys.exit" in e for e in errors)
+
+
+# ============================================================ #
+# what is wrong shows in every mode
+# ============================================================ #
+def _main(monkeypatch, capsys, folder: Path, *options: str):
+    """``polyris-validate`` with ``options`` in ``folder``: its exit code and what it prints."""
+    monkeypatch.chdir(folder)
+    monkeypatch.setattr(sys, "argv", ["polyris-validate", *options])
+    with pytest.raises(SystemExit) as e:
+        main()
+    return e.value.code, capsys.readouterr().out
+
+
+@pytest.mark.parametrize("options", [(), ("-v",), ("--json",), ("--json", "-v")], ids=lambda o: " ".join(o) or "plain")
+@pytest.mark.parametrize("body, reason", [
+    (None, "Pipeline file not found: dag.py"),
+    (BROKEN_DAG, "Failed to load dag.py: import explodes"),
+    (SYSEXIT_DAG, "Failed to load dag.py: sys.exit(42)"),
+    ("x = 1", "No DAG found in dag.py"),
+    (CHECK_RAISES_DAG, "Unrecognised wait_for entry type"),
+    (INVALID_ROLE_DAG, "role='not-a-real-role'"),
+], ids=["no file", "does not load", "exits", "no DAG", "a check raises", "an unknown role"])
+def test_every_mode_says_once_why_a_file_is_not_valid(tmp_path, monkeypatch, capsys, body, reason, options):
+    """With -v only a DAG's finished check printed its errors: a file that did not load, and a check that raised,
+    ended in exit code 1 and not a word."""
+    if body:
+        _write(tmp_path, "dag.py", body)
+    code, out = _main(monkeypatch, capsys, tmp_path, *options)
+    assert code == 1
+    assert out.count(reason) == 1
+
+
+@pytest.mark.parametrize("options", [(), ("-v",), ("--json",)], ids=lambda o: " ".join(o) or "plain")
+def test_every_mode_of_all_names_the_files_left_out_when_no_file_loads(tmp_path, monkeypatch, capsys, options):
+    _write(tmp_path, "proj/dag.py", BROKEN_DAG)
+    _write(tmp_path, "team/billing/dag.py", SOLO_DAG)  # deeper than --all looks
+    code, out = _main(monkeypatch, capsys, tmp_path, "--all", *options)
+    assert code == 1
+    assert "proj/dag.py: import explodes" in out
+    assert "team/billing/dag.py: not loaded by --all" in out
 
 
 # ============================================================ #
@@ -348,7 +399,7 @@ class TestMain:
         follow; this runs that side here."""
         from polyris.validation import _collect_dag_info
         f = _write(tmp_path, "proj/dag.py", INVALID_ROLE_DAG)
-        infos, errors = _collect_dag_info([str(f)], check_asl=True)
+        infos, errors, _ = _collect_dag_info([str(f)], check_asl=True)
         assert len(infos) == 1
         assert len(errors) == 1 and errors[0].startswith(f"{f}: ") and "not-a-real-role" in errors[0]
         assert _collect_dag_info([str(f)])[1] == []  # without check_asl: DAG info only

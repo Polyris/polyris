@@ -32,7 +32,7 @@ polyris-local --dry-run --asl   # also print generated Step Functions JSON
 ### Validate
 
 Checks for placeholder ARNs, tasks that depend on each other in a circle, trigger rule errors, and ASL structural validity.
-Exits 0 if valid, 1 if not.
+Exits 0 if valid, 1 if not. It also prints the warnings that `polyris-validate` gives for a pipeline; they don't change the exit code.
 
 ```bash
 polyris-local --validate
@@ -42,7 +42,7 @@ In CI, use [`polyris-validate --all`](../reference/CLI.md#polyris-validate): it 
 
 ### Mock execution
 
-Runs the pipeline's tasks in dependency order, each by calling its decorated Python function, and applies the trigger rules (`all_success`, `all_done`, …). A `GlueTask`, `LambdaTask`, `AthenaTask` or `ECSTask` step has no function to call, so it succeeds whenever it runs. No AWS service is called. Exits 1 if a task fails, else 0: a task its trigger rule skips is no failure.
+Runs the pipeline's tasks in dependency order, each by calling its decorated Python function without arguments, and applies the trigger rules (`all_success`, `all_done`, …). A `GlueTask`, `LambdaTask`, `AthenaTask` or `ECSTask` step has no function to call, so it succeeds whenever it runs. No AWS service is called. Exits 1 if a task fails, else 0: a task its trigger rule skips is no failure.
 
 ```bash
 polyris-local --mock

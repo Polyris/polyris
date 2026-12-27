@@ -3,7 +3,7 @@
 run_task's Run_Task_ECS adds the POLYRIS_* variables (the run's date, the task's name, the tokens table for
 xcom) to each entry of ``ContainerOverrides`` and sends any other overrides as they are. So
 ``polyris-validate``, and ``polyris-deploy`` through it, refuses the camelCase keys of ECS's own API, which
-would reach Step Functions without the variables, and warns (``polyris-deploy``, ``polyris-validate -v``) when
+would reach Step Functions without the variables, and warns (``polyris-deploy``, ``polyris-validate``) when
 no container is named under ``ContainerOverrides``: its containers would run without a run date and without xcom.
 """
 from __future__ import annotations

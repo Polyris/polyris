@@ -63,7 +63,7 @@ with DAG(
 
 ### Default args
 
-`default_args` sets these [common parameters](#common-parameters-apply-to-every-task-type) for every task of the DAG that does not set its own: `retries`, `retry_delay`, `retry_exponential_backoff`, `retry_jitter`, `max_retry_delay`, `execution_timeout`, `orchestration_timeout`, `trigger_rule`, `wait_before`, `skip_on_backfill` and `role`. A task's own value wins. polyris applies no other key: `polyris-deploy` and `polyris-validate -v` warn about one, such as `owner` or `email`, naming it.
+`default_args` sets these [common parameters](#common-parameters-apply-to-every-task-type) for every task of the DAG that does not set its own: `retries`, `retry_delay`, `retry_exponential_backoff`, `retry_jitter`, `max_retry_delay`, `execution_timeout`, `orchestration_timeout`, `trigger_rule`, `wait_before`, `skip_on_backfill` and `role`. A task's own value wins. polyris applies no other key: `polyris-deploy` and `polyris-validate` warn about one, such as `owner` or `email`, naming it.
 
 ```python
 from datetime import timedelta
@@ -353,7 +353,7 @@ xcom.push({"path": f"s3://lake/features/{date}/"})
 
 `xcom` needs the polyris package in the image ([how to add it](DATA_PASSING.md#installing-polyris-sdk-in-glue--ecs--batch--emr)) and two policies on the task's role ([IAM](DATA_PASSING.md#iam)). A container in another language reads the date from the same variable.
 
-`polyris-validate` and `polyris-deploy` refuse the camelCase keys of ECS's own API (`containerOverrides`, and `name`, `command` or `environment` in a container). `polyris-deploy` and `polyris-validate -v` warn when no container is named under `ContainerOverrides`: the task's containers would run without a run date and without `xcom`.
+`polyris-validate` and `polyris-deploy` refuse the camelCase keys of ECS's own API (`containerOverrides`, and `name`, `command` or `environment` in a container). `polyris-deploy` and `polyris-validate` warn when no container is named under `ContainerOverrides`: the task's containers would run without a run date and without `xcom`.
 
 `NetworkConfiguration` is sent only when `subnets` are provided; EC2 launch type with `bridge` / `host` networking can omit them.
 
@@ -676,6 +676,8 @@ load(transformed)
 A task that depends on several takes them all, or a list: `aggregate(a, b, c)`, `aggregate([a, b, c])` and `[a, b, c] >> aggregate()` do the same. A task deeper in an argument counts too, in a dict, a list, a tuple, a set or a generator: `aggregate(extract(t) for t in tables)`. One inside an object of your own does not.
 
 Passing a task's result to another task only makes it a dependency: no data moves through the argument, and the function body does not run in AWS. A task's output reaches the next task through xcom ([DATA_PASSING.md](DATA_PASSING.md)). Prefer `>>`: it says what it does.
+
+Write a task's function without required parameters. Nothing passes `rows` to `def transform(rows)`, so the mock run of `polyris-local` fails on it, and `polyris-validate` and `polyris-deploy` warn.
 
 ### `chain()` and `cross_downstream()`
 

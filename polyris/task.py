@@ -334,7 +334,7 @@ EMR_JAR_STEP_KEYS = frozenset({"Jar", "Args", "Properties"})
 
 #: The keys of a DAG's ``default_args`` that polyris applies: each sets the common parameter of that name for every
 #: task of the DAG that does not set its own, and a task that sets neither gets the value here. ``_create_task``
-#: applies these and no others; ``polyris-deploy`` and ``polyris-validate -v`` warn about any other key (Airflow's
+#: applies these and no others; ``polyris-deploy`` and ``polyris-validate`` warn about any other key (Airflow's
 #: ``owner``, ``email``).
 DEFAULT_ARGS: Mapping[str, Any] = MappingProxyType({
     "retries": 0,
@@ -814,7 +814,7 @@ class TaskDecorator:
                 container). polyris adds its ``POLYRIS_*`` variables (the run's date, xcom's
                 context) to each container listed under ``ContainerOverrides``.
                 ``polyris-validate`` refuses ECS's camelCase keys; ``polyris-deploy`` and
-                ``polyris-validate -v`` warn when no container is named there.
+                ``polyris-validate`` warn when no container is named there.
 
         Example:
             @task.ecs_task(

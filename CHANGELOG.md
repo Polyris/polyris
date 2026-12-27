@@ -1,7 +1,16 @@
 ## Unreleased
 
+### Added
+
+- **`polyris-validate` and `polyris-deploy` warn about two mistakes that a valid pipeline can hold.** A task reads an asset (`inlets`) that another task of the pipeline writes, and nothing orders the two: it may run before the asset is written. And a task's function requires a parameter, as `def transform(rows)` does for `transform(extract())`: nothing passes it, since the call only orders the tasks, and `polyris-local --mock` fails on it.
+
+### Changed
+
+- **`polyris-validate` shows its warnings without `-v`.** It said only "✅ Valid" about a pipeline that `polyris-deploy` warned about. `--json` lists them under `warnings`, for one file and for `--all`. The pipeline stays valid and the exit code 0.
+
 ### Fixed
 
+- **`polyris-validate -v` says why a file is not valid.** It ended with exit code 1 and no message when the file was missing, failed to load or held no `DAG`, and when a check raised an error; for the last one `polyris-local --validate` did too. `polyris-validate --all -v` left out its warnings when no file loaded.
 - **Installing polyris keeps working after 2027-02-18.** pip builds polyris from source at every install, with the newest setuptools, which promises to read the old form of the license in `pyproject.toml` only until that date. polyris now uses the current form. Releases up to 1.4.1 keep the old one: if pip fails to build one of them after that date, install a newer release.
 - `NOTICE` and the trademark policy name the same owner as `LICENSE`, Quintagroup Software OÜ, and the README links to the policy.
 

@@ -126,7 +126,7 @@ class TestValidateSingle:
         from polyris.validation import _validate_single
 
         f = _write(tmp_path, "dag.py", _VALID_DAG)
-        valid, errors = _validate_single(str(f), verbose=True)
+        valid, errors, _ = _validate_single(str(f), verbose=True)
         assert valid is True
         assert errors == []
 

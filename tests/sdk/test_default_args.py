@@ -1,7 +1,7 @@
 """A DAG's ``default_args``: the keys polyris applies to every task, and a warning for any other.
 
 ``task.DEFAULT_ARGS`` is the one list of the keys: ``_create_task`` applies each of them to a task that does
-not set its own, and validation warns (``polyris-deploy``, ``polyris-validate -v``) about a key outside it
+not set its own, and validation warns (``polyris-deploy``, ``polyris-validate``) about a key outside it
 (Airflow's ``owner``, ``email``), which would otherwise do nothing without a word. ``role`` joined the list: it was ignored, and every task
 ran as the platform's default task role while docs/features/DSL.md said default_args sets it.
 """
