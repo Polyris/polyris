@@ -2747,7 +2747,7 @@ Resources:
               - Effect: Allow
                 Action:
                   - cloudformation:DescribeStacks
-                Resource: "*"
+                Resource: !Ref AWS::StackId
       Tags:
         - Key: polyris:namespace
           Value: !Ref Namespace
@@ -2766,12 +2766,18 @@ Resources:
       Timeout: 300
       MemorySize: 256
       Role: !GetAtt BucketCleanupRole.Arn
+      # What it acts on, from here and never from its event (ADR #142 §5).
+      Environment:
+        Variables:
+          BUCKETS: !Sub "${ConsoleUiBucket},${ResultsBucket}"
+          STACK_ID: !Ref AWS::StackId
 
   BucketCleanup:
     # References both buckets so CloudFormation puts this resource *after*
     # them in the create order and *before* them in the delete order — the
     # Delete event on this resource fires before the buckets themselves are
-    # removed, which is exactly the ordering we need.
+    # removed, which is exactly the ordering we need. The function does not
+    # read this list.
     Type: AWS::CloudFormation::CustomResource
     Condition: AutoEmptyBucketsCondition
     Properties:

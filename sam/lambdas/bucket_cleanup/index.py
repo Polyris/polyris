@@ -1,9 +1,8 @@
 """
 Bucket Cleanup — CloudFormation Custom Resource
 
-Empties the S3 buckets listed in ``ResourceProperties.Buckets`` on stack
-delete. CloudFormation cannot delete a non-empty bucket, so without this
-step ``sam delete`` fails with:
+Empties the stack's own S3 buckets on stack delete. CloudFormation cannot
+delete a non-empty bucket, so without this step ``sam delete`` fails with:
 
     The following resource(s) failed to delete: [ResultsBucket, ConsoleUiBucket]
 
@@ -27,7 +26,15 @@ the stack itself is being torn down (``*DELETE_IN_PROGRESS`` /
 ``ROLLBACK_IN_PROGRESS`` on a failed initial CREATE) do we actually
 empty. Everything else is treated as an update: signal SUCCESS and leave
 the buckets alone.
+
+The buckets and the stack come from the environment, which the template sets,
+never from the event: whoever may invoke this function writes its event, and a
+``Custom::`` resource of another stack can name it as its ServiceToken. An event
+that named any stack being deleted would empty a live platform's buckets
+(ADR #142 §5).
 """
+import os
+
 import boto3
 import cfnresponse
 
@@ -117,7 +124,7 @@ def handler(event, context):
     # Guard against the "toggle-off during sam deploy" data-loss trap
     # described in the module docstring. If the parent stack isn't actually
     # being deleted, treat this like an update and leave the buckets alone.
-    if not _stack_is_being_torn_down(event.get("StackId", "")):
+    if not _stack_is_being_torn_down(os.environ.get("STACK_ID", "")):
         print("Parent stack is not being torn down — skipping bucket empty "
               "(likely an update that removed this custom resource).")
         cfnresponse.send(event, context, cfnresponse.SUCCESS,
@@ -125,10 +132,7 @@ def handler(event, context):
         return
 
     try:
-        buckets = event.get("ResourceProperties", {}).get("Buckets", []) or []
-        for bucket in buckets:
-            if not bucket:
-                continue
+        for bucket in os.environ["BUCKETS"].split(","):
             count = _empty_bucket(bucket)
             print(f"Emptied {bucket} — deleted {count} objects/versions")
         cfnresponse.send(event, context, cfnresponse.SUCCESS, {})

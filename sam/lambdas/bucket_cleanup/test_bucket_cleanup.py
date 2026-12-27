@@ -2,8 +2,8 @@
 
 Follows ADR #26: pytest-mock (`mocker`) throughout, boundary mocks only.
 The Lambda's job is narrow: on a Delete event when the parent stack is
-actually being torn down, empty every bucket named in
-``ResourceProperties.Buckets``, then always signal SUCCESS back to
+actually being torn down, empty every bucket its environment names
+(never one the event names), then always signal SUCCESS back to
 CloudFormation (a FAILED here would leave the stack stuck in
 DELETE_FAILED forever). These tests pin exactly that contract, including
 the data-loss guard: a Delete during a stack UPDATE (someone toggled
@@ -32,10 +32,23 @@ sys.path.insert(0, str(Path(__file__).parent))
 # region; CI and a clean machine do not, so the suite must not depend on one.
 os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
 
+import pytest  # noqa: E402
+import yaml  # noqa: E402
+
 import index  # noqa: E402
 
+OWN_STACK = "arn:aws:cloudformation:us-east-1:111:stack/acme-dev/x"
+OTHER_STACK = "arn:aws:cloudformation:us-east-1:111:stack/other/y"
 
-def _delete_event(buckets, stack_id="arn:aws:cloudformation:us-east-1:111:stack/x/y"):
+
+@pytest.fixture(autouse=True)
+def environment(monkeypatch):
+    """What the template sets: the stack's two buckets and its id."""
+    monkeypatch.setenv("BUCKETS", "ui-bucket,results-bucket")
+    monkeypatch.setenv("STACK_ID", OWN_STACK)
+
+
+def _delete_event(buckets=("ui-bucket", "results-bucket"), stack_id=OWN_STACK):
     return {
         "RequestType": "Delete",
         "StackId": stack_id,
@@ -44,7 +57,7 @@ def _delete_event(buckets, stack_id="arn:aws:cloudformation:us-east-1:111:stack/
         "ResourceType": "Custom::BucketCleanup",
         "PhysicalResourceId": "phys-1",
         "ResponseURL": "https://cfn-response.example/put",
-        "ResourceProperties": {"Buckets": buckets},
+        "ResourceProperties": {"Buckets": list(buckets)},
     }
 
 
@@ -76,7 +89,7 @@ class TestDeleteFlow:
         delete_objects = mocker.patch.object(index.s3, "delete_objects")
         send = mocker.patch.object(index.cfnresponse, "send")
 
-        index.handler(_delete_event(["ui-bucket", "results-bucket"]), mocker.MagicMock())
+        index.handler(_delete_event(), mocker.MagicMock())
 
         # Both buckets emptied.
         assert delete_objects.call_count == 2
@@ -88,7 +101,7 @@ class TestDeleteFlow:
         send.assert_called_once()
         assert send.call_args.args[2] == index.cfnresponse.SUCCESS
 
-    def test_deletes_versions_and_delete_markers_on_versioned_bucket(self, mocker):
+    def test_deletes_versions_and_delete_markers_on_versioned_bucket(self, mocker, monkeypatch):
         _mock_stack_status(mocker, "DELETE_IN_PROGRESS")
         list_paginator = mocker.MagicMock()
         list_paginator.paginate.return_value = iter([{}])  # no live objects
@@ -105,7 +118,8 @@ class TestDeleteFlow:
         delete_objects = mocker.patch.object(index.s3, "delete_objects")
         mocker.patch.object(index.cfnresponse, "send")
 
-        index.handler(_delete_event(["b"]), mocker.MagicMock())
+        monkeypatch.setenv("BUCKETS", "b")
+        index.handler(_delete_event(), mocker.MagicMock())
 
         # Versions + markers must be included so the delete actually clears
         # a versioned bucket (a plain list_objects_v2 sweep would miss them).
@@ -130,7 +144,7 @@ class TestDeleteFlow:
         mocker.patch.object(index.s3, "get_paginator", side_effect=_NoSuchBucket())
         send = mocker.patch.object(index.cfnresponse, "send")
 
-        index.handler(_delete_event(["gone-bucket"]), mocker.MagicMock())
+        index.handler(_delete_event(), mocker.MagicMock())
 
         # Missing bucket during a repeated delete is expected; must still SUCCESS.
         send.assert_called_once()
@@ -147,7 +161,7 @@ class TestDeleteFlow:
                             side_effect=RuntimeError("boom"))
         send = mocker.patch.object(index.cfnresponse, "send")
 
-        index.handler(_delete_event(["b"]), mocker.MagicMock())
+        index.handler(_delete_event(), mocker.MagicMock())
 
         send.assert_called_once()
         assert send.call_args.args[2] == index.cfnresponse.SUCCESS
@@ -169,8 +183,8 @@ class TestDeleteFlow:
         delete_objects = mocker.patch.object(index.s3, "delete_objects")
         mocker.patch.object(index.cfnresponse, "send")
 
-        index.handler(_delete_event(["b"]), mocker.MagicMock())
-        delete_objects.assert_called_once()
+        index.handler(_delete_event(), mocker.MagicMock())
+        assert delete_objects.call_count == 2
 
 
 class TestSkipOnStackUpdate:
@@ -186,8 +200,7 @@ class TestSkipOnStackUpdate:
         delete_objects = mocker.patch.object(index.s3, "delete_objects")
         send = mocker.patch.object(index.cfnresponse, "send")
 
-        index.handler(_delete_event(["ui-bucket", "results-bucket"]),
-                      mocker.MagicMock())
+        index.handler(_delete_event(), mocker.MagicMock())
 
         # Nothing about the buckets was touched.
         get_paginator.assert_not_called()
@@ -206,7 +219,7 @@ class TestSkipOnStackUpdate:
         delete_objects = mocker.patch.object(index.s3, "delete_objects")
         mocker.patch.object(index.cfnresponse, "send")
 
-        index.handler(_delete_event(["b"]), mocker.MagicMock())
+        index.handler(_delete_event(), mocker.MagicMock())
 
         get_paginator.assert_not_called()
         delete_objects.assert_not_called()
@@ -222,20 +235,21 @@ class TestSkipOnStackUpdate:
         delete_objects = mocker.patch.object(index.s3, "delete_objects")
         send = mocker.patch.object(index.cfnresponse, "send")
 
-        index.handler(_delete_event(["b"]), mocker.MagicMock())
+        index.handler(_delete_event(), mocker.MagicMock())
 
         get_paginator.assert_not_called()
         delete_objects.assert_not_called()
         assert send.call_args.args[2] == index.cfnresponse.SUCCESS
 
-    def test_empty_stack_id_defaults_to_skip(self, mocker):
-        # If StackId is missing from the event (should never happen in real
-        # CFN, but guard against a malformed event) — skip, don't wipe.
+    def test_empty_stack_id_defaults_to_skip(self, mocker, monkeypatch):
+        # A function that does not know its stack cannot tell whether it is
+        # being deleted — skip, don't wipe.
+        monkeypatch.setenv("STACK_ID", "")
         get_paginator = mocker.patch.object(index.s3, "get_paginator")
         delete_objects = mocker.patch.object(index.s3, "delete_objects")
         mocker.patch.object(index.cfnresponse, "send")
 
-        index.handler(_delete_event(["b"], stack_id=""), mocker.MagicMock())
+        index.handler(_delete_event(), mocker.MagicMock())
 
         get_paginator.assert_not_called()
         delete_objects.assert_not_called()
@@ -263,3 +277,62 @@ class TestCreateAndUpdateAreNoOps:
 
         get_paginator.assert_not_called()
         assert send.call_args.args[2] == index.cfnresponse.SUCCESS
+
+
+class TestTheEventChoosesNothing:
+    """Whoever may invoke the function writes its event, and a ``Custom::``
+    resource of another stack may name it as its ServiceToken. The event used
+    to choose the buckets and the stack whose status allows emptying them, so
+    one that named any stack being deleted emptied a live platform's buckets."""
+
+    @pytest.fixture
+    def emptied(self, mocker):
+        """The buckets the function goes through, while another stack is being deleted."""
+        self.own_status = "UPDATE_COMPLETE"
+        mocker.patch.object(index.cfn, "describe_stacks", side_effect=lambda StackName: {"Stacks": [
+            {"StackStatus": self.own_status if StackName == OWN_STACK else "DELETE_IN_PROGRESS"}]})
+        mocker.patch.object(index.cfnresponse, "send")
+        buckets = {}
+        paginator = mocker.MagicMock()
+        paginator.paginate.side_effect = lambda Bucket: buckets.setdefault(Bucket, [])
+        mocker.patch.object(index.s3, "get_paginator", return_value=paginator)
+        return buckets
+
+    @pytest.mark.parametrize("buckets", [["ui-bucket", "results-bucket"], ["victim"]])
+    def test_an_event_that_names_another_stack_being_deleted_empties_nothing(self, emptied, mocker, buckets):
+        index.handler(_delete_event(buckets, stack_id=OTHER_STACK), mocker.MagicMock())
+        assert not emptied
+
+    @pytest.mark.parametrize("buckets", [["victim"], []])
+    def test_a_delete_of_its_own_stack_empties_its_own_buckets_whatever_the_event_names(
+        self, emptied, mocker, buckets,
+    ):
+        self.own_status = "DELETE_IN_PROGRESS"
+        index.handler(_delete_event(buckets, stack_id=OTHER_STACK), mocker.MagicMock())
+        assert list(emptied) == ["ui-bucket", "results-bucket"]
+
+
+def test_the_template_names_the_stacks_own_buckets_and_the_role_reaches_nothing_else():
+    """The environment, the role and the resource that orders the delete name the same two buckets."""
+    class Loader(yaml.SafeLoader):
+        pass
+
+    def tag(loader, suffix, node):
+        if isinstance(node, yaml.ScalarNode):
+            return f"!{suffix} {node.value}"
+        return loader.construct_sequence(node, deep=True)
+
+    Loader.add_multi_constructor("!", tag)
+    template = Path(__file__).resolve().parents[2] / "template.yaml"
+    resources = yaml.load(template.read_text(), Loader=Loader)["Resources"]
+
+    variables = resources["BucketCleanupFunction"]["Properties"]["Environment"]["Variables"]
+    assert variables == {"BUCKETS": "!Sub ${ConsoleUiBucket},${ResultsBucket}", "STACK_ID": "!Ref AWS::StackId"}
+    assert resources["BucketCleanup"]["Properties"]["Buckets"] == ["!Ref ConsoleUiBucket", "!Ref ResultsBucket"]
+
+    [policy] = resources["BucketCleanupRole"]["Properties"]["Policies"]
+    reached = {action: statement["Resource"] for statement in policy["PolicyDocument"]["Statement"]
+               for action in statement["Action"]}
+    assert reached["cloudformation:DescribeStacks"] == "!Ref AWS::StackId"
+    assert reached["s3:ListBucket"] == ["!GetAtt ConsoleUiBucket.Arn", "!GetAtt ResultsBucket.Arn"]
+    assert reached["s3:DeleteObject"] == ["!Sub ${ConsoleUiBucket.Arn}/*", "!Sub ${ResultsBucket.Arn}/*"]
