@@ -1,6 +1,7 @@
 ---
 area: deploy
 accepted: 2026-11-26
+revised: 2026-12-27
 amends: "#131, #132, #140"
 ---
 # ADR #142 — Separation of duties: authors deploy pipelines under a platform policy and create no IAM
@@ -33,7 +34,7 @@ The orchestration role is trusted by Step Functions of its account alone. It and
 
 The engine's roles (the dispatcher, the sweeper, AssetFanout) stop no execution of a platform machine but `run_task`. The console role starts `*-polyris-*` and never `run_task`, and Run starts only a registered pipeline.
 
-`start-run` refuses an execution that is not one of its pipeline's registered state machine, and one whose registered machine is named like a platform's. `notify` takes a pipeline's channels and their config from the registry and rebuilds a failure from the task row the event's execution names, which must be the event's pipeline's and, for an alert, wait for a decision: an alert's task and date are the row's, and no link or config comes from the event. The event still chooses which of its pipeline's waiting rows an alert names, and its error text (§10). `ui-bootstrap` takes what it acts on from its environment (`test_coordination_start_run_lambda.py`, `sam/lambdas/notify/test_notify.py`, `tests/backend/test_ui_bootstrap.py`).
+`start-run` refuses an execution that is not one of its pipeline's registered state machine, and one whose registered machine is named like a platform's. `notify` takes a pipeline's channels and their config from the registry and rebuilds a failure from the task row the event's execution names, which must be the event's pipeline's and, for an alert, wait for a decision: an alert's task and date are the row's, and no link or config comes from the event. The event still chooses which of its pipeline's waiting rows an alert names, and its error text (§10). `ui-bootstrap` and `bucket-cleanup` take what they act on from their environment (`test_coordination_start_run_lambda.py`, `sam/lambdas/notify/test_notify.py`, `tests/backend/test_ui_bootstrap.py`, `sam/lambdas/bucket_cleanup/test_bucket_cleanup.py`).
 
 What holds is these denials and checks: a direct step of a pipeline can still write the tokens table (run rows included), the registry, `asset-events`, `task-events` and `asset-subscriptions`, since `DenyDirectStepsOnPlatformData` covers only `api-tokens`, `pipeline-specs` and `dep-subscriptions` (§10). Every deny list and the reserved `dag_id` suffixes come from one constant, `platform.PLATFORM_NAMES`, walked to the template by `tests/sdk/test_platform_names.py`.
 

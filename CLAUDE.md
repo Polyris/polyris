@@ -640,11 +640,12 @@ except (ClientError, BotoCoreError) as e:
 
 ## CloudFormation custom resources (Lambda-backed)
 
-Rules from latent `UiBootstrap` bugs found when ADR #131 first enabled it:
+Rules from bugs of `UiBootstrap` and `BucketCleanup`:
 1. **Bundle `cfnresponse.py`.** The runtime only injects `cfnresponse` for inline (`ZipFile`) functions; with `CodeUri` the import fails and the stack waits an hour. Copy `sam/lambdas/bucket_cleanup/cfnresponse.py` (a parity test keeps copies identical).
 2. **Stable `PhysicalResourceId`.** Pass it explicitly (derive it from a property such as the bucket name), never default to `context.log_stream_name`. A changed id makes CloudFormation follow every Update with a Delete of the "old" resource — which for `UiBootstrap` wiped the UI it had just installed.
 3. **Delete ≠ teardown.** A Delete also fires when an update removes the resource. Destroy data only if the parent stack status is `DELETE_IN_PROGRESS` / `ROLLBACK_IN_PROGRESS`; on any doubt keep it, and always answer SUCCESS on Delete.
 4. **`s3.copy_object` ignores `CacheControl` / `ContentType` unless `MetadataDirective="REPLACE"`** — and with REPLACE you must pass `ContentType`, or it becomes `binary/octet-stream`.
+5. **Act on the environment, never on the event.** The buckets, the parent stack and every other value come from variables that the template sets: whoever may invoke the function writes its event. `UiBootstrap` was fixed in 1.4 and `BucketCleanup` was missed, so an event that named any stack being deleted emptied a live platform's buckets (ADR #142 §5; `test_an_event_that_names_another_stack_being_deleted_empties_nothing`).
 
 ---
 
