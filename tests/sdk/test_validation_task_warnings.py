@@ -14,7 +14,7 @@ from typing import Any, Callable, List
 
 import pytest
 
-from polyris import DAG, Asset, task
+from polyris import DAG, Asset, task, validation
 from polyris.deploy import deploy_pipeline
 from polyris.local import run
 from polyris.steps import GlueTask
@@ -67,13 +67,21 @@ def _through_a_step(produce, consume):
     produce >> GlueTask("between", job_name="my-glue-job") >> consume
 
 
+def _after_a_task_that_waits(produce, consume):
+    @task.sfn(arn=ARN, wait_for=[orders])
+    def gate(): ...
+
+    gate >> consume
+
+
 @pytest.mark.parametrize("connect", [
     lambda produce, consume: produce >> consume,
     lambda produce, consume: consume(produce()),
     _through_a_task,
     _through_a_step,
+    _after_a_task_that_waits,
     lambda produce, consume: consume >> produce,  # it reads what the last run left, before this run's write
-], ids=["after", "called with it", "after, through a task", "after, through a step", "before"])
+], ids=["after", "called with it", "after, through a task", "after, through a step", "after a task that waits", "before"])
 def test_a_reader_ordered_against_the_writer_is_no_warning(connect):
     assert _warnings(_reader_and_writer(connect)) == []
 
@@ -108,22 +116,36 @@ def test_an_asset_written_under_its_plain_name_is_the_same_asset():
     assert len(_warnings(dag)) == 1
 
 
-def test_each_writer_that_nothing_orders_is_named():
+def _load(task_id: str, **assets: Any) -> Any:
+    return task.sfn(arn=ARN, task_id=task_id, **assets)(lambda: None)
+
+
+@pytest.mark.parametrize("count, writers", [
+    (1, "written by 'load_0', but"),
+    (3, "written by 'load_0', 'load_1', 'load_2', but"),
+    (50, "written by 'load_0', 'load_1', 'load_2' and 47 more, but"),
+])
+def test_one_warning_names_the_writers_that_nothing_orders(count, writers):
+    """Never one for each: 50 tasks that load the parts of one asset made 50 warnings."""
     with DAG("orders-etl", schedule="@daily") as dag:
-        @task.sfn(arn=ARN, outlets=[orders])
-        def produce_eu(): ...
-
-        @task.sfn(arn=ARN, outlets=[orders])
-        def produce_us(): ...
-
-        @task.sfn(arn=ARN, inlets=[orders])
-        def consume(): ...
-
-        produce_eu >> consume
-        produce_us()
+        ordered = _load("load_first", outlets=[orders])
+        for n in range(count):
+            _load(f"load_{n}", outlets=[orders])
+        ordered >> _load("report", inlets=[orders, orders])
 
     [warning] = _warnings(dag)
-    assert "produce_us >> consume" in warning and "produce_eu" not in warning
+    assert writers in warning and warning.endswith("e.g. load_0 >> report")
+
+
+def test_many_readers_before_many_writers_walk_up_from_each_task_once(mocker):
+    """A walk for each pair took 4.5 s at 900 tasks, and minutes at 2,000."""
+    walks = mocker.spy(validation, "_upstreams")
+    with DAG("orders-etl", schedule="@daily") as dag:
+        readers = [_load(f"read_{n}", inlets=[orders]) for n in range(30)]
+        writers = [_load(f"write_{n}", outlets=[orders]) for n in range(30)]
+        readers >> _load("gate") >> writers
+    assert _warnings(dag) == []
+    assert walks.call_count == 60
 
 
 def test_the_walk_up_a_long_chain_does_not_recurse():
@@ -176,9 +198,21 @@ def _with_rows(function):
 def _supplied(rows): ...
 
 
+class _Unreadable:
+    """From Python 3.14 reading a signature evaluates its annotations: ``df: pd.DataFrame`` raises when pandas is
+    imported for the type checker alone."""
+    @property
+    def __signature__(self):
+        raise NameError("name 'pd' is not defined")
+
+    def __call__(self): ...
+
+
 @pytest.mark.parametrize("function", [
     lambda: None, lambda rows=(): None, lambda *args, **kwargs: None, _supplied, functools.partial(_two, [], 10), dict,
-], ids=["none", "default", "variadic", "a decorator supplies it", "partial", "a builtin with no signature to read"])
+    _Unreadable(),
+], ids=["none", "default", "variadic", "a decorator supplies it", "partial", "a builtin with no signature",
+        "a signature that raises"])
 def test_a_function_that_runs_without_arguments_is_no_warning(function):
     dag = _one_task(function)
     assert _warnings(dag) == []

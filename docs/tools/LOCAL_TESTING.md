@@ -32,7 +32,7 @@ polyris-local --dry-run --asl   # also print generated Step Functions JSON
 ### Validate
 
 Checks for placeholder ARNs, tasks that depend on each other in a circle, trigger rule errors, and ASL structural validity.
-Exits 0 if valid, 1 if not.
+Exits 0 if valid, 1 if not. It also prints the warnings that `polyris-validate` gives for a pipeline; they don't change the exit code.
 
 ```bash
 polyris-local --validate

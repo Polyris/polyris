@@ -16,6 +16,7 @@ Usage:
         sys.exit(1)
 """
 
+import functools
 import inspect
 import io
 import sys
@@ -611,11 +612,11 @@ def _upstreams(node: Any) -> Set[Any]:
 
 
 def _unordered_reader_warnings(dag) -> List[str]:
-    """A warning for each task that reads an asset (``inlets``) which another task of ``dag`` writes, when nothing
-    orders the two: ``inlets`` orders nothing, so the reader may run before the asset is written.
+    """A warning for each asset that a task reads (``inlets``) and other tasks of ``dag`` write, when nothing orders
+    them: ``inlets`` orders nothing, so the reader may run before the asset is written.
 
-    A reader that waits for the asset (``wait_for``) is ordered by it. One that runs before the writer is ordered
-    too: it reads what was there before.
+    A wait for the asset (``wait_for``) orders them, the reader's own or that of a task before it. A reader that
+    runs before the writer is ordered too: it reads what was there before.
     """
     from polyris.assets import _flatten_asset_names
 
@@ -624,17 +625,24 @@ def _unordered_reader_warnings(dag) -> List[str]:
         for asset in t.outlets:  # one may be a plain name
             writers.setdefault(getattr(asset, 'name', None) or str(asset), []).append(t)
 
+    before = functools.cache(_upstreams)  # many readers may run before the same writers
     warnings: List[str] = []
     for reader in dag.tasks:
-        waits_for = {name for asset in reader.wait_for for name in _flatten_asset_names(asset)}
-        read = [asset.name for asset in reader.inlets if asset.name in writers and asset.name not in waits_for]
-        upstreams = _upstreams(reader) if read else set()
-        warnings.extend(
-            f"Task '{reader.task_id}' reads asset '{name}', which task '{writer.task_id}' writes, but nothing orders "
-            f"the two (inlets does not), so it may run before the asset is written. Connect them, e.g. "
-            f"{writer.task_id} >> {reader.task_id}"
-            for name in read for writer in writers[name]
-            if writer is not reader and writer not in upstreams and reader not in _upstreams(writer))
+        read = dict.fromkeys(asset.name for asset in reader.inlets if asset.name in writers)
+        if not read:
+            continue
+        upstreams = _upstreams(reader)
+        waits_for = {name for node in (reader, *upstreams) for asset in getattr(node, 'wait_for', ())
+                     for name in _flatten_asset_names(asset)}
+        for name in read:
+            unordered = [writer.task_id for writer in writers[name]
+                         if writer is not reader and writer not in upstreams and reader not in before(writer)]
+            if unordered and name not in waits_for:
+                more = f" and {len(unordered) - 3} more" if len(unordered) > 3 else ""
+                warnings.append(
+                    f"Task '{reader.task_id}' reads asset '{name}', written by {', '.join(map(repr, unordered[:3]))}"
+                    f"{more}, but nothing orders the tasks (inlets does not), so it may run before the asset is "
+                    f"written. Connect them, e.g. {unordered[0]} >> {reader.task_id}")
     return warnings
 
 
@@ -643,7 +651,9 @@ def _required_parameters(function: Any) -> List[str]:
     try:
         # Not the function that a decorator wraps: the decorator's own is the one called, and it may supply them.
         parameters = inspect.signature(function, follow_wrapped=False).parameters.values()
-    except (TypeError, ValueError):  # a task without a function, or a builtin that has no signature to read
+    except Exception:
+        # No function, or no signature to read. From Python 3.14 reading one evaluates the annotations, and those may
+        # raise anything: a check that only warns must not refuse the pipeline for it.
         return []
     return [p.name for p in parameters if p.default is p.empty and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)]
 
@@ -657,9 +667,9 @@ def _function_parameter_warnings(dag) -> List[str]:
         if required:
             warnings.append(
                 f"Task '{t.task_id}': nothing passes {', '.join(map(repr, required))} to its function. A call such as "
-                f"load(extract()) only sets the order of the tasks: in AWS the function never runs, and the code the "
-                f"task runs there gets an upstream's output through xcom. Write the function without required "
-                f"parameters: polyris-local --mock calls it with no arguments, and fails")
+                f"load(extract()) only sets the order of the tasks; data goes between them through xcom. Give the "
+                f"function no required parameter: in AWS it never runs, and polyris-local --mock calls it with no "
+                f"arguments and fails")
     return warnings
 
 

@@ -264,6 +264,12 @@ when `verbose=True` prints its findings on every way out: `polyris-validate -v` 
 code 1 without a word when the file did not load or a check raised
 (`test_every_mode_says_once_why_a_file_is_not_valid`).
 
+A check that only warns never makes a pipeline invalid. `validate_asl_from_dag` turns any
+exception into an error, so a check that reads the user's own code catches whatever that
+code raises. From Python 3.14 `inspect.signature` evaluates annotations: a name imported
+under `TYPE_CHECKING` raised `NameError` there, and a valid pipeline could not be deployed
+(`test_a_function_that_runs_without_arguments_is_no_warning`).
+
 Whatever walks the graph takes the rows of a run (`generators.rows_of`, `rows_in_order`):
 the tasks, and the Glue, Lambda, Athena and ECS steps (`steps.WRAPPER_STEP_TYPES`), which
 have dependencies as tasks do. The first version of this check sorted the tasks alone, and
