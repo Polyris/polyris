@@ -81,7 +81,7 @@ GET /api/pipelines?stats=true
 GET /api/pipeline-status?name={pipeline_name}&date={YYYY-MM-DD}&pipeline_execution={pipeline_execution}
 ```
 
-One run's tasks: the run named by `pipeline_execution`, or else the latest run of `date` (today by default). `selected_execution` names the run, `null` when the date has none. `run` holds `paused` (a pause holds the run) and `stopping` (a Stop of it is in progress). Each task names its latest work execution in `run_task_arn`.
+One run's tasks: the run named by `pipeline_execution`, or else the latest run of `date` (today by default). `selected_execution` names the run, `null` when the date has none or no pipeline has that name. `run` holds `paused` (a pause holds the run) and `stopping` (a Stop of it is in progress). Each task names its latest work execution in `run_task_arn`.
 
 A task that waits (`waiting`, `waiting_paused`, `waiting_decision`) also says why:
 - `reasons`, and `reasons_at`, since when;

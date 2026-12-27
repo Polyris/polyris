@@ -1,4 +1,4 @@
-.PHONY: test test-sdk test-backend test-integration test-docs test-lambdas test-ui test-sfn-jsonata test-probes test-cov e2e-health e2e-smoke e2e-coordination e2e-coordination-clean check lint sync-loggers check-generate-enums check-generate-variables check-sfn-templates check-backfill-parity check-no-paid check-oss-purity typecheck check-versions smoke-pipelines help
+.PHONY: test test-sdk test-backend test-integration test-docs test-lambdas test-ui test-sfn-jsonata test-probes test-cov test-e2e-local e2e-health e2e-smoke e2e-coordination e2e-coordination-clean check lint sync-loggers check-generate-enums check-generate-variables check-sfn-templates check-backfill-parity check-no-paid check-oss-purity typecheck check-versions smoke-pipelines help
 
 # Default target
 help:
@@ -11,6 +11,7 @@ help:
 	@echo "  make test-lambdas      - Run Lambda inline tests only"
 	@echo "  make test-sfn-jsonata  - Run SFN JSONata expression tests"
 	@echo "  make test-ui           - Run UI tests only"
+	@echo "  make test-e2e-local    - E2E: the read-only tests against a local console (no AWS)"
 	@echo "  make e2e-health        - E2E: hit live API /health (needs POLYRIS_API_URL)"
 	@echo "  make e2e-smoke         - E2E: read-only + backfill smoke vs live AWS (needs POLYRIS_API_URL + POLYRIS_ID_TOKEN)"
 	@echo "  make e2e-coordination STACK=<platform stack> [PROFILE=…] [REGION=…] [ARGS=…]"
@@ -25,7 +26,7 @@ help:
 	@echo ""
 
 # Run all tests
-test: test-sdk test-backend test-integration test-docs test-lambdas test-sfn-jsonata test-ui
+test: test-sdk test-backend test-integration test-docs test-lambdas test-e2e-local test-sfn-jsonata test-ui
 
 # SDK tests (smoke + trigger rules + SFN flow + ASL snapshots)
 test-sdk:
@@ -91,6 +92,12 @@ test-lambdas:
 	@echo "  Running coordination tests (moto, tables from sam/template.yaml)..."
 	cd sam/lambdas/coordination && PYTHONPATH=.:$(CURDIR) $(HERMETIC_AWS) python3 -m pytest tests/ -v
 	cd sam/lambdas/bucket_cleanup && PYTHONPATH=.:$(CURDIR) $(HERMETIC_AWS) python3 -m pytest test_bucket_cleanup.py -v
+
+# The read-only e2e tests against this checkout's console, AWS faked by moto: they need no platform,
+# so CI runs them, and a route that changes cannot leave them behind.
+test-e2e-local:
+	@echo "🧪 Running the read-only e2e tests against a local console..."
+	python3 tests/e2e/run_local.py
 
 # SFN JSONata expression tests (requires Node.js)
 test-sfn-jsonata:

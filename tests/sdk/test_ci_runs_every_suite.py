@@ -83,5 +83,13 @@ def test_make_test_runs_every_test_dir(test_dir):
     assert set(_targets_running(test_dir)) & set(prerequisites), f"add the target that runs {test_dir} to `make test`"
 
 
+def test_the_read_only_e2e_tests_run_in_ci_and_in_make_test():
+    """They call a deployed platform, so nothing ran them between releases, and six went stale."""
+    ci = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    assert re.search(r"run: make test-e2e-local\s*$", ci, re.MULTILINE)
+    assert "test-e2e-local" in _make_target("test").split(":", 1)[1].split()
+    assert "tests/e2e/run_local.py" in _make_target("test-e2e-local")
+
+
 def test_the_test_dirs_are_found():
     assert {"tests/sdk", "tests/docs"} <= set(_test_dirs())
