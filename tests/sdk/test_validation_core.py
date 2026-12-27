@@ -569,18 +569,18 @@ class TestValidateAll:
 # ============================================================ #
 class TestValidateSingle:
     def test_missing_file_is_invalid(self, tmp_path):
-        valid, _ = _validate_single(str(tmp_path / "nope.py"), verbose=False)
+        valid, *_ = _validate_single(str(tmp_path / "nope.py"), verbose=False)
         assert valid is False
 
     def test_valid_dag_file_is_valid(self, tmp_path):
         f = _write(tmp_path, "solo/dag.py", SOLO_DAG)
-        valid, errors = _validate_single(str(f), verbose=False)
+        valid, errors, _ = _validate_single(str(f), verbose=False)
         assert valid is True
         assert errors == []
 
     def test_file_without_dag_is_invalid(self, tmp_path):
         f = _write(tmp_path, "nodag.py", "x = 1\ny = 2\n")
-        valid, _ = _validate_single(str(f), verbose=False)
+        valid, *_ = _validate_single(str(f), verbose=False)
         assert valid is False
 
 

@@ -256,6 +256,14 @@ all call it. A check that one command makes alone is missing from the others: on
 `polyris-local` sorted the graph, so a circle of tasks was "Valid" and deployable
 (`tests/sdk/test_validation_structure.py`).
 
+What a command finds shows in every mode: plain, `-v`, `--json` and `--all`. `_validate_dags`
+dropped the warnings, so plain `polyris-validate` said "Valid" about a pipeline that
+`polyris-deploy` warned about
+(`test_validate_shows_a_warning_without_v_and_the_file_stays_valid`). A function that prints
+when `verbose=True` prints its findings on every way out: `polyris-validate -v` ended in exit
+code 1 without a word when the file did not load or a check raised
+(`test_every_mode_says_once_why_a_file_is_not_valid`).
+
 Whatever walks the graph takes the rows of a run (`generators.rows_of`, `rows_in_order`):
 the tasks, and the Glue, Lambda, Athena and ECS steps (`steps.WRAPPER_STEP_TYPES`), which
 have dependencies as tasks do. The first version of this check sorted the tasks alone, and
