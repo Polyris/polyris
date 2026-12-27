@@ -85,6 +85,7 @@ An ADR (architecture decision record) records one decision that is hard to rever
 | [#109](adr-109-unified-task-decorator-kwargs.md) | Unified common parameters for `@task.<type>` decorators (`CommonTaskKwargs`) | by 2026-08-17 |
 | [#124](adr-124-polyris-build-lambda-stamp-xcom-helpers.md) | `polyris-build-lambda`: stamp XCom helpers into Lambda handler directories | by 2026-11-12 |
 | [#139](adr-139-one-loader-for-pipeline-files.md) | One loader runs a pipeline file for every command | by 2026-11-18 |
+| [#144](adr-144-dates-in-athena-queries.md) | An Athena query names dates of its run in double braces | 2026-12-27 |
 
 ## Deploy
 

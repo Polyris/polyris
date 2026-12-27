@@ -502,6 +502,9 @@ class TaskConfigKey(str, Enum):
     OVERRIDES = "overrides"
     # athena
     QUERY_STRING = "query_string"
+    # A query that names a date of the run, instead of QUERY_STRING: a run_task that does not fill
+    # dates finds no query and fails the task, and never runs the name as text (ADR #144).
+    QUERY_TEMPLATE = "query_template"
     DATABASE = "database"
     OUTPUT_LOCATION = "output_location"
     WORKGROUP = "workgroup"

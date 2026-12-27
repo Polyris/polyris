@@ -27,7 +27,7 @@ from .schema import column_to_dict
 from .coordination import retention, run_row, task_spec
 from .coordination import start_run as start_run_contract
 from .coordination.start_run import Arg, RunArg
-from . import limits
+from . import limits, query_dates
 
 
 # =============================================================================
@@ -890,7 +890,7 @@ def _build_task_config_and_arn(task: Task) -> Tuple[Dict[TaskConfigKey, Any], st
         }
     elif task.task_type == 'athena':
         task_config = {
-            TaskConfigKey.QUERY_STRING: task.query_string,
+            **_query_config(task),
             TaskConfigKey.DATABASE: task.database,
             TaskConfigKey.OUTPUT_LOCATION: task.output_location,
             TaskConfigKey.WORKGROUP: task.workgroup
@@ -924,6 +924,19 @@ def _build_task_config_and_arn(task: Task) -> Tuple[Dict[TaskConfigKey, Any], st
     return task_config, task_arn
 
 
+def query_date_rows(dag: DAG) -> List[str]:
+    """The Athena tasks and steps of ``dag`` whose query names a date of the run, by id."""
+    return [spec[TaskSpecKey.TASK_ID] for spec in build_task_specs(dag)
+            if TaskConfigKey.QUERY_TEMPLATE in (spec.get(TaskSpecKey.TASK_CONFIG) or {})]
+
+
+def _query_config(node: Union[Task, AthenaTask]) -> Dict[TaskConfigKey, Any]:
+    """The query of an Athena task or step, under ``query_template`` when it names a date of the run (ADR #144)."""
+    name = node.task_id if isinstance(node, Task) else node.step_id
+    text, has_dates = query_dates.canonical(f"{name}: query_string", node.query_string)
+    return {TaskConfigKey.QUERY_TEMPLATE if has_dates else TaskConfigKey.QUERY_STRING: text}
+
+
 def _build_step_config_and_arn(step: Step) -> Tuple[Dict[TaskConfigKey, Any], str]:
     """task_config and task_arn of a wrapper step (lambda/glue/ecs/athena), as for a Task.
 
@@ -954,7 +967,7 @@ def _build_step_config_and_arn(step: Step) -> Tuple[Dict[TaskConfigKey, Any], st
     elif step.step_type == 'athena':
         assert isinstance(step, AthenaTask)  # 1:1 step_type<->class; narrows for typing
         task_config = {
-            TaskConfigKey.QUERY_STRING: step.query_string,
+            **_query_config(step),
             TaskConfigKey.DATABASE: step.database,
             TaskConfigKey.OUTPUT_LOCATION: step.output_location,
             TaskConfigKey.WORKGROUP: step.workgroup

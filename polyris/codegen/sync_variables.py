@@ -1,14 +1,17 @@
-"""sync_variables — generate the run_task ``$dateVars`` block from the registry.
+"""sync_variables — generate run_task's date variables from the registry.
 
 Canonical source: ``polyris/variables.py`` (``VARIABLES``). This reads it via a
-normal import (NOT regex) and regenerates the ``Output`` expression of the
-``Prepare_Task_Input`` state in::
+normal import (NOT regex) and regenerates two places of::
 
     sam/sfn_templates/helpers/run_task/sfn.tpl.json
 
-The replacement is **surgical** — only that one JSON string value is rewritten; the
+* the ``Output`` expression of ``Prepare_Task_Input``: every variable, merged with the run's own;
+* the ``$days := {...}`` object in the ``Arguments`` of ``Run_Task_Athena``: the ``DAY_FORMS`` alone,
+  never merged with the run's variables, since their text goes into a query (ADR #144).
+
+The replacement is **surgical** — only those two spans are rewritten; the
 rest of the template's formatting is untouched (unlike the enum codegen, this target
-is a hand-maintained file with a single generated field).
+is a hand-maintained file).
 
 Usage::
 
@@ -20,7 +23,7 @@ import re
 import sys
 from pathlib import Path
 
-from polyris.variables import VARIABLES
+from polyris.variables import DAY_FORMS, VARIABLES
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE_PATH = REPO_ROOT / "sam" / "sfn_templates" / "helpers" / "run_task" / "sfn.tpl.json"
@@ -30,6 +33,9 @@ TEMPLATE_PATH = REPO_ROOT / "sam" / "sfn_templates" / "helpers" / "run_task" / "
 # expression is the single JSON string value containing ``$dateVars``; the JSONata
 # inside uses only single quotes, so a double-quoted ``"[^"]*"`` span bounds it safely.
 _OUTPUT_RE = re.compile(r'"(\{%[^"]*\$dateVars[^"]*%\})"')
+
+# No day form holds a brace, so the object ends at the first one.
+_DAYS_RE = re.compile(r"(\$days := \{[^{}]*\})")
 
 # Fixed JSONata scaffolding around the generated object. ``$cd`` is the run's date, a
 # partition key of any granularity; ``$pd`` the first day of that partition, which the
@@ -51,34 +57,40 @@ def render_output() -> str:
     return _PREFIX + fields + _SUFFIX
 
 
-def _find_current(text: str) -> "re.Match[str]":
-    matches = _OUTPUT_RE.findall(text)
+def render_days() -> str:
+    """Build the ``$days`` object of ``Run_Task_Athena`` from the registry."""
+    return "$days := { " + ", ".join(f"'{name}': {VARIABLES[name]['expr']}" for name in DAY_FORMS) + " }"
+
+
+def _replace(text: str, pattern: "re.Pattern[str]", new: str, what: str) -> str:
+    matches = list(pattern.finditer(text))
     if len(matches) != 1:
         raise RuntimeError(
-            f"expected exactly one $dateVars Output in {TEMPLATE_PATH.name}, "
+            f"expected exactly one {what} in {TEMPLATE_PATH.name}, "
             f"found {len(matches)} — aborting."
         )
-    match = _OUTPUT_RE.search(text)
-    assert match is not None  # findall above guarantees exactly one match
-    return match
+    start, end = matches[0].span(1)
+    return text[:start] + new + text[end:]
 
 
-def _current_output() -> str:
-    return _find_current(TEMPLATE_PATH.read_text()).group(1)
+def _render(text: str) -> str:
+    """The template's text with both generated places as the registry gives them."""
+    text = _replace(text, _OUTPUT_RE, render_output(), "$dateVars Output")
+    return _replace(text, _DAYS_RE, render_days(), "$days object")
 
 
 def is_in_sync() -> bool:
-    return _current_output() == render_output()
+    text = TEMPLATE_PATH.read_text()
+    return _render(text) == text
 
 
 def write() -> bool:
-    """Rewrite the generated Output in place. Returns True if the file changed."""
+    """Rewrite the generated places. Returns True if the file changed."""
     text = TEMPLATE_PATH.read_text()
-    match = _find_current(text)
-    new = render_output()
-    if match.group(1) == new:
+    new = _render(text)
+    if new == text:
         return False
-    TEMPLATE_PATH.write_text(text[:match.start()] + '"' + new + '"' + text[match.end():])
+    TEMPLATE_PATH.write_text(new)
     return True
 
 
@@ -91,7 +103,7 @@ def main() -> int:
     rel = TEMPLATE_PATH.relative_to(REPO_ROOT)
     if args.check:
         if is_in_sync():
-            print("✅ run_task $dateVars in sync with polyris/variables.py")
+            print("✅ run_task's date variables in sync with polyris/variables.py")
             return 0
         sys.stderr.write(
             f"❌ {rel} is out of sync with polyris/variables.py\n"

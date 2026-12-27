@@ -48,6 +48,7 @@ from .generators import (
     build_spec_version,
     generate_step_function_json,
     generate_dag_hash,
+    query_date_rows,
 )
 from . import limits
 from .assets import _flatten_asset_names
@@ -82,12 +83,15 @@ from .platform import (
     OUTPUT_TOKENS_TABLE,
     PARAM_NAMESPACE,
     PARAM_STAGE,
+    QUERY_DATES_FROM,
     AmbiguousPlatformStack,
     default_task_role_name,
+    fills_query_dates,
     is_platform_stack,
     parameters_of,
     schedule_role_export,
     select_platform_stack,
+    version_from_description,
 )
 from . import __version__
 from .config import ConfigError, use_stage
@@ -396,8 +400,10 @@ SAM_STACK_OUTPUT_KEYS = (
 )
 
 
-def _read_sam_stack(session: "boto3.Session", stack_name: str) -> Tuple[dict, dict]:
-    """Return ({OutputKey: OutputValue}, {ParameterKey: ParameterValue}) for the platform stack.
+def _read_sam_stack(session: "boto3.Session", stack_name: str) -> Tuple[dict, dict, Optional[str]]:
+    """Return ({OutputKey: OutputValue}, {ParameterKey: ParameterValue}, version) for the platform stack.
+
+    The version is None for a stack ``polyris-up`` did not install.
 
     Raises ClientError with a wrapped, actionable message when the stack does
     not exist — the user's likely mistake is that the platform was never installed
@@ -416,7 +422,7 @@ def _read_sam_stack(session: "boto3.Session", stack_name: str) -> Tuple[dict, di
         raise
     outputs = {o["OutputKey"]: o["OutputValue"] for o in stack.get("Outputs") or []}
     params = {p["ParameterKey"]: p["ParameterValue"] for p in stack.get("Parameters") or []}
-    return outputs, params
+    return outputs, params, version_from_description(stack.get("Description"))
 
 
 def _warn_conflicts(*, cli: dict, config: dict) -> None:
@@ -851,7 +857,7 @@ def deploy_pipeline(
     # are cosmetic (they name SAM's own resources); pipeline naming lives
     # in config.py.
     print(f"\nReading platform stack outputs from {_c(sam_stack_name, CYAN)}...")
-    outputs, platform_params = _read_sam_stack(session, sam_stack_name)
+    outputs, platform_params, platform_version = _read_sam_stack(session, sam_stack_name)
 
     start_run_arn = outputs.get(OUTPUT_START_RUN)
     role_arn = outputs.get(OUTPUT_ORCHESTRATION_ROLE)
@@ -891,6 +897,14 @@ def deploy_pipeline(
             print(f"[dry-run] Would delete stack: {_c(stack_name, CYAN)}, stop its running runs, "
                   f"and remove {_c(dag.dag_id, CYAN)} from the console")
         return
+
+    # An older platform does not fill a query's dates (ADR #144): refuse before any write.
+    dated = query_date_rows(dag)
+    if dated and not fills_query_dates(platform_version):
+        print(f"\n❌ The Athena query of {', '.join(dated)} names a date of the run, which needs platform "
+              f"{'.'.join(map(str, QUERY_DATES_FROM))} or newer. '{sam_stack_name}' is {platform_version}. "
+              f"Ask whoever installs the platform to run {_c('polyris-up', CYAN)}.")
+        sys.exit(1)
 
     # A task's role= of the platform's account outside /polyris-tasks/ (ADR #142 §6): the account is known now,
     # and so is the platform's own default task role.
