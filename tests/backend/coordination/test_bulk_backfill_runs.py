@@ -33,22 +33,27 @@ def ddb():
         yield client
 
 
-def _backfill(ddb, tiers, *, status="pending"):
-    """Run a backfill of ``tiers`` (lists of partition keys); a run of a key that ends in ``!`` fails.
+def _backfill(ddb, tiers):
+    """Run a backfill of ``tiers`` (lists of partition keys); a run of a key that ends in ``!`` fails, and
+    one of a key that ends in ``~`` cancels the backfill, as a user does while it runs.
 
     The interpreter starts every item of a Map at once, whatever its MaxConcurrency, so a tier here does
     not wait for the one before it."""
     runtime = Runtime(ddb, now=lambda: NOW)
     child = runtime.add_machine("orders", {"QueryLanguage": "JSONata", "StartAt": "Ends", "States": {
         "Ends": {"Type": "Choice", "Default": "Succeeds", "Choices": [
-            {"Condition": "{% $contains($states.input.partition_key, '!') %}", "Next": "Fails"}]},
+            {"Condition": "{% $contains($states.input.partition_key, '!') %}", "Next": "Fails"},
+            {"Condition": "{% $contains($states.input.partition_key, '~') %}", "Next": "Cancels"}]},
+        "Cancels": {"Type": "Task", "Resource": "arn:aws:states:::dynamodb:updateItem", "End": True, "Arguments": {
+            "TableName": TOKENS, "Key": {"execution_name": {"S": "bf-1"}}, "UpdateExpression": "SET #s = :c",
+            "ExpressionAttributeNames": {"#s": "status"}, "ExpressionAttributeValues": {":c": {"S": "canceled"}}}},
         "Succeeds": {"Type": "Succeed"},
         "Fails": {"Type": "Fail", "Error": "Orders", "Cause": "no orders"}}})
     text = re.sub(r"\$\{(\w+)\}", lambda m: {"tokens_table": TOKENS, "pipeline_registry_table": REGISTRY}[m.group(1)],
                   TEMPLATE.read_text())
     machine = runtime.add_machine("bulk-backfill", json.loads(text))
     ddb.put_item(TableName=TOKENS, Item={
-        "execution_name": {"S": "bf-1"}, "status": {"S": status}, "completed_partitions": {"N": "0"},
+        "execution_name": {"S": "bf-1"}, "status": {"S": "pending"}, "completed_partitions": {"N": "0"},
         "failed_partitions": {"N": "0"}, "total_partitions": {"N": str(sum(map(len, tiers)))}})
     arn = runtime.start_execution(stateMachineArn=machine.arn, input=json.dumps({
         "backfill_id": "bf-1", "target_pipeline": "orders", "target_pipeline_sfn_arn": child.arn, "options": {},
@@ -65,7 +70,8 @@ def _backfill(ddb, tiers, *, status="pending"):
     ([["2026-11-01"], ["2026-11-02"]], "completed"),
     ([["2026-11-01", "2026-11-02!"]], "partial"),
     ([["2026-11-01!"]], "failed"),
-], ids=["one tier", "two tiers", "one run failed", "every run failed"])
+    ([["2026-11-01", "2026-11-02~"]], "canceled"),
+], ids=["one tier", "two tiers", "one run failed", "every run failed", "cancelled while it ran"])
 def test_a_backfill_records_how_it_ended(ddb, tiers, final):
     execution, record = _backfill(ddb, tiers)
     assert (execution.status, execution.cause) == ("SUCCEEDED", None)

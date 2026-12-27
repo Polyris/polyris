@@ -21,7 +21,7 @@ _AIRFLOW_DATE = "ds"
 
 # What an f-string or str.format() makes of "{{ date_iso }}". "${year}" is Athena's own
 # partition projection syntax (storage.location.template), so a "$" before it is no mistake.
-_HALVED = re.compile(r"(?<![{$])\{\s*(" + "|".join([*VARIABLES, _AIRFLOW_DATE]) + r")\s*\}(?!\})")
+_HALVED = re.compile(r"(?<![{$])\{\s*(" + "|".join([*VARIABLES, _AIRFLOW_DATE]) + r")\s*\}")
 
 #: Variables that hold the run's partition key, which is a date only in a daily run.
 _KEYS = ("current_date", "partition_key", "PARTITION_ARG")

@@ -394,8 +394,8 @@ polyris replaces `{{ date_iso }}` with the run's date when the query starts: `20
 
 - **Names.** `date_iso`, `date_compact`, `date_slash`, `date_underscore`, `year`, `month`, `day`, `day_of_week`, `previous_date`, `next_date` and the `minus_..._days` forms, with the values of [Date variables](#date-variables). `polyris-validate` refuses any other name.
 - **`date_iso`, not `current_date`.** In a run you start for a week, `current_date` is `2025-W30`, which matches no date in a table. `date_iso` is the Monday of that week.
-- **Quotes are yours.** polyris puts in the bare value, so write `dt = '{{ date_iso }}'`. Without the quotes, `dt = 2025-07-25` is a subtraction, and Athena fails the query with `TYPE_MISMATCH` when the column is text.
-- **In an f-string, double the braces.** Python turns two into one, so write four: `f"SELECT * FROM {table} WHERE dt = '{{{{ date_iso }}}}'"`.
+- **Quotes are yours.** polyris puts in the bare value, so write `dt = '{{ date_iso }}'`. Without the quotes, `dt = 2025-07-25` is a subtraction, and Athena fails the query with `TYPE_MISMATCH` when the column is text; a column of numbers is compared with 1993, without an error.
+- **In an f-string, double the braces.** Python turns two into one, so write four: `f"SELECT * FROM {table} WHERE dt = '{{{{ date_iso }}}}'"`. `polyris-validate` refuses a name in single braces, such as `{ date_iso }`. If your SQL needs that very text, split it: `'{' || 'day}'`.
 
 The names need platform 1.5 or newer; `polyris-deploy` refuses such a query on an older one.
 

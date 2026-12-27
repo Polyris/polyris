@@ -36,6 +36,7 @@ def _step(query):
     return dag
 
 
+COLUMN = "dt"  # an f-string needs a value of its own
 both = pytest.mark.parametrize("build", [_task, _step], ids=["task", "step"])
 
 
@@ -100,6 +101,13 @@ def test_a_date_an_f_string_halved_is_refused(build, name):
     with pytest.raises(ValueError, match="single braces") as refused:
         build(halved)
     assert "{{{{ " + name + " }}}}" in str(refused.value)
+
+
+@both
+@pytest.mark.parametrize("query", [f"{COLUMN} = '{{ date_iso }}}}'", f"{COLUMN} = '{{{{ date_iso }}'"], ids=["closed twice", "opened twice"])
+def test_a_date_whose_braces_were_miscounted_in_an_f_string_is_refused(build, query):
+    with pytest.raises(ValueError, match="query_string"):
+        build(query)
 
 
 def test_a_date_in_an_f_string_with_four_braces_is_a_date():
