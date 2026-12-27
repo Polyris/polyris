@@ -899,7 +899,7 @@ class TaskDecorator:
 
         Example:
             @task.athena_query(
-                query_string="INSERT INTO daily_sales SELECT * FROM sales WHERE dt = '{{ date_iso }}'",
+                query_string="SELECT count(*) FROM sales WHERE dt = '{{ date_iso }}'",
                 database="analytics",
                 output_location="s3://my-bucket/athena-results/"
             )

@@ -156,7 +156,7 @@ Seven decorators, one for each kind of AWS work. All of them accept the shared [
 | [`@task.glue_job`](#taskglue_job-aws-glue) | Spark over a lot of data | The job argument `--POLYRIS_RUN_DATE` | What the job sends with `xcom.push` |
 | [`@task.ecs_task`](#taskecs_task-amazon-ecs-fargate-or-ec2) | Your own container, in any language, for as long as it needs | The variable `POLYRIS_RUN_DATE` | What the container sends with `xcom.push` |
 | [`@task.batch_job`](#taskbatch_job-aws-batch) | Containers that queue for compute, such as many heavy jobs | The variable `POLYRIS_RUN_DATE` | What the container sends with `xcom.push` |
-| [`@task.athena_query`](#taskathena_query-amazon-athena) | SQL over data in S3 | Nowhere: the query runs as you wrote it | The query's id, not its rows |
+| [`@task.athena_query`](#taskathena_query-amazon-athena) | SQL over data in S3 | `{{ date_iso }}` in the query | The query's id, not its rows |
 | [`@task.emr_step`](#taskemr_step-amazon-emr) | A Spark step on an EMR cluster you keep running | Nowhere: the step runs as you wrote it | The step's id |
 | [`@task.sfn`](#tasksfn-aws-step-functions) | Work that is already a state machine, or several AWS calls that belong together | The input: `$states.input.current_date` | The state machine's output |
 
@@ -381,12 +381,11 @@ Runs a SQL query against an existing Athena database.
 
 ```python
 @task.athena_query(
-    query_string="ALTER TABLE silver.orders ADD IF NOT EXISTS PARTITION (dt = '{{ date_iso }}')",
+    query_string="SELECT count(*) FROM orders WHERE dt = '{{ date_iso }}'",
     database="silver",
-    workgroup="primary",
     output_location="s3://lake/athena-results/",
 )
-def add_partition():
+def count_orders():
     pass
 ```
 
@@ -399,17 +398,46 @@ polyris replaces `{{ date_iso }}` with the run's date when the query starts: `20
 
 The names need platform 1.4.2 or newer; `polyris-deploy` refuses such a query on an older one.
 
-A query can't read another task's output. For one that depends on it, run the query from a Lambda function or a state machine.
+A query can't read another task's output. When it needs one, start it from a Lambda function in place of this task. Here the task `load_orders` returned `{"batch": "eu-17"}`:
+
+```python
+import time
+
+import boto3
+
+athena = boto3.client("athena")
+
+def lambda_handler(event, context):
+    date = event["current_date"]
+    batch = event["upstream"]["load_orders"]["output"]["batch"]
+    query_id = athena.start_query_execution(
+        QueryString="SELECT count(*) FROM orders WHERE dt = ? AND batch = ?",
+        # Athena takes a text value in quotes of its own
+        ExecutionParameters=[f"'{date}'", f"'{batch}'"],
+        QueryExecutionContext={"Database": "silver"},
+        ResultConfiguration={"OutputLocation": "s3://lake/athena-results/"},
+    )["QueryExecutionId"]
+    while True:
+        query = athena.get_query_execution(QueryExecutionId=query_id)
+        status = query["QueryExecution"]["Status"]
+        if status["State"] == "SUCCEEDED":
+            return {"query_id": query_id}
+        if status["State"] in ("FAILED", "CANCELLED"):
+            raise RuntimeError(status.get("StateChangeReason", status["State"]))
+        time.sleep(2)
+```
+
+The function waits for the query, so the task fails when the query fails. Its own role needs the rights to run the query and to read its data. For a query longer than Lambda's 15 minutes, use a state machine ([`@task.sfn`](#tasksfn-aws-step-functions)).
 
 A query that appends, such as `INSERT INTO`, writes its rows again each time it runs: on a retry, on a **Restart Task**, and in the next run. Set `retries=0` on such a task, whatever `default_args` says, and check the table before you restart it.
 
-Dependants get the query's id, not its rows. Read the table the query wrote, or put a Lambda function after it that fetches the result ([EMR and Athena](DATA_PASSING.md#emr-and-athena--no-xcom)). Tables encrypted with your own KMS key, or governed by Lake Formation, need a [role of the task's own](../how-to/give-a-task-a-role-of-its-own.md).
+Dependants get the query's id, not its rows. Read the table the query wrote, or put a Lambda function after it that fetches the result ([its code](../../examples/17_all_task_types_xcom/lambda_handlers/resolve_athena.py)). Tables encrypted with your own KMS key, or governed by Lake Formation, need a [role of the task's own](../how-to/give-a-task-a-role-of-its-own.md).
 
 **Keep in mind:**
 
 - **Permissions.** The query runs with the platform's default task role, not with your own rights.
 - **Result location.** Set `output_location`, or use a workgroup that has one; otherwise Athena refuses the query.
-- **Your DAG's `variables` don't reach the query.** Put a fixed value into the text with a Python f-string. A variable named like a date, such as `date_iso`, changes nothing in a query.
+- **Your DAG's `variables` don't reach the query.** Put a fixed value into the text with an f-string: `f"... WHERE amount > {MIN_AMOUNT}"`. A variable named like a date, such as `date_iso`, changes nothing in a query.
 - **Weekly and monthly schedules.** A run its schedule starts has the day it fired on as its date. A run you start for a week or a month has the first day. The two differ when the schedule fires on another day than Monday or the 1st.
 - **Hours.** No name holds the hour, so the runs of one day send the same query.
 - **Logs.** The query, its error and its time are in the Athena console, under the workgroup's recent queries.

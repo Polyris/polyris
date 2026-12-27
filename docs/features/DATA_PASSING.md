@@ -169,7 +169,8 @@ Neither task type can read an upstream's output or call `xcom.push()`:
   `xcom.pull()` and `xcom.push()` raise in a step.
 - **Athena** — SQL can't execute Python. The query can name the run's dates, as in
   `dt = '{{ date_iso }}'` ([the names](DSL.md#taskathena_query-amazon-athena)), and
-  nothing else of the run.
+  nothing else of the run. For a query that needs an upstream's output, start it
+  from a Lambda function ([example](DSL.md#taskathena_query-amazon-athena)).
 
 Values known at deploy time go into the step's `Args`, or into `query_string`
 with a Python f-string.
