@@ -116,8 +116,9 @@
 
     "TierMap": {
       "Type": "Map",
-      "Comment": "Outer Map over dependency tiers (ADR #90). MaxConcurrency=1 runs tiers strictly in order — deepest cross-pipeline upstream first, target last. A one-tier plan (upstream=off) behaves exactly like the pre-Phase-3 single Map.",
+      "Comment": "Outer Map over dependency tiers (ADR #90). MaxConcurrency=1 runs tiers strictly in order — deepest cross-pipeline upstream first, target last. A one-tier plan (upstream=off) behaves exactly like the pre-Phase-3 single Map. Its Output is the backfill's input: without one, Finalize would get the tiers' results, which name no backfill.",
       "Items": "{% $states.input.tiers %}",
+      "Output": "{% $states.input %}",
       "MaxConcurrency": 1,
       "ItemSelector": {
         "tier": "{% $states.context.Map.Item.Value %}",
