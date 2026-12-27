@@ -241,19 +241,6 @@ class TestSkipOnStackUpdate:
         delete_objects.assert_not_called()
         assert send.call_args.args[2] == index.cfnresponse.SUCCESS
 
-    def test_empty_stack_id_defaults_to_skip(self, mocker, monkeypatch):
-        # A function that does not know its stack cannot tell whether it is
-        # being deleted — skip, don't wipe.
-        monkeypatch.setenv("STACK_ID", "")
-        get_paginator = mocker.patch.object(index.s3, "get_paginator")
-        delete_objects = mocker.patch.object(index.s3, "delete_objects")
-        mocker.patch.object(index.cfnresponse, "send")
-
-        index.handler(_delete_event(), mocker.MagicMock())
-
-        get_paginator.assert_not_called()
-        delete_objects.assert_not_called()
-
 
 class TestCreateAndUpdateAreNoOps:
     def test_create_touches_no_bucket_and_signals_success(self, mocker):
@@ -310,6 +297,15 @@ class TestTheEventChoosesNothing:
         self.own_status = "DELETE_IN_PROGRESS"
         index.handler(_delete_event(buckets, stack_id=OTHER_STACK), mocker.MagicMock())
         assert list(emptied) == ["ui-bucket", "results-bucket"]
+
+    @pytest.mark.parametrize("missing", ["STACK_ID", "BUCKETS"])
+    def test_a_function_without_a_variable_empties_nothing_and_takes_nothing_from_the_event(
+        self, emptied, mocker, monkeypatch, missing,
+    ):
+        self.own_status = "DELETE_IN_PROGRESS"
+        monkeypatch.delenv(missing)
+        index.handler(_delete_event(stack_id=OTHER_STACK), mocker.MagicMock())
+        assert not emptied
 
 
 def test_the_template_names_the_stacks_own_buckets_and_the_role_reaches_nothing_else():
