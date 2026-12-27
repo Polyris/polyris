@@ -593,7 +593,7 @@ UPGRADES_FROM = (1, 3)
 #: scheduled pipeline imports, holds the same line for an older polyris-up.
 NO_ROLLBACK_BELOW = (1, 4)
 #: The first release whose run_task fills the run's dates into an Athena query (ADR #144).
-QUERY_DATES_FROM = (1, 5)
+QUERY_DATES_FROM = (1, 4, 2)
 
 
 def upgrades(version: Optional[str], outputs: Iterable[str]) -> bool:
@@ -606,8 +606,8 @@ def upgrades(version: Optional[str], outputs: Iterable[str]) -> bool:
 def fills_query_dates(version: Optional[str]) -> bool:
     """Whether a platform fills the run's dates into an Athena query (``QUERY_DATES_FROM``). An unknown version
     passes: on an older platform the task then fails at its start, since its spec holds no ``query_string``."""
-    series = release_series(version)
-    return series is None or series >= QUERY_DATES_FROM
+    parsed = parse_version(version)
+    return parsed is None or parsed[0] >= QUERY_DATES_FROM
 
 
 def rolls_back_below_floor(deployed: Optional[str], installing: str) -> bool:

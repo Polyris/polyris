@@ -178,7 +178,7 @@ def test_a_date_this_platform_does_not_know_fails_the_task(monkeypatch):
 
 
 def test_a_run_task_that_fills_no_dates_finds_no_query_to_run():
-    """run_task before 1.5 reads query_string alone. Its state must fail, never run the name as text."""
+    """run_task before 1.4.2 reads query_string alone. Its state must fail, never run the name as text."""
     config = _config(_task("dt = '{{ date_iso }}'"))
     assert "query_string" not in config
 
@@ -231,13 +231,13 @@ def test_a_deploy_to_an_older_platform_is_refused_before_any_write(mocker, platf
         deploy_pipeline(_task("dt = '{{ date_iso }}'"), stage="dev", region="us-east-1", dry_run=dry_run)
     out = capsys.readouterr().out
     assert stopped.value.code == 1
-    assert "query of load" in out and "1.5 or newer" in out and "1.4.1" in out and "polyris-up" in out
+    assert "query of load" in out and "1.4.2 or newer" in out and "is 1.4.1" in out and "polyris-up" in out
     assert not write.called and not cfn.create_change_set.called
 
 
 @pytest.mark.parametrize("description, query", [
-    ("Polyris platform v1.5.0", "dt = '{{ date_iso }}'"),
-    ("Polyris platform v1.5.0rc1", "dt = '{{ date_iso }}'"),
+    ("Polyris platform v1.4.2", "dt = '{{ date_iso }}'"),
+    ("Polyris platform v1.4.2rc1", "dt = '{{ date_iso }}'"),
     (None, "dt = '{{ date_iso }}'"),             # deployed with sam deploy: no version to compare
     ("Polyris platform v1.4.1", "SELECT 1"),     # nothing to fill
 ])
@@ -255,7 +255,8 @@ def test_a_destroy_asks_for_no_version(mocker, platform_dynamodb):
     assert destroyed.called
 
 
-def test_the_release_that_fills_dates_is_a_series():
-    assert platform.QUERY_DATES_FROM == (1, 5)
-    assert not platform.fills_query_dates("1.4.9")
-    assert platform.fills_query_dates("2.0.0")
+@pytest.mark.parametrize("version, fills", [
+    ("1.3.9", False), ("1.4", False), ("1.4.1", False), ("1.4.2rc1", True), ("1.4.2", True), ("1.4.10", True),
+    ("1.5.0", True), ("2.0.0", True), ("0.0.0-dev", True), (None, True)])
+def test_the_releases_that_fill_dates(version, fills):
+    assert platform.fills_query_dates(version) is fills
