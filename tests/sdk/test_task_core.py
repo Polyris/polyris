@@ -350,35 +350,13 @@ class TestTaskIdentity:
 
 
 class TestVerbatimTemplateGuard:
-    """polyris forwards query_string/batch_parameters to AWS verbatim — no Jinja
-    or JSONata layer. Placeholders in those fields silently break at runtime
-    (Athena SQL parser error, or a Batch parameter that evaluates to the literal
-    string). Guard fails loud at DAG-definition time so the author sees it
+    """polyris forwards batch_parameters and glue_arguments to AWS verbatim — no
+    Jinja or JSONata layer. A placeholder in those fields silently reaches the job
+    as the literal string. An Athena query names dates only (test_query_dates.py). Guard fails loud at DAG-definition time so the author sees it
     during ``polyris-validate``, not after deploy + a live run.
 
     See polyris/CLAUDE.md 'Task-config string fields are passed verbatim'.
     """
-
-    # ─── @task.athena_query — Jinja + JSONata forms both rejected ────────
-    def test_athena_query_rejects_jinja_double_brace(self):
-        with pytest.raises(ValueError, match="does not template"):
-            with DAG("d", schedule=None):
-                @task.athena_query(
-                    query_string="SELECT * FROM t WHERE ds = '{{ ds }}'",
-                    database="db",
-                )
-                def q():
-                    pass
-
-    def test_athena_query_rejects_jsonata_percent_brace(self):
-        with pytest.raises(ValueError, match="does not template"):
-            with DAG("d", schedule=None):
-                @task.athena_query(
-                    query_string="SELECT * WHERE x > {% $states.input.x %}",
-                    database="db",
-                )
-                def q():
-                    pass
 
     def test_athena_query_accepts_static_sql(self):
         # A DAG-build-time f-string interpolation is the recommended pattern.
@@ -506,18 +484,6 @@ class TestVerbatimTemplateGuard:
                     step_id="g",
                     job_name="jn",
                     arguments={"--date": "{% $.current_date %}"},
-                )
-
-    # ─── Direct step AthenaTask — same guard, same message ──────────────
-    def test_direct_athena_step_rejects_template_syntax(self):
-        from polyris.steps import AthenaTask
-        with pytest.raises(ValueError, match="does not template"):
-            with DAG("d", schedule=None):
-                AthenaTask(
-                    step_id="q",
-                    query_string="SELECT * WHERE d = '{{ ds }}'",
-                    database="db",
-                    output_location="s3://b/",
                 )
 
     def test_direct_athena_step_accepts_static_sql(self):

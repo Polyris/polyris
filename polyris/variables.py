@@ -4,7 +4,8 @@ Each entry declares a template variable's **name**, its **JSONata expression**, 
 human description. This is the one place variables are defined; the
 SFN ``Prepare_Task_Input`` ``$dateVars`` block in
 ``sam/sfn_templates/helpers/run_task/sfn.tpl.json`` is **generated** from this
-registry by ``polyris.codegen.sync_variables`` (mirroring the enum codegen). There is
+registry by ``polyris.codegen.sync_variables`` (mirroring the enum codegen), and so is the
+``$days`` block of ``Run_Task_Athena``, which fills the dates of a query. There is
 no hand-maintained copy to keep in sync.
 
 To add a variable: add one entry below, then run ``make generate-variables``. CI's
@@ -23,7 +24,7 @@ are ``run_task_input.Key``):
 
 A day form reads ``$pd`` or ``$dt``, never ``$cd``: a weekly key is no date.
 """
-from typing import Dict, TypedDict
+from typing import Dict, Tuple, TypedDict
 
 _DATE_FMT = "'[Y0001]-[M01]-[D01]'"  # JSONata $fromMillis format for YYYY-MM-DD
 
@@ -79,4 +80,9 @@ VARIABLES: Dict[str, VariableSpec] = {
                               "description": "true in a run of a backfill, which carries its backfill_id"},
 }
 
-__all__ = ["VARIABLES", "VariableSpec"]
+#: The variables that are a calendar day, or a part of one, in a run of any granularity: the
+#: only ones an Athena query may name (ADR #144). ``current_date`` is a day in a daily run alone.
+DAY_FORMS: Tuple[str, ...] = tuple(
+    name for name, spec in VARIABLES.items() if "$pd" in spec["expr"] or "$dt" in spec["expr"])
+
+__all__ = ["DAY_FORMS", "VARIABLES", "VariableSpec"]

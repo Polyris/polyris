@@ -231,7 +231,7 @@ PROBES: Tuple[Probe, ...] = (
                         '"Next": "Success_Not_Recorded",\n          "Comment": "Any other error, whose write')),
           f"{ROWS}::test_a_success_whose_write_failed_with_an_error_nobody_named_is_recorded"),
     # The date variables read the run's key as a day again: an hourly key fails $toMillis.
-    Probe("R-G1", (Edit(RUN_TASK, "$dt := $toMillis($pd & 'T00:00:00Z')", "$dt := $toMillis($cd & 'T00:00:00Z')"),),
+    Probe("R-G1", (Edit(RUN_TASK, "$dt := $toMillis($pd & 'T00:00:00Z'); $dateVars", "$dt := $toMillis($cd & 'T00:00:00Z'); $dateVars"),),
           f"{ROWS}::test_a_run_of_an_hourly_weekly_or_monthly_partition_runs_its_tasks[hourly]"),
     # The success transaction writes the row whatever owns it: a superseded run_task records its late success.
     # The mutated condition keeps every name and value, or DynamoDB refuses it as invalid and nothing is written.

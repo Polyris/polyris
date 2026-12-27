@@ -389,50 +389,30 @@ exists at both levels (top attribute AND JSON key), the REMOVE only touches the
 attribute — document that explicitly in a comment so the next reader doesn't
 assume symmetry.
 
-## Task-config string fields are passed verbatim — no Jinja / JSONata templating
+## Task-config string fields are passed verbatim, but for the dates of an Athena query
 
-`query_string` (Athena), `batch_parameters` (Batch), and other string-valued
-task-config fields are forwarded to the AWS service call literally. There is
-no runtime templating layer — a `{{ variable }}` (Airflow-style Jinja) or
-`{% $states.input.variables.x %}` (JSONata) placeholder in the string reaches
-the service verbatim and either breaks the SQL parser (Athena:
-`InvalidRequestException — line 1:N: mismatched input '{'`) or is treated as
-a literal parameter value (Batch).
+`batch_parameters` (Batch), `glue_arguments` (Glue) and other string-valued
+task-config fields go to the AWS service call literally: a `{{ variable }}` or a
+`{% $states.input.variables.x %}` in them reaches the job as text.
+`_reject_template_syntax` refuses both when the pipeline loads.
 
-**Why:** the SDK docstring for `@task.athena_query` shows
-`query_string="SELECT * FROM sales WHERE date = '{{ ds }}'"` as an example —
-which is misleading. That syntax is Airflow's, and polyris doesn't inherit it.
-Hit live in 1.0.0 smoke-testing pipeline-17 (`summary_athena`) — the query
-`WHERE silver_count > {{ variables.silver_threshold }}` failed at position 85
-with `mismatched input '>'` because the `{` bytes went straight to Athena.
+`query_string` (Athena) takes one thing: `{{ name }}` of a date that is a day in every
+run, `variables.DAY_FORMS` (ADR #144). `query_dates.canonical` checks it, the spec
+stores it under `query_template`, and `Run_Task_Athena` fills it.
 
-**How to apply:** interpolate at DAG-definition time using plain Python
-f-strings or `.format()`, not template syntax. If the value must vary at
-runtime (per-run date, upstream xcom output), route it through
-`variables=` on the DAG — visible in the Console, still constant per-run.
-Or wrap the service call in a Lambda that does the substitution before
-invoking Athena/Batch. Never rely on `{{ }}` or `{% %}` inside
-`query_string` / `batch_parameters` / similar until the SDK grows a real
-templating layer.
+**Why:** a name that nothing replaces is silent. `WHERE dt = '{{ ds }}'` is valid
+SQL that matches no row, and so are what an f-string makes of a name (`'{ date_iso }'`)
+and a weekly key (`'2026-W47'`): the task succeeds and is wrong.
 
-```python
-# WRONG — sent to Athena verbatim, fails with InvalidRequestException
-@task.athena_query(
-    query_string="SELECT ... WHERE x > {{ variables.threshold }}",
-    ...
-)
-
-# RIGHT — interpolated at DAG-build time
-THRESHOLD = 100
-@task.athena_query(
-    query_string=f"SELECT ... WHERE x > {THRESHOLD}",
-    ...
-)
-```
-
-The SDK docstring for `@task.athena_query` should either be updated to reflect
-this or the SDK should grow a real Jinja layer that renders task-config strings
-at compile time. Both are follow-ups.
+**How to apply:**
+- A field that starts to take names calls `query_dates.canonical`, or moves it to where
+  both can. It never gets a parser of its own.
+- The text goes into the spec under a new key, so a platform that does not fill
+  names finds no value instead of sending the name.
+- Values come from polyris's own date variables, never from `$merged`: whoever
+  starts a run chooses its `variables`.
+- Any other value is put in when the DAG is built, with an f-string, or by a Lambda in
+  front of the task.
 
 ## Glue Python install: pythonshell = `--extra-py-files` (S3 wheel only), Spark = also wheel — `git+URL` doesn't work reliably
 

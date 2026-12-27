@@ -11,6 +11,7 @@ import re
 from typing import List, Optional, Dict, Any, TYPE_CHECKING, Union, Set
 from dataclasses import dataclass, field
 
+from . import query_dates
 from .context import get_current_dag
 from .wiring import Wired
 
@@ -545,14 +546,14 @@ class AthenaTask(Step):
     Example:
         query = AthenaTask(
             step_id="run_query",
-            query_string="SELECT * FROM sales WHERE region = 'EU'",
+            query_string="SELECT * FROM sales WHERE dt = '{{ date_iso }}'",
             database="my_database",
             output_location="s3://bucket/athena-results/"
         )
 
     Note:
-        ``query_string`` is passed to Athena verbatim — polyris does NOT
-        template it. See ``@task.athena_query`` for details.
+        ``{{ date_iso }}`` and the other dates of the run are filled in when the
+        query starts. See ``@task.athena_query`` for the names.
     """
     step_id: str = ""
     step_type: str = "athena"
@@ -571,8 +572,7 @@ class AthenaTask(Step):
             raise ValueError("AthenaTask(...) requires 'database'.")
         if not self.output_location:
             raise ValueError("AthenaTask(...) requires 'output_location'.")
-        from .task import _reject_template_syntax
-        _reject_template_syntax("AthenaTask(query_string=...)", self.query_string)
+        query_dates.canonical("AthenaTask(query_string=...)", self.query_string)
         if not self.step_id:
             self.step_id = "Athena_Query"
         dag = get_current_dag()

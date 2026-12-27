@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from types import MappingProxyType
 
+from . import query_dates
 from .constants import TriggerRuleLiteral, TaskTypeLiteral
 from .context import get_current_dag
 from .wiring import Wired, held_in
@@ -25,13 +26,13 @@ if TYPE_CHECKING:
 # ============================================
 # Task-config verbatim-string guard
 # ============================================
-# polyris forwards `query_string` (Athena) and `batch_parameters` values
-# (Batch) to the AWS service verbatim — no Jinja/JSONata templating layer.
+# polyris forwards `batch_parameters` (Batch) and `glue_arguments` (Glue)
+# values to the AWS service verbatim — no Jinja/JSONata templating layer.
 # A `{{ ... }}` or `{% ... %}` placeholder in these fields reaches the
-# service as literal characters and either breaks the SQL parser (Athena:
-# `InvalidRequestException — mismatched input '{'`) or becomes a useless
-# string parameter (Batch). Fail loudly at DAG-definition time so the
-# author sees it during `polyris-validate`, not after deploy.
+# service as literal characters and becomes a useless string parameter.
+# An Athena query can name the run's dates (query_dates.py).
+# Fail loudly at DAG-definition time so the author sees it during
+# `polyris-validate`, not after deploy.
 # See polyris/CLAUDE.md "Task-config string fields are passed verbatim".
 _TEMPLATE_MARKERS = ("{{", "{%")
 
@@ -49,8 +50,8 @@ def _reject_template_syntax(field_name: str, value: Any) -> None:
             raise ValueError(
                 f"{field_name} contains {marker!r} — polyris does not template "
                 f"this field. The value is passed to the AWS service verbatim, "
-                f"so {marker!r} reaches it as literal characters and breaks "
-                f"the SQL parser / becomes a useless string parameter. "
+                f"so {marker!r} reaches it as literal characters, a useless "
+                f"string parameter. "
                 f"Interpolate at DAG-definition time using a Python f-string, "
                 f"or route the runtime value through a Lambda-front task."
             )
@@ -889,7 +890,7 @@ class TaskDecorator:
         Athena database.
 
         Args:
-            query_string: SQL query (required)
+            query_string: SQL query (required). It can name the run's dates: see below.
             database: Athena database (required)
             output_location: S3 path for results (e.g. ``s3://my-bucket/athena-results/``).
                 Can be omitted when the workgroup has a default output location configured
@@ -898,20 +899,24 @@ class TaskDecorator:
 
         Example:
             @task.athena_query(
-                query_string="SELECT * FROM sales WHERE region = 'EU'",
+                query_string="SELECT count(*) FROM sales WHERE dt = '{{ date_iso }}'",
                 database="analytics",
                 output_location="s3://my-bucket/athena-results/"
             )
             def run_query(): pass
 
         Note:
-            ``query_string`` is passed to Athena verbatim — polyris does NOT
-            template it. Airflow-style ``{{ ds }}`` and JSONata ``{% ... %}``
-            placeholders reach the SQL parser as literal characters and break
-            the query. Interpolate at DAG-definition time (Python f-string /
-            format) if the value can be resolved before deploy; wrap the query
-            in a Lambda-front task if it must be resolved from upstream xcom
-            at runtime.
+            ``{{ date_iso }}`` becomes the run's date, ``2025-07-25``, so each
+            run queries its own date's partition. The other names a query can
+            hold: ``date_compact``, ``date_slash``, ``date_underscore``,
+            ``year``, ``month``, ``day``, ``day_of_week``, ``previous_date``,
+            ``next_date`` and the ``minus_*_days`` forms. polyris puts in the
+            bare value: write the quotes around it yourself. In an f-string,
+            double the braces: ``{{{{ date_iso }}}}``.
+
+            Nothing else is replaced. Put a value known at deploy into the text
+            with an f-string, and run the query from a Lambda if it depends on
+            another task's output.
         """
         if not query_string.strip():
             raise ValueError(
@@ -924,7 +929,7 @@ class TaskDecorator:
                 "pass the Athena database name, e.g. database='analytics'."
             )
         _validate_common_kwargs("athena_query", common)
-        _reject_template_syntax("@task.athena_query(query_string=...)", query_string)
+        query_dates.canonical("@task.athena_query(query_string=...)", query_string)
         return self._create_task(
             _func=_func,
             task_type="athena",

@@ -50,7 +50,7 @@ Code that calls `xcom` needs the polyris package ([how to add it](#installing-po
 | `sfn` | the child state machine's input: `upstream.<name>.output` | its output | its output |
 | `glue_job`, `ecs_task`, `batch_job` | `xcom.get(None, "name")` | `xcom.push(value)` | the AWS response: `{"JobRunId": ...}`, `{"Tasks": [{"TaskArn": ...}]}`, `{"JobId": ...}` |
 | `emr_step` | none: a step gets no run context ([EMR and Athena](#emr-and-athena--no-xcom)) | cannot push | the AWS response with the step's id |
-| `athena_query` | none: the query is SQL | cannot push | `{"QueryExecution": {"QueryExecutionId": ...}}` |
+| `athena_query` | none: the query is SQL, and can only name the run's dates | cannot push | `{"QueryExecution": {"QueryExecutionId": ...}}` |
 
 That's the whole mental model. The rest of this page is the specification.
 
@@ -162,17 +162,18 @@ place of the AWS API response.
 
 ### EMR and Athena — no xcom
 
-Neither task type gets the run's context, so neither can read an upstream's
-output or call `xcom.push()`:
+Neither task type can read an upstream's output or call `xcom.push()`:
 
 - **EMR** — polyris adds the step with the `Args` written at deploy, and a
   step gets no environment variables: no run date, pipeline or table. `xcom.get()`,
   `xcom.pull()` and `xcom.push()` raise in a step.
-- **Athena** — SQL can't execute Python, and the query runs as written at deploy.
+- **Athena** — SQL can't execute Python. The query can name the run's dates, as in
+  `dt = '{{ date_iso }}'` ([the names](DSL.md#taskathena_query-amazon-athena)), and
+  nothing else of the run. For a query that needs an upstream's output, start it
+  from a Lambda function ([example](DSL.md#taskathena_query-amazon-athena)).
 
 Values known at deploy time go into the step's `Args`, or into `query_string`
-with a Python f-string. polyris passes the query to Athena as it is, and the
-decorator refuses `{{ ... }}` and `{% ... %}` in it.
+with a Python f-string.
 
 To pass a value from an EMR or Athena task to downstream tasks, put a Lambda
 after it. The Lambda reads the step's or the query's id from the task's output,

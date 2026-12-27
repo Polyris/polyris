@@ -106,7 +106,7 @@ DAG(schedule="cron(0 9 ? * MON-FRI *)")   # 09:00 UTC on weekdays
 DAG(schedule="rate(6 hours)")
 ```
 
-A run that the schedule starts is dated by the UTC day the schedule fired it for, whatever the preset. The `@daily` run at 00:00 on 25 July is the run of a day that has just begun. To process the day before, read `previous_date` in a Lambda or state machine task ([Date variables](#date-variables)), take the run's date minus one day in any other task, or schedule a later `cron(...)`. A `rate(...)` schedule fires at intervals counted from when `polyris-deploy` created the schedule; to run at a fixed time, use `cron(...)` or a preset. A bare five-field cron such as `"0 9 * * MON-FRI"` is refused: write `cron(0 9 ? * MON-FRI *)`.
+A run that the schedule starts is dated by the UTC day the schedule fired it for, whatever the preset. The `@daily` run at 00:00 on 25 July is the run of a day that has just begun. To process the day before, read `previous_date` in a Lambda or state machine task or write `{{ previous_date }}` in an Athena query ([Date variables](#date-variables)), take the run's date minus one day in any other task, or schedule a later `cron(...)`. A `rate(...)` schedule fires at intervals counted from when `polyris-deploy` created the schedule; to run at a fixed time, use `cron(...)` or a preset. A bare five-field cron such as `"0 9 * * MON-FRI"` is refused: write `cron(0 9 ? * MON-FRI *)`.
 
 A pipeline that runs more than once a day gives the same date to all its runs of that day: the 24 `@hourly` runs of 25 July are all dated `2025-07-25`. They share one stored output per task, so each run overwrites the outputs of the run before, and runs that overlap can read each other's. A run is dated by an hour, a week or a month only when you start it that way, with `current_date` set to `2025-07-25T06`, `2025-W30` or `2025-07` in its input.
 
@@ -156,7 +156,7 @@ Seven decorators, one for each kind of AWS work. All of them accept the shared [
 | [`@task.glue_job`](#taskglue_job-aws-glue) | Spark over a lot of data | The job argument `--POLYRIS_RUN_DATE` | What the job sends with `xcom.push` |
 | [`@task.ecs_task`](#taskecs_task-amazon-ecs-fargate-or-ec2) | Your own container, in any language, for as long as it needs | The variable `POLYRIS_RUN_DATE` | What the container sends with `xcom.push` |
 | [`@task.batch_job`](#taskbatch_job-aws-batch) | Containers that queue for compute, such as many heavy jobs | The variable `POLYRIS_RUN_DATE` | What the container sends with `xcom.push` |
-| [`@task.athena_query`](#taskathena_query-amazon-athena) | SQL over data in S3 | Nowhere: the query runs as you wrote it | The query's id, not its rows |
+| [`@task.athena_query`](#taskathena_query-amazon-athena) | SQL over data in S3 | `{{ date_iso }}` in the query | The query's id, not its rows |
 | [`@task.emr_step`](#taskemr_step-amazon-emr) | A Spark step on an EMR cluster you keep running | Nowhere: the step runs as you wrote it | The step's id |
 | [`@task.sfn`](#tasksfn-aws-step-functions) | Work that is already a state machine, or several AWS calls that belong together | The input: `$states.input.current_date` | The state machine's output |
 
@@ -372,7 +372,7 @@ Example: [every task type with xcom](../../examples/17_all_task_types_xcom/dag.p
 Runs a SQL query against an existing Athena database.
 
 **Required:**
-- `query_string` (str): SQL to execute.
+- `query_string` (str): SQL to execute. It can name the run's dates, as below.
 - `database` (str): Athena database.
 
 **Type-specific (optional):**
@@ -381,26 +381,65 @@ Runs a SQL query against an existing Athena database.
 
 ```python
 @task.athena_query(
-    query_string="MSCK REPAIR TABLE silver.orders",  # find the partitions added since
+    query_string="SELECT count(*) FROM orders WHERE dt = '{{ date_iso }}'",
     database="silver",
-    workgroup="primary",
     output_location="s3://lake/athena-results/",
 )
-def find_new_partitions():
+def count_orders():
     pass
 ```
 
-The query runs exactly as it stood at the last `polyris-deploy`, so it can't name the run's date or read another task's output. For a query that depends on either, run it from a Lambda function or a state machine, which get both.
+polyris replaces `{{ date_iso }}` with the run's date when the query starts: `2025-07-25`. A retry or a **Restart Task** on a later day sends the same date.
+
+- **Names.** `date_iso`, `date_compact`, `date_slash`, `date_underscore`, `year`, `month`, `day`, `day_of_week`, `previous_date`, `next_date` and the `minus_..._days` forms, with the values of [Date variables](#date-variables). `polyris-validate` refuses any other name.
+- **`date_iso`, not `current_date`.** In a run you start for a week, `current_date` is `2025-W30`, which matches no date in a table. `date_iso` is the Monday of that week.
+- **Quotes are yours.** polyris puts in the bare value, so write `dt = '{{ date_iso }}'`. Without the quotes, `dt = 2025-07-25` is a subtraction, and Athena fails the query with `TYPE_MISMATCH` when the column is text; a column of numbers is compared with 1993, without an error.
+- **In an f-string, double the braces.** Python turns two into one, so write four: `f"SELECT * FROM {table} WHERE dt = '{{{{ date_iso }}}}'"`. `polyris-validate` refuses a name in single braces, such as `{ date_iso }`. If your SQL needs that very text, split it: `'{' || 'day}'`.
+
+The names need platform 1.4.2 or newer; `polyris-deploy` refuses such a query on an older one.
+
+A query can't read another task's output. When it needs one, start it from a Lambda function in place of this task. Here the task `load_orders` returned `{"batch": "eu-17"}`:
+
+```python
+import time
+
+import boto3
+
+athena = boto3.client("athena")
+
+def lambda_handler(event, context):
+    date = event["current_date"]
+    batch = event["upstream"]["load_orders"]["output"]["batch"]
+    query_id = athena.start_query_execution(
+        QueryString="SELECT count(*) FROM orders WHERE dt = ? AND batch = ?",
+        # Athena takes a text value in quotes of its own
+        ExecutionParameters=[f"'{date}'", f"'{batch}'"],
+        QueryExecutionContext={"Database": "silver"},
+        ResultConfiguration={"OutputLocation": "s3://lake/athena-results/"},
+    )["QueryExecutionId"]
+    while True:
+        query = athena.get_query_execution(QueryExecutionId=query_id)
+        status = query["QueryExecution"]["Status"]
+        if status["State"] == "SUCCEEDED":
+            return {"query_id": query_id}
+        if status["State"] in ("FAILED", "CANCELLED"):
+            raise RuntimeError(status.get("StateChangeReason", status["State"]))
+        time.sleep(2)
+```
+
+The function waits for the query, so the task fails when the query fails. Its own role needs the rights to run the query and to read its data. For a query longer than Lambda's 15 minutes, use a state machine ([`@task.sfn`](#tasksfn-aws-step-functions)).
 
 A query that appends, such as `INSERT INTO`, writes its rows again each time it runs: on a retry, on a **Restart Task**, and in the next run. Set `retries=0` on such a task, whatever `default_args` says, and check the table before you restart it.
 
-Dependants get the query's id, not its rows. Read the table the query wrote, or put a Lambda function after it that fetches the result ([EMR and Athena](DATA_PASSING.md#emr-and-athena--no-xcom)). Tables encrypted with your own KMS key, or governed by Lake Formation, need a [role of the task's own](../how-to/give-a-task-a-role-of-its-own.md).
+Dependants get the query's id, not its rows. Read the table the query wrote, or put a Lambda function after it that fetches the result ([its code](../../examples/17_all_task_types_xcom/lambda_handlers/resolve_athena.py)). Tables encrypted with your own KMS key, or governed by Lake Formation, need a [role of the task's own](../how-to/give-a-task-a-role-of-its-own.md).
 
 **Keep in mind:**
 
 - **Permissions.** The query runs with the platform's default task role, not with your own rights.
 - **Result location.** Set `output_location`, or use a workgroup that has one; otherwise Athena refuses the query.
-- **Your DAG's `variables` don't reach the query.** Put a fixed value into the text with a Python f-string.
+- **Your DAG's `variables` don't reach the query.** Put a fixed value into the text with an f-string: `f"... WHERE amount > {MIN_AMOUNT}"`. A variable named like a date, such as `date_iso`, changes nothing in a query.
+- **Weekly and monthly schedules.** A run its schedule starts has the day it fired on as its date. A run you start for a week or a month has the first day. The two differ when the schedule fires on another day than Monday or the 1st.
+- **Hours.** No name holds the hour, so the runs of one day send the same query.
 - **Logs.** The query, its error and its time are in the Athena console, under the workgroup's recent queries.
 
 Example: [a pipeline over several services](../../examples/08_composite_example/dag.py).
@@ -897,7 +936,7 @@ with DAG(
 
 A run has one date, the same for every task. It is the date the run was started for: the one you pick in the console, or, for a run an asset started, the date of that asset's fact (the first day, when the fact is for a week or a month). A run its schedule started gets the UTC day the schedule fired it for, even if it started after midnight; a run started any other way gets the UTC day it started.
 
-The input of a Lambda or `@task.sfn` task also carries the run's date in several forms; a variable of yours with the same name wins. A Glue job, an ECS task or a Batch job gets the run's date as the environment variable `POLYRIS_RUN_DATE` (a Glue job: the argument `--POLYRIS_RUN_DATE`; an ECS task: in each container named under `ContainerOverrides`, see [Task types](#task-types)). For a run dated 2025-07-25:
+The input of a Lambda or `@task.sfn` task also carries the run's date in several forms; a variable of yours with the same name wins. A Glue job, an ECS task or a Batch job gets the run's date as the environment variable `POLYRIS_RUN_DATE` (a Glue job: the argument `--POLYRIS_RUN_DATE`; an ECS task: in each container named under `ContainerOverrides`, see [Task types](#task-types)). An [Athena query](#taskathena_query-amazon-athena) names them in its text. For a run dated 2025-07-25:
 
 | Variable | Value |
 |----------|-------|

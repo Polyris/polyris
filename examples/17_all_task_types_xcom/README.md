@@ -40,13 +40,12 @@ Athena SQL can't call `xcom.push()` (no Python hook) and can't call
 `xcom.get()` at runtime (SQL is not the polyris runtime). Its xcom
 participation is:
 
-- **Read side** — none at runtime. Bake constants into the query at
-  DAG-definition time with a Python f-string (see `SILVER_THRESHOLD` in
-  `dag.py`). polyris does NOT template `query_string` — a `{{ ... }}` or
-  `{% ... %}` placeholder reaches Athena as literal characters and breaks
-  the SQL parser. The SDK guard fails this at `polyris-validate` since
-  1.0.1. `variables=` on the DAG records values for Console visibility
-  but is NOT interpolated into the query.
+- **Read side** — only the run's dates: `dt = '{{ date_iso }}'`. Bake
+  constants into the query at DAG-definition time with a Python f-string
+  (see `SILVER_THRESHOLD` in `dag.py`); in an f-string a date takes four
+  braces, `{{{{ date_iso }}}}`. `variables=` on the DAG records values for
+  Console visibility but is NOT interpolated into the query, and
+  `polyris-validate` refuses any other name in braces.
 - **Write side** — `run_task` stores the `StartQueryExecution` API response
   (`{"QueryExecution": {"QueryExecutionId": "..."}}`) as the task's xcom
   output. That's AWS metadata, not data.

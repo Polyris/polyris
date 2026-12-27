@@ -61,11 +61,10 @@ from datetime import timedelta
 from polyris import DAG, task
 
 
-# Athena's `query_string` is passed verbatim to StartQueryExecution — polyris
-# does no runtime templating on it (no Jinja `{{ }}`, no JSONata `{% ... %}`;
-# those literals would break the SQL parser). So we bake the threshold into
-# the query at DAG-build time as a plain Python f-string. `variables=` on
-# the DAG still records it as run context, visible in the Console.
+# Athena's `query_string` can name the run's dates (`{{ date_iso }}`) and no
+# other value of the run. So we bake the threshold into the query at DAG-build
+# time as a plain Python f-string. `variables=` on the DAG still records it as
+# run context, visible in the Console.
 SILVER_THRESHOLD = 100
 
 

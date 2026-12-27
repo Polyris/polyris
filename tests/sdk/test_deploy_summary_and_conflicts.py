@@ -314,6 +314,7 @@ class TestReadSamStack:
         cfn.describe_stacks.return_value = {
             "Stacks": [
                 {
+                    "Description": "Polyris platform v1.5.0",
                     "Outputs": [
                         {"OutputKey": "StartRunFunctionArn", "OutputValue": "arn:wrap"},
                         {"OutputKey": "PipelineRegistryTable", "OutputValue": "reg"},
@@ -325,8 +326,9 @@ class TestReadSamStack:
                 }
             ]
         }
-        outputs, params = deploy_mod._read_sam_stack(session, "acme-dev")
+        outputs, params, version = deploy_mod._read_sam_stack(session, "acme-dev")
 
+        assert version == "1.5.0"
         assert outputs == {
             "StartRunFunctionArn": "arn:wrap",
             "PipelineRegistryTable": "reg",
@@ -376,7 +378,8 @@ class TestReadSamStack:
         session = mocker.MagicMock()
         cfn = session.client.return_value
         cfn.describe_stacks.return_value = {"Stacks": [{}]}
-        outputs, params = deploy_mod._read_sam_stack(session, "acme-dev")
+        outputs, params, version = deploy_mod._read_sam_stack(session, "acme-dev")
+        assert version is None
         assert outputs == {}
         assert params == {}
 
