@@ -3,6 +3,7 @@
 `finance.report` waits for `orders/daily`, which `orders.make_orders` writes after `extract`. The rows and
 specs are on moto tables, and the answer is `/api/pipeline-status`'s.
 """
+import importlib
 import json
 from datetime import timedelta
 
@@ -11,7 +12,7 @@ import pytest
 from botocore.exceptions import ClientError
 from moto import mock_aws
 
-from tests.runs_kit import days_ago, freeze, open_registry, open_tables, put_run, put_task
+from tests.runs_kit import days_ago, freeze, kit, open_registry, open_tables, put_run, put_task
 from tests.specs_kit import deploy_specs, spec, use_specs_table
 
 DATE = '2026-11-20'
@@ -27,7 +28,11 @@ def world(mocker):
         use_specs_table(mocker, resource)
         freeze(mocker, 'routes.pipelines_list')
         registry = open_registry(mocker, resource)
-        world = type('World', (), {'table': table, 'resource': resource, 'registry': registry})
+        logical, name = kit.TABLES['ASSET_EVENTS_TABLE']
+        kit.create_tables(resource, {logical: name})
+        mocker.patch.object(importlib.import_module('dal.assets_repo').asset_events_repo, '_table_name', name)
+        world = type('World', (), {'table': table, 'resource': resource, 'registry': registry,
+                                   'facts': resource.Table(name)})
         deploy(world, 'orders', spec('extract'), spec('clean', dependencies=['extract']),
                spec('make_orders', dependencies=['clean'], **WRITES))
         yield world
@@ -111,10 +116,33 @@ def test_the_latest_run_of_the_date_decides(world):
 
 
 def test_a_missing_earlier_date_is_not_blamed_on_a_date_that_has_its_data(world):
-    """``.consecutive(days=3)``: the first run of the date recorded its fact, so its failed rerun is not the reason."""
-    produce(world, hour=5, make_orders='success')
-    produce(world, hour=6, make_orders='failed')
+    """``.consecutive(days=3)``: another pipeline wrote this date's data, so ``orders``' failure is not the reason."""
+    produce(world, make_orders='failed')
+    world.facts.put_item(Item=kit.fact(ASSET, '2026-11-19'))
+    assert failed(world, f'{ASSET}: missing_dates') == [('orders', 'make_orders', 'make_orders', 'failed')]
+    world.facts.put_item(Item=kit.fact(ASSET, DATE, event_time='2026-11-20T04:00:00.000Z'))
     assert failed(world, f'{ASSET}: missing_dates') == []
+    import failed_producers
+    found = failed_producers.of_tasks(DATE, {'week': {ASSET: 'missing_dates'}, 'fresh': {ASSET: 'stale'}})
+    assert found['week'] == [] and [p['task_name'] for p in found['fresh']] == ['make_orders']
+
+
+@pytest.mark.parametrize('rule, named', [
+    ('all_success', True), ('all_done', True), ('one_success', False), ('one_failed', False)])
+def test_a_task_that_starts_on_its_first_upstream_is_not_held_by_a_decision(world, rule, named):
+    """``one_success``: ``clean`` starts as soon as ``mirror`` succeeds, whatever is decided on ``extract``."""
+    deploy(world, 'orders', spec('extract'), spec('mirror'),
+           spec('clean', dependencies=['extract', 'mirror'], trigger_rule=rule),
+           spec('make_orders', dependencies=['clean'], **WRITES))
+    produce(world, extract='waiting_decision', mirror='running', clean='waiting', make_orders='waiting')
+    assert failed(world) == ([('orders', 'make_orders', 'extract', 'waiting_decision')] if named else [])
+
+
+def test_a_producer_failed_by_a_rule_that_starts_on_its_first_upstream_names_the_failure(world):
+    deploy(world, 'orders', spec('extract'), spec('make_orders', dependencies=['extract'], trigger_rule='one_success',
+                                                  **WRITES))
+    produce(world, extract='failed', make_orders='upstream_failed')
+    assert failed(world) == [('orders', 'make_orders', 'extract', 'failed')]
 
 
 def test_every_failed_producer_of_every_missing_asset_is_named(world):
@@ -148,6 +176,18 @@ def test_a_lookup_that_fails_says_so_and_the_page_still_answers(world, mocker):
         {'Error': {'Code': 'ThrottlingException', 'Message': 'slow down'}}, 'GetItem'))
     task = answer(world)
     assert task['failed_producers'] is None and task['reasons'] == [f'{ASSET}: no_fact']
+
+
+def test_a_lookup_over_its_budget_says_so_and_stops_reading(world, mocker):
+    """Hundreds of pipelines failed at once: the page answers without the reason, not with an error."""
+    from dal import pipelines_repo
+    for number in range(4):
+        produce(world, hour=number, pipeline=f'other-{number}', gone='failed')
+    clock = iter(range(0, 100, 2))           # two seconds per pipeline
+    mocker.patch('failed_producers.time.monotonic', side_effect=lambda: next(clock))
+    read = mocker.spy(type(pipelines_repo), 'get')
+    assert answer(world)['failed_producers'] is None
+    assert len([c for c in read.call_args_list if str(c.args[1]).startswith('other-')]) == 2
 
 
 @pytest.mark.parametrize('condition, code', [

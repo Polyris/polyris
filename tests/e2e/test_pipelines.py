@@ -4,6 +4,8 @@ E2E Tests — Pipeline endpoints.
 Split into read-only tests (safe to run anytime) and write tests (trigger executions).
 Write tests are marked with @pytest.mark.write so you can skip them: pytest -m "not write"
 """
+import os
+
 import pytest
 
 from polyris.constants import PipelineStatus, TaskStatus
@@ -107,6 +109,8 @@ class TestPipelineStatus:
             pytest.skip("No task waits for an asset in deployment")
         for producer in [p for task in shown for p in task["failed_producers"] or []]:
             assert set(producer) == {"asset", "pipeline_name", "task_name", "failed_task", "status"}
+        if os.environ.get("POLYRIS_E2E_SEEDED"):               # run_local.py: `finance` waits for a failed `billing`
+            assert [p["pipeline_name"] for task in shown for p in task["failed_producers"]] == ["billing"]
 
     def test_valid_pipeline_returns_200(self, api, registered_pipelines):
         if not registered_pipelines:

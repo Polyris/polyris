@@ -112,7 +112,7 @@ def main_local(argv) -> int:
         seed(resource)
         console = server()
         threading.Thread(target=console.serve_forever, daemon=True).start()
-        os.environ["POLYRIS_API_URL"] = f"http://127.0.0.1:{console.server_port}"
+        os.environ.update(POLYRIS_API_URL=f"http://127.0.0.1:{console.server_port}", POLYRIS_E2E_SEEDED="1")
         try:
             return int(pytest.main([str(HERE), "-m", "not write and not smoke", "-p", "no:cacheprovider", *argv]))
         finally:

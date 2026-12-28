@@ -7,18 +7,20 @@ stored, so a rerun of the producer clears it.
 The search starts from the failures of the run's date, not from every pipeline: it reads the specs of
 the pipelines that have one, a few on most days. It names a producer only when the rows say so. A
 producer that did not start for the date, or whose run has a date of another form (``2026-11-18T05``),
-is not named.
+is not named, nor one that waits itself for the asset of a third pipeline.
 """
+import time
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from boto3.dynamodb.conditions import Attr
 from botocore.exceptions import BotoCoreError, ClientError
 
-from polyris.constants import SETTLED_STATUSES, TaskSpecKey, TaskStatus
+from polyris.constants import SETTLED_STATUSES, TaskSpecKey, TaskStatus, TriggerRule
 from polyris.coordination import asset_conditions, task_row
+from polyris.coordination.partition import partition_date
 from polyris.coordination.task_spec import SpecError
 from constants import Limits
-from dal import executions_repo, pipelines_repo, specs_repo
+from dal import asset_events_repo, executions_repo, pipelines_repo, specs_repo
 from feed import run_starts
 from logger import log
 
@@ -28,7 +30,10 @@ _DECISION = TaskStatus.WAITING_DECISION.value
 _UPSTREAM_FAILED = TaskStatus.UPSTREAM_FAILED.value
 #: A task that failed itself. ``waiting_decision`` is a failure that waits for an operator, 5 hours by default.
 _FAILED = {TaskStatus.FAILED.value, TaskStatus.STOPPED.value, TaskStatus.ABORTED.value, _DECISION}
-_SUCCESS = {TaskStatus.SUCCESS.value, TaskStatus.SUCCEEDED.value}
+#: Rules that may start a task while an upstream of it waits for a decision: that one does not hold the task.
+_FIRST_OUTCOME = {TriggerRule.ONE_SUCCESS, TriggerRule.ONE_FAILED}
+#: Seconds for the whole lookup. It costs up to three reads per pipeline with a failure, and the page has 29 seconds.
+BUDGET = 5
 
 #: One run's rows of a pipeline, by task.
 Rows = Mapping[str, Mapping[str, Any]]
@@ -54,32 +59,35 @@ def of_tasks(date: str, waits: Mapping[str, Mapping[str, str]]) -> Dict[str, Opt
     if not waits:
         return {}
     try:
-        producers = _producers(date, {asset for assets in waits.values() for asset in assets})
-    except (ClientError, BotoCoreError, SpecError) as e:
+        producers = [p for p in _producers(date, {a for assets in waits.values() for a in assets}) if p.failed]
+        # `.consecutive()` may miss an earlier date: when this one has its data, a failure on it is not the reason.
+        several = {asset for assets in waits.values() for asset, code in assets.items()
+                   if code == asset_conditions.MISSING_DATES}
+        written = {(asset, asset_conditions.MISSING_DATES) for asset in several & {p.asset for p in producers}
+                   if _has_fact(asset, date)}
+    except (ClientError, BotoCoreError, SpecError, TimeoutError) as e:
         log.error("failed_producers", "Could not look for failed producers", date=date, error=str(e))
         return {task: None for task in waits}
-    return {task: [found for producer in producers if producer.asset in assets
-                   for found in [producer.failure(assets[producer.asset])] if found]
-            for task, assets in waits.items()}
+    return {task: [p.failed for p in producers if p.failed and p.asset in assets
+                   and (p.asset, assets[p.asset]) not in written] for task, assets in waits.items()}
 
 
 class _Producer:
     """A task that writes ``asset``, with the date's runs of its pipeline that have it, newest first."""
 
     def __init__(self, asset: str, pipeline: str, task: str, runs: Sequence[Rows],
-                 dependencies: Mapping[str, Sequence[str]]):
+                 specs: Mapping[str, Mapping[str, Any]]):
         self.asset, self.pipeline, self.task = asset, pipeline, task
         self.runs = [rows for rows in runs if task in rows]
-        self.dependencies = dependencies
+        self.specs = specs
+        self.failed = self._failure()
 
-    def failure(self, code: str) -> Optional[Dict[str, str]]:
-        """What failed in its latest run, or None: also while another run of the date may still write the asset."""
+    def _failure(self) -> Optional[Dict[str, str]]:
+        """What failed in its latest run, or None: also while another of these runs may still write the asset."""
         for rows in self.runs:
             status = rows[self.task].get('status')
             if status not in SETTLED_STATUSES and self._failed_task(rows) is None:
                 return None
-            if code == asset_conditions.MISSING_DATES and status in _SUCCESS:
-                return None                  # this date has its fact: another one is missing
         failed = self._failed_task(self.runs[0]) if self.runs else None
         if failed is None:
             return None
@@ -101,7 +109,10 @@ class _Producer:
         seen: Set[str] = {self.task}
         ahead = [self.task]
         while ahead:
-            for name in self.dependencies.get(ahead.pop(), ()):
+            spec = self.specs.get(ahead.pop(), {})
+            if status == TaskStatus.WAITING.value and spec.get(TaskSpecKey.TRIGGER_RULE.value) in _FIRST_OUTCOME:
+                continue
+            for name in spec.get(TaskSpecKey.DEPENDENCIES.value, ()):
                 if name in seen or name not in rows:
                     continue
                 seen.add(name)
@@ -113,11 +124,15 @@ class _Producer:
 
 
 def _producers(date: str, assets: Set[str]) -> List[_Producer]:
-    """The tasks that write one of ``assets``, in the pipelines with a failure on ``date``."""
+    """The tasks that write one of ``assets``, in the pipelines with a failure on ``date``; ``TimeoutError`` past
+    the budget, as when hundreds of pipelines failed at once."""
+    deadline = time.monotonic() + BUDGET
     failures = executions_repo.query_by_date(date, max_items=Limits.MAX_SCAN_ITEMS, projection='pipeline_name',
                                              filter_expr=Attr('status').is_in(sorted(_FAILED | {_UPSTREAM_FAILED})))
     found: List[_Producer] = []
     for pipeline in sorted({str(row['pipeline_name']) for row in failures}):
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"not every pipeline with a failure was read in {BUDGET} s")
         entry = pipelines_repo.get(pipeline)
         tasks = specs_repo.deployed_tasks(entry) if entry else []
         writes: List[Tuple[str, str]] = [
@@ -126,9 +141,14 @@ def _producers(date: str, assets: Set[str]) -> List[_Producer]:
         if not writes:
             continue
         runs = _runs(pipeline, date)
-        dependencies = {task[TaskSpecKey.TASK_ID.value]: task[TaskSpecKey.DEPENDENCIES.value] for task in tasks}
-        found += [_Producer(asset, pipeline, name, runs, dependencies) for asset, name in writes]
+        specs = {task[TaskSpecKey.TASK_ID.value]: task for task in tasks}
+        found += [_Producer(asset, pipeline, name, runs, specs) for asset, name in writes]
     return found
+
+
+def _has_fact(asset: str, date: str) -> bool:
+    day = partition_date(date)
+    return any(True for _ in asset_events_repo.facts(asset, first=day, last=day))
 
 
 def _runs(pipeline: str, date: str) -> List[Rows]:
