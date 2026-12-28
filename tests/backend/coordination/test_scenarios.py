@@ -178,7 +178,8 @@ def test_a_dependency_wait_that_times_out_fails_the_task_once(world):
     world.clock.advance(days=7, minutes=1)
     world.sweep()
     assert world.status(run, "consumer") == "failed"
-    assert "waited past its limit" in str(world.row(run, "consumer")["error"])
+    error = str(world.row(run, "consumer")["error"])
+    assert "waited past its limit" in error and error.endswith(f"{A.name}: no data yet")
     assert world.pipeline_status(run) == "FAILED"
     world.write_event(A, DATE)
     world.deliver_hints()

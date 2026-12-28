@@ -41,7 +41,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from ..constants import ExecutionStatus, TaskSpecKey, TaskStatus
-from . import attention, deadlines, pauses, run_end, run_row, start_run, sweep, task_row, task_spec
+from . import asset_conditions, attention, deadlines, pauses, run_end, run_row, start_run, sweep, task_row, task_spec
 from . import transitions, trigger_rules
 from . import decide as dc
 from .asset_conditions import Evaluation
@@ -287,7 +287,8 @@ def _waiting(row: RowView, run: RunView, now: datetime, *, enabled: Optional[dat
     limit = deadlines.wait_deadline(times, run.pauses)
     if limit is not None and limit <= now:
         return _final(row, "fail_wait", now,
-                      cause=f"it waited past its limit at {format_utc(limit)}: {'; '.join(reasons)}")
+                      cause=f"it waited past its limit at {format_utc(limit)}: "
+                            f"{'; '.join(map(asset_conditions.in_words, reasons))}")
     fields: Dict[str, Any] = {}
     removed: List[str] = []
     transition = "release" if row.status == S.WAITING_PAUSED.value else None

@@ -4,6 +4,10 @@
 
 - **The console says when a task waits because the producer of its data failed.** A task with `wait_for` showed only that the data was not there (`orders/daily: no_fact`), and it was up to you to find out why. **Why it waits** now names the task that failed, also when it is a task before the producer, and links to its pipeline. It covers a producer that failed for the same date, not one that never started. `/api/pipeline-status` returns it as `failed_producers`.
 
+### Changed
+
+- **Why a task waits for data is said in words.** The task window and the error of a task that waited past its limit showed an internal code. They now say `no data yet` (was `no_fact`), `only older data` (`stale`) or `some dates are missing` (`missing_dates`). The `reasons` of `/api/pipeline-status` say the same: a script that looks for the old codes there needs the new words.
+
 ## v1.4.2 - 2026-12-28
 
 ### Added

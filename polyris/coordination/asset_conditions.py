@@ -33,6 +33,27 @@ NO_FACT = "no_fact"
 STALE = "stale"
 MISSING_DATES = "missing_dates"
 
+#: What each code of an unmet condition says to a person. A row keeps the code; ``in_words`` translates it where a
+#: person reads it: the console and the error of a wait that passed its limit.
+_WORDS = {NO_FACT: "no data yet", STALE: "only older data", MISSING_DATES: "some dates are missing"}
+
+
+def reason(asset_name: str, code: str) -> str:
+    """Why a row waits for ``asset_name``, as the row records it."""
+    return f"{asset_name}: {code}"
+
+
+def parse_reason(text: str) -> Optional[Tuple[str, str]]:
+    """The asset and the code of a ``reason``; None for a reason of another kind, such as a trigger rule's."""
+    asset_name, separator, code = text.rpartition(": ")
+    return (asset_name, code) if separator and code in _WORDS else None
+
+
+def in_words(text: str) -> str:
+    """A row's reason for a person to read; a reason of another kind is words already."""
+    parsed = parse_reason(text)
+    return f"{parsed[0]}: {_WORDS[parsed[1]]}" if parsed else text
+
 
 @dataclass(frozen=True)
 class Fact:

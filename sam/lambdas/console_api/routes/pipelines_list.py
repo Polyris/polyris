@@ -14,7 +14,7 @@ from typing import Dict, Optional
 
 from botocore.exceptions import ClientError, BotoCoreError
 from polyris.constants import ACCESS_DENIED_CODES, TaskConfigKey, TaskSpecKey
-from polyris.coordination import attention, deadlines, dispatch, run_row, task_row, trigger_rules
+from polyris.coordination import asset_conditions, attention, deadlines, dispatch, run_row, task_row, trigger_rules
 
 import failed_producers
 from dal import executions_repo, pipelines_repo, specs_repo
@@ -226,7 +226,7 @@ def _why_it_waits(item: Dict, readiness: Dict, rows: Dict[str, Dict]) -> Dict:
         except ValueError:
             log.warn('pipelines', 'Unreadable deadline', execution_name=item.get('execution_name'), due=due)
     detail: Dict = {
-        'reasons': [str(r) for r in item.get(task_row.REASONS) or []],
+        'reasons': [asset_conditions.in_words(str(r)) for r in item.get(task_row.REASONS) or []],
         'reasons_at': item.get(task_row.REASONS_AT),
         'countdown_end': countdown_end,
         'deadline': deadline,

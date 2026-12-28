@@ -25,8 +25,6 @@ from dal import asset_events_repo, executions_repo, pipelines_repo, specs_repo
 from feed import run_starts
 from logger import log
 
-#: The codes the dispatcher writes after an asset's name in a waiting row's reasons (``decide.decide``).
-_CODES = (asset_conditions.NO_FACT, asset_conditions.STALE, asset_conditions.MISSING_DATES)
 _UPSTREAM_FAILED = TaskStatus.UPSTREAM_FAILED.value
 #: A task that failed itself. ``waiting_decision`` is a failure that waits for an operator, 5 hours by default.
 _FAILED = {TaskStatus.FAILED.value, TaskStatus.STOPPED.value, TaskStatus.ABORTED.value,
@@ -41,15 +39,11 @@ Run = Tuple[Rows, Mapping[str, str]]
 
 
 def missing_assets(item: Mapping[str, Any]) -> Dict[str, str]:
-    """The assets a waiting row waits for, each with the dispatcher's code, from its reasons ``{asset}: {code}``."""
+    """The assets a waiting row waits for, each with the dispatcher's code, from its reasons."""
     if item.get(task_row.STATUS) != TaskStatus.WAITING.value:
         return {}
-    found = {}
-    for reason in item.get(task_row.REASONS) or []:
-        asset, separator, code = str(reason).rpartition(': ')
-        if separator and code in _CODES:
-            found[asset] = code
-    return found
+    parsed = (asset_conditions.parse_reason(str(reason)) for reason in item.get(task_row.REASONS) or [])
+    return dict(filter(None, parsed))
 
 
 def of_tasks(date: str, waits: Mapping[str, Mapping[str, str]]) -> Dict[str, Optional[List[Dict[str, str]]]]:
