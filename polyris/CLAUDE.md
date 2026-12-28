@@ -157,6 +157,13 @@ A CLI command that validates a file or runs tests must:
 
 Returning `None` silently on failure causes the caller to treat failure as success.
 
+## A wait that ends is not a failure of what it waited for
+
+A command names a cause only when it saw one. `execute_change_set` blamed "the failing resource" when its hour
+was over or the caller's session had expired, while the stack was still updating. It now raises
+`StackStillRunning` for those, and a caller of it says so apart from its failures
+(`test_a_wait_that_ends_before_its_stack_blames_no_resource`).
+
 ## A direct step's call has its grant on the orchestration role
 
 A pipeline's direct steps (`polyris/steps.py`) run in its state machine under the platform's orchestration role, on the resources the pipeline names. Every action a step's Step Functions integration needs is allowed there on any resource (`AllowDirectSteps` and `AllowTaskServices` in `sam/template.yaml`); a new step class joins `tests/sdk/test_orchestration_role_direct_steps.py`, which fails until it does. `SNSTask`, `SQSTask`, `BedrockTask` and the S3 and DynamoDB steps on a user's resources failed with AccessDenied until 1.3.1.
@@ -539,7 +546,8 @@ process through `polyris.folder_process` only. Never isolate folders by forgetti
 one process, and never pass a folder's process anything through the environment: the request
 and answer are JSON files on its command line. The parent never loads a pipeline file itself.
 `sigterm_stops_children` belongs to the parent only: in a folder's process SIGTERM keeps its
-default, or the process goes on deploying after it was stopped.
+default, or the process goes on deploying after it was stopped. The SDK's own source folder, in a
+checkout of it, is no pipeline folder (`_is_project_folder`).
 
 **Why:** each command had its own loader and its own rule, and a file passed validation and
 then could not be deployed (F18 and the files like it, up to 1.2.2). Each local fix — of the

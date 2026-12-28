@@ -126,17 +126,20 @@ def _imports_a_dag_maker(tree: ast.AST) -> bool:
     )
 
 
-def _is_project_folder(name: str) -> bool:
-    return not name.startswith(".") and name not in _NOT_PROJECT_FOLDERS
+def _is_project_folder(folder: Path) -> bool:
+    if folder.name.startswith(".") or folder.name in _NOT_PROJECT_FOLDERS:
+        return False
+    # The SDK's own source, in a checkout of it: its dag.py is no pipeline. A user's folder named polyris is one.
+    return not (folder.name == "polyris" and (folder / "folder_process.py").is_file())
 
 
 def pipeline_folders(run_dir: Union[str, Path]) -> List[Path]:
     """The folders ``--all`` loads (``polyris-validate`` and ``polyris-deploy``): each folder
-    directly in ``run_dir``, but hidden ones (``.venv``, ``.git``) and caches."""
+    directly in ``run_dir``, but hidden ones (``.venv``, ``.git``), caches and the source of polyris itself."""
     root = Path(run_dir)
     if not root.is_dir():
         return []
-    return [p for p in sorted(root.iterdir()) if p.is_dir() and _is_project_folder(p.name)]
+    return [p for p in sorted(root.iterdir()) if p.is_dir() and _is_project_folder(p)]
 
 
 @dataclass
@@ -160,7 +163,7 @@ def pipelines_out_of_reach(run_dir: Union[str, Path]) -> List[Path]:
     root = Path(run_dir)
     found: List[Path] = []
     for folder, subfolders, names in os.walk(root):
-        subfolders[:] = sorted(d for d in subfolders if _is_project_folder(d))
+        subfolders[:] = sorted(d for d in subfolders if _is_project_folder(Path(folder) / d))
         if len(Path(folder).relative_to(root).parts) == 1:
             continue  # a folder --all loads
         found.extend(p for p in (Path(folder) / n for n in sorted(names) if n.endswith(".py"))

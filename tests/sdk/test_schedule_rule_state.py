@@ -400,6 +400,20 @@ class TestTheDeployHoldsNoIam:
         assert ("Attach the platform's deploy policy to it: "
                 "arn:aws:iam::000000000000:policy/acme-dev-polyris-deploy-policy") in capsys.readouterr().out
 
+    def test_a_deploy_that_stops_waiting_for_a_running_stack_reports_no_failure(self, mocker, capsys):
+        from botocore.exceptions import WaiterError
+
+        cfn = mocker.MagicMock()
+        cfn.get_waiter.return_value.wait.side_effect = WaiterError(
+            name="stack_update_complete", reason="Max attempts exceeded",
+            last_response={"Stacks": [{"StackStatus": "UPDATE_IN_PROGRESS"}]})
+        with pytest.raises(SystemExit) as exc:
+            _deploy(mocker, _scheduled_dag(), cfn=cfn)
+        assert exc.value.code == 1
+        out = capsys.readouterr().out
+        assert "The deploy is not finished" in out and "run the same command again" in out
+        assert "deploy failed" not in out and "failing resource" not in out
+
     def test_a_rollback_refused_the_old_scheduler_role_says_how_to_finish_it(self, mocker, capsys):
         """A pipeline's first redeploy on 1.4 under the deploy policy alone fails, and its rollback cannot pass
         the pipeline's own scheduler role back: attaching the deploy policy, which the author holds, is no

@@ -33,6 +33,10 @@ class ChangeSetError(Exception):
     """CloudFormation refused or failed the change; the message says why."""
 
 
+class StackStillRunning(ChangeSetError):
+    """This command stopped watching a change that CloudFormation still makes: nothing is known to have failed."""
+
+
 def describe_stack(cfn, stack_name: str) -> Optional[Dict[str, Any]]:
     """The describe_stacks entry for ``stack_name``, or None if it doesn't exist."""
     try:
@@ -228,6 +232,8 @@ def execute_change_set(
 
     With ``disable_rollback`` a failed operation keeps what it already changed
     (``UPDATE_FAILED``) instead of rolling back, so it can be fixed forward.
+    Raises StackStillRunning when the wait ends before the stack does, any other
+    ChangeSetError when the change failed.
     """
     if disable_rollback:
         cfn.execute_change_set(StackName=stack_name, ChangeSetName=change_set["ChangeSetName"], DisableRollback=True)
@@ -238,10 +244,35 @@ def execute_change_set(
     try:
         wait_for_stack(cfn, stack_name=stack_name, waiter=waiter_name)
     except WaiterError as e:
+        unseen = _still_running(e)
+        if unseen:
+            raise StackStillRunning(
+                f"Stack {stack_name}: {unseen}. CloudFormation goes on without this command. Once the stack's status "
+                f"no longer ends in _IN_PROGRESS (see the CloudFormation console), run the same command again: it "
+                f"finishes what is left, or says what failed.") from e
         raise ChangeSetError(
             f"Stack {stack_name} did not finish: {e}. The events above (or the CloudFormation console) "
             f"name the failing resource."
         )
+
+
+def _still_running(error: WaiterError) -> Optional[str]:
+    """Why a wait ended before its stack did, from the waiter's last answer; None when the change failed.
+
+    Either the hour of the wait is over, or CloudFormation no longer answers this caller, as when a role's
+    session expires during the wait. A rollback in progress is a failure, and a stack that does not exist
+    (``ValidationError``) is one too.
+    """
+    answer: Dict[str, Any] = dict(error.last_response)      # botocore's stubs type its values as object
+    refused = answer.get("Error") or {}
+    if refused and refused.get("Code") != "ValidationError":
+        return (f"its status can no longer be read ({refused.get('Code')}: {refused.get('Message')}). "
+                f"If your AWS credentials expired, renew them")
+    stacks = answer.get("Stacks") or [{}]
+    status = str(stacks[0].get("StackStatus", ""))
+    if status.endswith("_IN_PROGRESS") and "ROLLBACK" not in status:
+        return f"still {status} after an hour, and it has not failed"
+    return None
 
 
 def start_event_watcher(cfn, stack_name: str) -> Callable[[], None]:
