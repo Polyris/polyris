@@ -180,7 +180,7 @@ def test_a_lookup_that_fails_says_so_and_the_page_still_answers(world, mocker):
     mocker.patch.object(type(pipelines_repo), 'get', side_effect=ClientError(
         {'Error': {'Code': 'ThrottlingException', 'Message': 'slow down'}}, 'GetItem'))
     task = answer(world)
-    assert task['failed_producers'] is None and task['reasons'] == [f'{ASSET}: no_fact']
+    assert task['failed_producers'] is None and task['reasons'] == [f'{ASSET}: no data for this date yet']
 
 
 def test_a_pipeline_whose_specs_cannot_be_read_hides_no_other(world):

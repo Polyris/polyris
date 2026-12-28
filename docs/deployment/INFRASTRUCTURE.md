@@ -203,7 +203,7 @@ A common admin/developer question during an incident. Table maps concepts to con
 | "Where's the large XCom payload the task pushed?" | The task's own S3 bucket, at the `_s3_ref` path the DDB `result` field points to ([DATA_PASSING.md](../features/DATA_PASSING.md#large-outputs--claim-check-pattern)) |
 | "Why did the Console API return 500?" | `/aws/lambda/polyris-console-api` log group, filter by request ID from the browser response |
 | "Which tasks depend on this one?" | The pipeline's graph in the Console, or `polyris-output --graph` in the pipeline's folder |
-| "Why is this task still waiting?" | The task's row in `polyris-pipeline-tokens`: `reasons` says what it waits for, as the dispatcher recorded it. The `/aws/lambda/polyris-reconcile` log group has one line per pass and one per row the pass changed |
+| "Why is this task still waiting?" | The task's row in `polyris-pipeline-tokens`: `reasons` says what it waits for, as the dispatcher recorded it. For an asset it holds a code, which the Console shows in words: `no_fact` (no data for this date yet), `stale` (the data is too old) or `missing_dates` (some dates are missing). The `/aws/lambda/polyris-reconcile` log group has one line per pass and one per row the pass changed |
 | "Is task coordination healthy?" | The **System** pill in the Console header, or `GET /api/health` → `checks.coordination.status` |
 | "When did this task last transition to `failed`?" | `polyris-task-events` DDB, query by `task_run_id` |
 | "Did Cognito reject the login?" | CloudTrail → filter EventSource `cognito-idp.amazonaws.com` |

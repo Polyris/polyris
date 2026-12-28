@@ -41,6 +41,26 @@ def spec(*items):
 a, b, c = Asset("ns/a"), Asset("ns/b"), Asset("ns/c")
 
 
+def test_every_unmet_condition_is_said_in_words_and_reads_back_as_its_asset_and_code():
+    """The words hold in each case that gives the code: older data may exist for another date, and the date's own
+    data may be older than ``within`` allows."""
+    old, own = fact("ns/a", D - timedelta(days=1)), fact("ns/a", D)
+    said = []
+    for item, facts in ((a, ()), (a, (old,)), (a.within(hours=1), ()), (a.within(hours=1), (own,)),
+                        (a.consecutive(days=2), (own,))):
+        [unmet] = ac.evaluate(spec(item), target=D, now=NOW, reader=Reader(*facts)).assets
+        text = ac.reason(unmet.asset_name, unmet.reason)
+        assert not unmet.ready and ac.parse_reason(text) == ("ns/a", unmet.reason)
+        said.append(ac.in_words(text))
+    assert said == ["ns/a: no data for this date yet", "ns/a: the data is too old", "ns/a: no data for this date yet",
+                    "ns/a: the data is too old", "ns/a: some dates are missing"]
+
+
+def test_a_reason_of_another_kind_stays_as_it_is():
+    for text in ("waiting for its upstreams", "unknown trigger_rule 'x'; known rules: []"):
+        assert ac.parse_reason(text) is None and ac.in_words(text) == text
+
+
 def run(s, reader, *, target=D, now=NOW, known=()):
     return ac.evaluate(s, target=target, now=now, reader=reader, known_facts=known)
 

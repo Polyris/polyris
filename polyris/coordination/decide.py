@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional, Sequence, Tuple
 
-from . import trigger_rules
+from . import asset_conditions, trigger_rules
 from .asset_conditions import Evaluation
 
 SKIP = trigger_rules.SKIP
@@ -75,7 +75,7 @@ def decide(
         if not assets.ready:
             # Only when the spec as a whole fails: members of a satisfied OR
             # group may be unready, and that must not hold the task back.
-            reasons.extend(f"{a.asset_name}: {a.reason}" for a in assets.assets if not a.ready)
+            reasons.extend(asset_conditions.reason(a.asset_name, a.reason) for a in assets.assets if not a.ready)
 
     if reasons:
         return Decision(WAIT, tuple(reasons), deps, assets)
