@@ -199,6 +199,7 @@
     },
     "Run_All_Tasks": {
       "Type": "Parallel",
+      "Arguments": "{% $merge([$states.input, {'variables': $merge([$states.input.variables, $states.context.Execution.Input.variables ? $sift($states.context.Execution.Input.variables, function($v, $k) { $not($k in ['current_date', 'PARTITION_ARG']) }) : {}])}]) %}",
       "Branches": [
         {
           "StartAt": "Start_Run",

@@ -223,7 +223,7 @@ class AssetFanout:
             "source_dag": str(fact.get("source_dag", "")),
             "execution_date": day,
             # Top level as the console sends it, and under variables (ADR #133): a pipeline with variables=
-            # replaces them in Define_Inputs, and one generated before 1.2 reads only the top-level date.
+            # keeps no date from them after Define_Inputs, and one generated before 1.2 reads only the top-level date.
             "current_date": day,
             "PARTITION_ARG": day,
             "variables": {"current_date": day, "PARTITION_ARG": day},

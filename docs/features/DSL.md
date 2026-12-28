@@ -932,6 +932,8 @@ with DAG(
 
 `variables` values may be static strings or numbers, or JSONata expressions (the `{% ... %}` form) evaluated when the run starts. Each Lambda and `@task.sfn` task of the run gets the resolved values as keys of its input.
 
+They are defaults. A value given when a run is started, in the console's **Run** window or in the `input` of [`POST /api/pipeline-run`](../operations/API.md), replaces the variable of the same name for that run only. With `{"current_date": "2026-01-15", "environment": "staging"}`, the tasks of the run above get `staging`, and the next run gets `prod` again. A key the pipeline does not declare is added.
+
 ### Date variables
 
 A run has one date, the same for every task. It is the date the run was started for: the one you pick in the console, or, for a run an asset started, the date of that asset's fact (the first day, when the fact is for a week or a month). A run its schedule started gets the UTC day the schedule fired it for, even if it started after midnight; a run started any other way gets the UTC day it started.

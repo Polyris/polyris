@@ -1,7 +1,7 @@
 ---
 area: engine
 accepted: by 2026-11-14
-revised: 2026-12-11
+revised: 2026-12-28
 ---
 # ADR #133 — A run has one date: the date it was started or scheduled for
 
@@ -13,7 +13,7 @@ revised: 2026-12-11
 2. else the UTC day its schedule fired it for: the schedule's input carries `scheduled_time`, which EventBridge Scheduler fills with `<aws.scheduler.scheduled-time>`;
 3. else the UTC day the execution started (`$states.context.Execution.StartTime`).
 
-Never `$now()`. The expressions test values, not presence, so a `null` is no date. `Define_Inputs`, which replaces the input's `variables` with the declared ones, reads the same chain, so a pipeline with `variables=` keeps the date its starter sent. AssetFanout sends the date at the top level as well, as the console does, so a pipeline generated before 1.2 gets it without a redeploy.
+Never `$now()`. The expressions test values, not presence, so a `null` is no date. `Define_Inputs`, which replaces the input's `variables` with the declared ones, reads the same chain, so a pipeline with `variables=` keeps the date its starter sent. `Run_All_Tasks` then lays the variables the run was started with over the declared ones, all but `current_date` and `PARTITION_ARG`: every starter sends those two, and they must not replace a date the pipeline declares. AssetFanout sends the date at the top level as well, as the console does, so a pipeline generated before 1.2 gets it without a redeploy.
 
 A direct step reads the run's input as it is (`$states.input`). A pipeline with direct steps and no `variables=` starts with a Pass state, `Define_Run_Date`, that keeps the whole input and adds `current_date` and `PARTITION_ARG` from the same chain; any other pipeline's state machine is unchanged. Until the review of the docs (2026-12-11), a step of a scheduled run of such a pipeline read no date (`tests/sdk/test_run_date.py`, harness defect B-D2).
 

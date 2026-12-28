@@ -143,7 +143,7 @@ The pipeline's graph. `dag_source` says where it comes from:
 POST /api/pipeline-run?name={pipeline_name}
 ```
 
-Body (optional): `{"input": {"current_date": "2026-01-15", "skip_tasks": ["load_inventory"], "custom_var": "value"}}`. `current_date` is the run's date (today when absent); `skip_tasks` names tasks the run starts as skipped; the other keys become the run's variables.
+Body (optional): `{"input": {"current_date": "2026-01-15", "skip_tasks": ["load_inventory"], "custom_var": "value"}}`. `current_date` is the run's date (today when absent); `skip_tasks` names tasks the run starts as skipped; the other keys become the run's variables, and replace the pipeline's own `variables=` of the same name for that run.
 
 ```json
 {"execution_arn": "arn:aws:states:us-east-1:123456789012:execution:mycompany-dev-polyris-acme-daily:acme-daily-run-2026-01-15-ab12cd34", "started_at": "2026-01-15T09:00:01.204000+00:00"}

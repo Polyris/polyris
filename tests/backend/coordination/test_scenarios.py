@@ -295,6 +295,22 @@ def test_a_pushed_run_of_a_pipeline_with_variables_carries_the_facts_partition(w
     assert report is not None and report["date"] == DATE
 
 
+def test_a_value_given_to_a_run_replaces_the_pipelines_variable_for_that_run_only(world):
+    """The console's Run window: every task gets the value, and the next run the declared one."""
+    orders = world.deploy(pipeline("orders", [("load", {}), ("report", {})], [("load", "report")],
+                                   variables={"batch_size": "500", "region": "eu"}))
+    given = {"current_date": DATE, "PARTITION_ARG": DATE, "batch_size": "50"}
+    run = world.start_run(orders, DATE, PARTITION_ARG=DATE, variables=given)
+    assert (world.work_input(run, "load")["batch_size"], world.work_input(run, "load")["region"]) == ("50", "eu")
+    world.complete(run, "load")
+    world.deliver_task_hints()
+    assert world.work_input(run, "report")["batch_size"] == "50"
+    world.complete(run, "report")
+    assert world.pipeline_status(run) == "SUCCEEDED"
+    following = world.start_run(orders, "2026-11-13")
+    assert world.work_input(following, "load")["batch_size"] == "500"
+
+
 @defect("B-R2")
 def test_a_restart_never_lets_a_dependant_run_on_the_old_status(world):
     run = world.start_run(world.deploy(chain("orders", "a", "b")), DATE)
