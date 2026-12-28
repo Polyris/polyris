@@ -224,6 +224,10 @@ jobs:
         run: |
           cd sam/lambdas/bucket_cleanup && PYTHONPATH=. python -m pytest test_bucket_cleanup.py -v
 
+      # The read-only tests of tests/e2e, against this checkout's console with AWS faked by moto.
+      - name: Run the read-only e2e tests against a local console
+        run: make test-e2e-local
+
   # ============================================
   # Step Function Templates
   # ============================================

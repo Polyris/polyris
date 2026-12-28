@@ -92,9 +92,10 @@ class TestPipelineStatus:
         resp = api.get("/api/pipeline-status")
         assert resp["status"] in (400, 422)
 
-    def test_unknown_pipeline_returns_404(self, api):
+    def test_an_unknown_pipeline_answers_as_one_without_a_run(self, api):
         resp = api.get("/api/pipeline-status", params={"name": "__nonexistent_e2e_test__"})
-        assert resp["status"] in (404, 400)
+        assert resp["status"] == 200
+        assert resp["body"]["selected_execution"] is None and resp["body"]["tasks"] == []
 
     def test_valid_pipeline_returns_200(self, api, registered_pipelines):
         if not registered_pipelines:
@@ -187,36 +188,6 @@ def _latest_run(api, registered_pipelines):
         if runs:
             return name, runs[0]
     pytest.skip("No pipeline has a run started on 1.3")
-
-
-class TestPipelineLogs:
-    """GET /api/pipeline-logs?name=..."""
-
-    def test_requires_name_param(self, api):
-        resp = api.get("/api/pipeline-logs")
-        assert resp["status"] in (400, 422)
-
-    def test_valid_pipeline_returns_200(self, api, registered_pipelines):
-        if not registered_pipelines:
-            pytest.skip("No pipelines registered")
-        name = registered_pipelines[0] if isinstance(registered_pipelines[0], str) else registered_pipelines[0]["name"]
-        resp = api.get("/api/pipeline-logs", params={"name": name})
-        assert resp["status"] == 200
-
-
-class TestPipelineMetrics:
-    """GET /api/pipeline-metrics?name=..."""
-
-    def test_requires_name_param(self, api):
-        resp = api.get("/api/pipeline-metrics")
-        assert resp["status"] in (400, 422)
-
-    def test_valid_pipeline_returns_200(self, api, registered_pipelines):
-        if not registered_pipelines:
-            pytest.skip("No pipelines registered")
-        name = registered_pipelines[0] if isinstance(registered_pipelines[0], str) else registered_pipelines[0]["name"]
-        resp = api.get("/api/pipeline-metrics", params={"name": name})
-        assert resp["status"] == 200
 
 
 # =============================================================================

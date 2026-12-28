@@ -1,6 +1,6 @@
 # Polyris E2E Tests
 
-End-to-end tests that hit the **real deployed API**. Zero mocking.
+End-to-end tests that hit the **real deployed API**. The read-only ones also run in CI, against a local console.
 
 ## Quick Start
 
@@ -17,6 +17,14 @@ POLYRIS_ID_TOKEN=eyJra... \
 # Just health checks (deployment smoke test)
 POLYRIS_API_URL=https://... pytest tests/e2e/test_health.py -v
 ```
+
+## Without a platform
+
+```bash
+make test-e2e-local
+```
+
+`run_local.py` serves this checkout's console on localhost, with moto in place of AWS and a few runs in its tables, and runs the read-only tests against it. It takes a few seconds, needs no AWS account and runs in CI. A new read-only test joins it by itself; add the data it needs to `seed`. It does not replace the run against a platform before a release: it has no IAM, no API Gateway and no Cognito, and it leaves out the `write` and `smoke` tests.
 
 ## Environment Variables
 

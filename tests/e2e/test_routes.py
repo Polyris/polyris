@@ -32,10 +32,15 @@ class TestListTasks:
         assert "next" in body
         assert body["next"] is None or isinstance(body["next"], str)
 
-    def test_page_is_never_longer_than_the_limit(self, api):
+    def test_a_page_holds_whole_runs(self, api):
+        """A page of one task holds every task of that task's run, and no other run's (API.md, *List tasks*)."""
         body = api.get("/api/tasks?limit=1")["body"]
-        assert len(body["tasks"]) <= 1
         assert body["count"] == len(body["tasks"])
+        if not body["tasks"]:
+            pytest.skip("No tasks in deployment")
+        [run] = {(t["pipeline_name"], t["pipeline_execution"]) for t in body["tasks"]}
+        shown = api.get("/api/pipeline-status", params={"name": run[0], "pipeline_execution": run[1]})["body"]
+        assert {t["execution_name"] for t in body["tasks"]} == {t["execution_name"] for t in shown["tasks"]}
 
     def test_before_returns_only_older_rows(self, api):
         """Live check of the cursor's meaning against real row timestamps."""
