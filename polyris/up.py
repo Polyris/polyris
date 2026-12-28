@@ -100,6 +100,7 @@ from .platform import (
 from .platform import MANIFEST_NAME
 from .cfn_changeset import (
     ChangeSetError,
+    StackStillRunning,
     all_stacks,
     create_change_set,
     delete_stack,
@@ -701,6 +702,11 @@ def run_up(args: argparse.Namespace) -> None:
     stop_narration = start_event_watcher(cfn, stack_name)
     try:
         execute_change_set(cfn, stack_name=stack_name, change_set=change_set, disable_rollback=keep_on_failure)
+    except StackStillRunning as e:
+        # The next run finds the platform on the new version, so it does not print the notice of this update.
+        raise UpError(str(e), *(["This update takes the platform to 1.4. When it is done, its pipeline authors need "
+                                 "the new deploy policy: follow docs/how-to/upgrade-to-1.4.md."]
+                                if existing is not None and _crosses_into_1_4(deployed, manifest.version) else []))
     except ChangeSetError as e:
         if keep_on_failure:
             raise UpError(str(e), "Nothing was rolled back (--disable-rollback): fix the cause, then run the "

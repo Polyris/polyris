@@ -217,7 +217,7 @@ polyris-deploy --all                  # every pipeline folder in this folder
 | `--region` | AWS region (default: `POLYRIS_REGION` / `AWS_REGION`, then `config.py`, then your profile's region) |
 | `--file` | Pipeline file (default: `dag.py`). Not used with `--all`/`--only` |
 | `--select` | One DAG by its ID, for a file with several; with `--all`/`--only`, the DAG to deploy from each folder |
-| `--all` | Every folder directly in the current folder, but hidden ones (`.venv`) and caches. Not with `--only` |
+| `--all` | Every folder directly in the current folder, but hidden ones (`.venv`), caches and the source of polyris itself. Not with `--only` |
 | `--only DIR [DIR ...]` | Only the listed folders. Not with `--all` |
 | `--dry-run` | Show the stack, its resources and the spec version it would write; changes nothing |
 | `--destroy` | Same as `polyris-destroy` |

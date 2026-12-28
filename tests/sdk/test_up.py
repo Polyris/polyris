@@ -522,6 +522,28 @@ def test_up_disable_rollback_keeps_a_failed_update_and_says_how_to_go_on(fake_cf
     assert "Nothing was rolled back (--disable-rollback)" in captured.out + captured.err
 
 
+@pytest.mark.parametrize("deployed, notice", [("1.3.2", True), ("1.4.0", False)])
+def test_up_that_stops_waiting_for_a_running_update_reports_no_failure(fake_cfn, s3, tmp_path, capsys, deployed, notice):
+    """The hour of the wait is over and the stack still updates: there is no cause to fix, with --disable-rollback
+    too. The next run finds the new version, so what an update to 1.4 asks of the authors is said now."""
+    from botocore.exceptions import WaiterError
+
+    cfn = fake_cfn["cfn"] = FakeCfn([_platform(
+        "acme-dev", StackStatus="UPDATE_COMPLETE", Description=f"Polyris platform v{deployed}",
+        Parameters=[{"ParameterKey": "Namespace", "ParameterValue": "acme"}])])
+
+    def hour_is_over(waiter):
+        raise WaiterError(waiter, "Max attempts exceeded", {"Stacks": [{"StackStatus": "UPDATE_IN_PROGRESS"}]})
+    cfn.on_wait = hour_is_over
+
+    assert up._run(up.run_up, _up_args(archive=str(_write_archive(tmp_path / "a.zip")), disable_rollback=True)) == 1
+
+    err = capsys.readouterr().err
+    assert "still UPDATE_IN_PROGRESS after an hour" in err and "run the same command again" in err
+    assert "fix the cause" not in err and "failing resource" not in err
+    assert ("docs/how-to/upgrade-to-1.4.md" in err) is notice
+
+
 def test_up_rolls_back_a_failed_update_by_default(fake_cfn, s3, tmp_path):
     fake_cfn["cfn"] = FakeCfn([_platform("acme-dev", StackStatus="UPDATE_COMPLETE", Description=f"Polyris platform v{OLDER}",
                                          Parameters=[{"ParameterKey": "Namespace", "ParameterValue": "acme"}])])

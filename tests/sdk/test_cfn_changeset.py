@@ -7,10 +7,13 @@ request sent.
 from __future__ import annotations
 
 import threading
-from typing import Any, Dict, List, Optional
+from datetime import datetime
+from typing import Any, Dict, List, Optional, Union
 
+import boto3
 import pytest
-from botocore.exceptions import ClientError, WaiterError
+from botocore.exceptions import BotoCoreError, ClientError, EndpointConnectionError, TokenRetrievalError, WaiterError
+from botocore.stub import Stubber
 
 from polyris import cfn_changeset as C
 
@@ -183,6 +186,67 @@ def test_execute_failure_raises():
     cfn = FakeCfn(waiter_error=True)
     with pytest.raises(C.ChangeSetError, match="did not finish"):
         C.execute_change_set(cfn, stack_name="s", change_set={"ChangeSetName": "cs", "ChangeSetType": "UPDATE"})
+
+
+class _Answers:
+    """boto3's own CloudFormation waiters over one describe_stacks answer: a stack's status, an error code, or an
+    error of the call itself."""
+
+    def __init__(self, answer: Union[str, BotoCoreError]):
+        self._cfn = boto3.client("cloudformation", region_name="us-east-1", aws_access_key_id="x",
+                                 aws_secret_access_key="x")
+        self.get_waiter = self._cfn.get_waiter
+        if isinstance(answer, BotoCoreError):
+            self._cfn.meta.events.register("before-call.cloudformation.DescribeStacks", self._raise)
+            self._error = answer
+            return
+        stub = Stubber(self._cfn)
+        if answer.isupper():
+            stub.add_response("describe_stacks", {"Stacks": [
+                {"StackName": "s", "CreationTime": datetime(2026, 1, 1), "StackStatus": answer}]})
+        else:
+            stub.add_client_error("describe_stacks", answer, "the reason")
+        stub.activate()
+
+    def _raise(self, **kw):
+        raise self._error
+
+    def execute_change_set(self, **kw):
+        pass
+
+
+def _outcome(monkeypatch, answer: Union[str, BotoCoreError], change_set_type: str) -> C.ChangeSetError:
+    """How ``execute_change_set`` ends when the last poll of its wait gets ``answer``."""
+    monkeypatch.setattr(C, "STACK_WAIT_MAX_ATTEMPTS", 1)
+    with pytest.raises(C.ChangeSetError) as caught:
+        C.execute_change_set(_Answers(answer), stack_name="s",
+                             change_set={"ChangeSetName": "cs", "ChangeSetType": change_set_type})
+    return caught.value
+
+
+@pytest.mark.parametrize("answer,cs_type,said", [
+    ("UPDATE_IN_PROGRESS", "UPDATE", "still UPDATE_IN_PROGRESS after an hour"),
+    ("UPDATE_COMPLETE_CLEANUP_IN_PROGRESS", "UPDATE", "still UPDATE_COMPLETE_CLEANUP_IN_PROGRESS after an hour"),
+    ("CREATE_IN_PROGRESS", "CREATE", "still CREATE_IN_PROGRESS after an hour"),
+    ("ExpiredToken", "UPDATE", "its status can no longer be read (ExpiredToken: the reason)"),
+    # Never a WaiterError: the call did not reach CloudFormation.
+    (TokenRetrievalError(provider="sso", error_msg="Token has expired and refresh failed"), "UPDATE",
+     "can no longer be read (Error when retrieving token from sso: Token has expired and refresh failed)"),
+    (EndpointConnectionError(endpoint_url="https://cloudformation"), "CREATE", "Could not connect to the endpoint"),
+])
+def test_a_wait_that_ends_before_its_stack_blames_no_resource(monkeypatch, answer, cs_type, said):
+    """After an hour, or once the status can no longer be read, nothing is known to have failed."""
+    error = _outcome(monkeypatch, answer, cs_type)
+    assert isinstance(error, C.StackStillRunning) and said in str(error)
+    assert "run the same command again" in str(error) and "failing resource" not in str(error)
+
+
+@pytest.mark.parametrize("answer,cs_type", [
+    ("UPDATE_ROLLBACK_IN_PROGRESS", "UPDATE"), ("UPDATE_ROLLBACK_COMPLETE", "UPDATE"), ("UPDATE_FAILED", "UPDATE"),
+    ("ROLLBACK_IN_PROGRESS", "CREATE"), ("ValidationError", "UPDATE")])
+def test_a_change_that_failed_still_names_the_failing_resource(monkeypatch, answer, cs_type):
+    error = _outcome(monkeypatch, answer, cs_type)
+    assert not isinstance(error, C.StackStillRunning) and "name the failing resource" in str(error)
 
 
 # ── verify_change_set_template ───────────────────────────────────────────────
