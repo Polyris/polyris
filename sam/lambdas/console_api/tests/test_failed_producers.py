@@ -127,15 +127,20 @@ def test_a_missing_earlier_date_is_not_blamed_on_a_date_that_has_its_data(world)
     assert found['week'] == [] and [p['task_name'] for p in found['fresh']] == ['make_orders']
 
 
-@pytest.mark.parametrize('rule, named', [
-    ('all_success', True), ('all_done', True), ('one_success', False), ('one_failed', False)])
-def test_a_task_that_starts_on_its_first_upstream_is_not_held_by_a_decision(world, rule, named):
-    """``one_success``: ``clean`` starts as soon as ``mirror`` succeeds, whatever is decided on ``extract``."""
+@pytest.mark.parametrize('extract, mirror, rule, named', [
+    ('waiting_decision', 'running', 'all_success', True),
+    ('failed', 'running', 'all_success', True),              # ``mirror`` cannot change it any more
+    ('waiting_decision', 'running', 'one_success', False),   # ``clean`` starts as soon as ``mirror`` succeeds
+    ('waiting_decision', 'failed', 'one_success', True),
+    ('failed', 'running', 'all_done', False),
+])
+def test_a_producer_is_held_by_what_its_trigger_rules_say(world, extract, mirror, rule, named):
+    """The engine's rules decide (``trigger_rules.held_by``), here for the task before the producer."""
     deploy(world, 'orders', spec('extract'), spec('mirror'),
            spec('clean', dependencies=['extract', 'mirror'], trigger_rule=rule),
            spec('make_orders', dependencies=['clean'], **WRITES))
-    produce(world, extract='waiting_decision', mirror='running', clean='waiting', make_orders='waiting')
-    assert failed(world) == ([('orders', 'make_orders', 'extract', 'waiting_decision')] if named else [])
+    produce(world, extract=extract, mirror=mirror, clean='waiting', make_orders='waiting')
+    assert failed(world) == ([('orders', 'make_orders', 'extract', extract)] if named else [])
 
 
 def test_a_producer_failed_by_a_rule_that_starts_on_its_first_upstream_names_the_failure(world):
@@ -176,6 +181,23 @@ def test_a_lookup_that_fails_says_so_and_the_page_still_answers(world, mocker):
         {'Error': {'Code': 'ThrottlingException', 'Message': 'slow down'}}, 'GetItem'))
     task = answer(world)
     assert task['failed_producers'] is None and task['reasons'] == [f'{ASSET}: no_fact']
+
+
+def test_a_pipeline_whose_specs_cannot_be_read_hides_no_other(world):
+    """``broken`` names a spec version that is not there; whether it writes the asset is unknown."""
+    world.registry.put_item(Item={'pipeline_name': 'broken', 'spec_id': 'broken#gone', 'task_count': 1})
+    produce(world, hour=5, pipeline='broken', load='failed')
+    assert answer(world)['failed_producers'] is None
+    produce(world, make_orders='failed')
+    assert failed(world) == [('orders', 'make_orders', 'make_orders', 'failed')]
+
+
+def test_a_long_pipeline_is_walked_without_recursion(world):
+    tasks = [f't{n:04d}' for n in range(1200)]
+    import failed_producers
+    specs = {t: {'dependencies': tasks[n - 1:n] if n else [], 'trigger_rule': 'all_success'} for n, t in enumerate(tasks)}
+    rows = {t: {'status': 'waiting'} for t in tasks} | {tasks[0]: {'status': 'waiting_decision'}}
+    assert failed_producers._held(rows, specs)[tasks[-1]] == tasks[0]
 
 
 def test_a_lookup_over_its_budget_says_so_and_stops_reading(world, mocker):

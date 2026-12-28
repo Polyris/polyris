@@ -148,7 +148,7 @@ Every skip records who made it, in `skip_origin`:
 
 ### 6. One source of truth
 
-- **The rules** are pure functions in `polyris/coordination/trigger_rules.py`: `count`, `evaluate` and `enabled_at`. Each clause of each rule, and of `enabled_at`, has its own test (Principle #48).
+- **The rules** are pure functions in `polyris/coordination/trigger_rules.py`: `count`, `evaluate` and `enabled_at`. Each clause of each rule, and of `enabled_at`, has its own test (Principle #48). `held_by`, for the console, names the upstream whose failure holds a task.
 - **The names.** `TriggerRule` and `TriggerRuleLiteral` in `polyris/constants.py` list the nine. The engine's known rules, the validation and the UI's type derive from them. The rejected names and their hints live next to the rules, where the validation reads them.
 - **`polyris-local`** calls `trigger_rules.evaluate` instead of keeping its own copy, and records its verdict: `skipped` or `upstream_failed`.
 - **The UI keeps no copy.** The console computes each upstream's verdict with `trigger_rules.evaluate`, from the rows it already loads, and the task detail shows it (ADR #137 §1). The TypeScript copy in `ui/src/components/TaskDetailModal/helpers.ts` is deleted, with the two lines of `docs/operations/UI.md` that describe it. The console's API then needs no `skip_origin` for the UI to judge a skip.

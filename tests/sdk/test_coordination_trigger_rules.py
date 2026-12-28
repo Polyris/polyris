@@ -193,3 +193,56 @@ def test_each_upstream_counts_as_what_every_rule_counts_it(status, origin, categ
     counts = tr.count([status], [origin])
     assert {"success": counts.success, "failed": counts.failed, "pending": counts.pending,
             "skipped_by_rule": counts.cascading, "skipped": counts.skipped - counts.cascading}[category] == 1
+
+
+# ── held_by: which upstream's failure keeps the rule from running its task ──
+
+RUNNING, UNDECIDED = "running", "waiting_decision"
+
+
+@pytest.mark.parametrize("rule,statuses,failed,held_by", [
+    ("all_success", ["failed", RUNNING], [True, False], 0),            # final: the running one changes nothing
+    ("all_success", [RUNNING, UNDECIDED], [False, True], 1),
+    ("all_success", ["success", "waiting"], [False, True], 1),         # an upstream that is held itself
+    ("all_success", ["failed", "failed"], [True, True], 0),            # two of them: the first
+    ("all_success", ["success", RUNNING], [False, False], None),
+    ("one_success", [UNDECIDED], [True], 0),
+    ("one_success", [UNDECIDED, RUNNING], [True, False], None),        # the running one may start the task
+    ("one_success", [UNDECIDED, "failed"], [True, True], 0),
+    ("one_failed", [UNDECIDED, RUNNING], [True, False], None),
+    ("one_failed", ["success", UNDECIDED], [False, True], 1),
+    ("all_done", ["failed", UNDECIDED], [True, True], 1),              # a final failure is done, an open one is not
+    ("all_done", ["failed", RUNNING], [True, False], None),
+    ("all_failed", ["success", UNDECIDED], [False, True], None),       # lost for another reason
+])
+def test_the_failure_that_holds_a_task_is_named(rule, statuses, failed, held_by):
+    assert tr.held_by(rule, statuses, failed) == held_by
+
+
+def test_a_skip_by_a_rule_loses_all_success_whatever_failed():
+    assert tr.held_by("all_success", ["skipped", "failed"], [False, True], ["rule", None]) is None
+    assert tr.held_by("all_success", ["skipped", "failed"], [False, True], ["operator", None]) == 1
+
+
+@pytest.mark.parametrize("rule", sorted(tr.KNOWN_RULES))
+def test_held_by_agrees_with_evaluate_over_every_outcome_of_the_unfinished(rule):
+    """``held_by`` gives every unfinished upstream one outcome; here each takes each outcome on its own."""
+    outcomes = [("success", None), ("failed", None), ("skipped", "rule"), ("skipped", "operator")]
+
+    def may_run(upstreams):
+        choices = [outcomes if s is None else [(s, None)] for s in upstreams]
+        return any(tr.evaluate(rule, [s for s, _ in pick], [o for _, o in pick]).verdict == tr.READY
+                   for pick in itertools.product(*choices))
+
+    for size in (1, 2, 3):
+        for statuses in itertools.product(("success", "skipped", "failed", UNDECIDED, RUNNING), repeat=size):
+            failed = [s in ("failed", UNDECIDED) for s in statuses]
+            as_they_stand = [None if s == RUNNING else s for s in statuses]
+            without_failures = [None if s == RUNNING or f else s for s, f in zip(statuses, failed)]
+            held = not may_run(as_they_stand) and may_run(without_failures)
+            assert (tr.held_by(rule, statuses, failed) is not None) == held, statuses
+
+
+def test_marks_must_align_with_statuses():
+    with pytest.raises(ValueError, match="failed has 1 entries for 2 upstreams"):
+        tr.held_by("all_success", ["success", "failed"], [True])

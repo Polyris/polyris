@@ -1093,17 +1093,19 @@ describe('TaskDetailModal — why a task waits (ADR #137 §1)', () => {
         const onOpenPipeline = vi.fn();
         const producer = { asset: 'orders/daily', pipeline_name: 'orders', task_name: 'make_orders' };
         const task = createTask({
-            task_name: 'report', status: 'waiting', date: '2026-11-20', reasons: ['orders/daily: stale'],
+            task_name: 'report', status: 'waiting', date: '2026-11-20', reasons: ['stock/daily: no_fact', 'orders/daily: stale'],
             failed_producers: [
                 { ...producer, failed_task: 'extract', status: 'waiting_decision' },
                 { ...producer, pipeline_name: 'orders-eu', failed_task: 'make_orders', status: 'failed' },
             ],
         });
         render(<TaskDetailModal {...createTaskDetailModalProps()} task={task} onOpenPipeline={onOpenPipeline} />);
-        const [before, itself] = screen.getAllByText(/writes orders\/daily/);
-        expect(before).toHaveTextContent(
-            'extract of orders failed and waits for a decision. make_orders, which writes orders/daily, needs it.');
-        expect(itself).toHaveTextContent('make_orders of orders-eu failed. It writes orders/daily.');
+        const [stock, orders] = screen.getAllByRole('listitem').filter(li => /daily: /.test(li.textContent ?? ''));
+        expect(stock).toHaveTextContent(/^stock\/daily: no_fact$/);
+        expect(orders).toHaveTextContent(
+            'orders/daily: stale'
+            + 'extract of orders failed and waits for a decision. make_orders, which writes this data, needs it.'
+            + 'make_orders of orders-eu failed. It writes this data.');
         fireEvent.click(screen.getByRole('button', { name: 'orders' }));
         expect(onOpenPipeline).toHaveBeenCalledWith('orders', '2026-11-20');
     });
@@ -1114,7 +1116,7 @@ describe('TaskDetailModal — why a task waits (ADR #137 §1)', () => {
             <TaskDetailModal {...createTaskDetailModalProps()} task={createTask({ ...waiting, failed_producers: null })} />);
         expect(screen.getByText(/Could not check whether a task that writes this data failed/)).toBeInTheDocument();
         rerender(<TaskDetailModal {...createTaskDetailModalProps()} task={createTask({ ...waiting, failed_producers: [] })} />);
-        expect(screen.queryByText(/Could not check|writes orders/)).toBeNull();
+        expect(screen.queryByText(/Could not check|writes this data/)).toBeNull();
     });
 
     it('shows nothing of it for a task that does not wait', () => {

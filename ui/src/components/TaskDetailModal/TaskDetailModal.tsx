@@ -50,7 +50,7 @@ import {
     variantForResolution,
 } from './manualResolution';
 import { useAppStore } from '../../stores/useAppStore';
-import type { Task, TaskDetailModalProps } from '@/types';
+import type { FailedProducer, Task, TaskDetailModalProps } from '@/types';
 import { paidSurface } from '@/ee-active.generated';
 
 /**
@@ -240,6 +240,22 @@ const PRODUCER_FAILURE: Record<string, string> = {
     aborted: 'was aborted',
 };
 
+/** The failure that keeps an asset from being written, under the reason that names the asset. */
+function FailedProducerLine({ producer: p, onOpen }: { producer: FailedProducer; onOpen: () => void }) {
+    return (
+        <div className="td-failed-producer">
+            <code>{p.failed_task}</code> of{' '}
+            <button onClick={onOpen} className="td-inline-link" title={`Open ${p.pipeline_name} pipeline`}>
+                {p.pipeline_name}
+            </button>
+            {` ${PRODUCER_FAILURE[p.status] ?? p.status}. `}
+            {p.failed_task === p.task_name
+                ? 'It writes this data.'
+                : <><code>{p.task_name}</code>, which writes this data, needs it.</>}
+        </div>
+    );
+}
+
 interface DetailsTabProps {
     task: Task;
     tasks: Task[];
@@ -296,33 +312,27 @@ function DetailsTab({ task, tasks, dag, childPipeline, serverOffsetMs, onTaskSel
                     <div className="detail-label">Why it waits</div>
                     {task.reasons && task.reasons.length > 0 && (
                         <ul className="td-why-waits-reasons">
-                            {task.reasons.map(reason => <li key={reason}>{reason}</li>)}
+                            {task.reasons.map(reason => {
+                                const producers = task.failed_producers?.filter(p => reason.startsWith(`${p.asset}: `));
+                                return (
+                                    <li key={reason}>
+                                        {reason}
+                                        {producers?.map(p => (
+                                            <FailedProducerLine
+                                                key={`${p.pipeline_name} ${p.task_name}`}
+                                                producer={p}
+                                                onOpen={() => onOpenPipeline(p.pipeline_name, task.date || null)}
+                                            />
+                                        ))}
+                                    </li>
+                                );
+                            })}
                         </ul>
                     )}
                     {task.failed_producers === null && (
                         <p className="text-sm text-secondary">
                             <span>Could not check whether a task that writes this data failed.</span>
                         </p>
-                    )}
-                    {task.failed_producers && task.failed_producers.length > 0 && (
-                        <ul className="td-why-waits-reasons">
-                            {task.failed_producers.map(p => (
-                                <li key={`${p.asset} ${p.pipeline_name} ${p.task_name}`}>
-                                    {p.failed_task} of{' '}
-                                    <button
-                                        onClick={() => onOpenPipeline(p.pipeline_name, task.date || null)}
-                                        className="td-inline-link"
-                                        title={`Open ${p.pipeline_name} pipeline`}
-                                    >
-                                        {p.pipeline_name}
-                                    </button>
-                                    {` ${PRODUCER_FAILURE[p.status] ?? p.status}. `}
-                                    {p.failed_task === p.task_name
-                                        ? `It writes ${p.asset}.`
-                                        : `${p.task_name}, which writes ${p.asset}, needs it.`}
-                                </li>
-                            ))}
-                        </ul>
                     )}
                     {task.dependency_verdict && (
                         <p className="text-sm text-secondary"><span>Upstreams: {task.dependency_verdict.reason}</span></p>

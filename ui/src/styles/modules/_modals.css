@@ -402,6 +402,15 @@
     margin: 0.25rem 0;
 }
 
+.td-failed-producer {
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+}
+
+.td-failed-producer code {
+    color: var(--text-primary);
+}
+
 .td-inline-link {
     display: inline;
     padding: 0;
