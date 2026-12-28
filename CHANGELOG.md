@@ -1,5 +1,13 @@
 ## Unreleased
 
+### Upgrading
+
+- Redeploy a pipeline that has `variables=` with `polyris-deploy` to let a run replace them (below). The platform needs no update for it.
+
+### Fixed
+
+- **A value you give a run reaches the tasks of a pipeline with `variables=`.** The keys typed in the console's **Run** window, or sent to `POST /api/pipeline-run`, were dropped without a word when the pipeline declared any variables of its own, and the run used only those. They now replace the variable of the same name for that run, and a key the pipeline does not declare is added. The run's date is taken as before.
+
 ## v1.4.3 - 2026-12-28
 
 ### Upgrading

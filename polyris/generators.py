@@ -81,6 +81,15 @@ JSONATA_TOKEN = "{% $states.context.Task.Token %}"
 JSONATA_EXECUTION_NAME = "{% $states.context.Execution.Name %}"
 JSONATA_SKIP_TASKS = "{% $exists($states.input.skip_tasks) ? $states.input.skip_tasks : [] %}"
 JSONATA_VARIABLES = "{% $exists($states.input.variables) ? $states.input.variables : {} %}"
+#: The run's input with the variables it was started with laid over the pipeline's own (`variables=`), which
+#: Define_Inputs put in their place (ADR #133). The date is left out: every starter sends it under variables, and
+#: it must not replace one the pipeline declares.
+_GIVEN_VARIABLES = "$states.context.Execution.Input.variables"
+JSONATA_RUN_VARIABLES = (
+    "{% $merge([$states.input, {'variables': $merge([$states.input.variables, "
+    f"{_GIVEN_VARIABLES} ? $sift({_GIVEN_VARIABLES}, "
+    "function($v, $k) { $not($k in ['current_date', 'PARTITION_ARG']) }) : {}])}]) %}"
+)
 # register_only must survive Define_Inputs the same way skip_tasks/variables do
 # (bug found & fixed: Define_Inputs' Output previously replaced the whole
 # state input and silently dropped register_only for any DAG with `variables`
@@ -1404,8 +1413,9 @@ def _build_registration_chain(
                 "cascade_all": JSONATA_CASCADE_ALL,
                 # The Output replaces the whole input: every field a task reads must be passed on here.
                 "triggered_by": JSONATA_TRIGGERED_BY,
-                # The same chains the tasks use: the declared variables replace the input's, so the
-                # input's variables.current_date is read here or never (ADR #133).
+                # The same chains the tasks use: the declared variables replace the input's here, and
+                # Run_All_Tasks lays the others over them but never the date, so the input's
+                # variables.current_date is read here or never (ADR #133).
                 "current_date": JSONATA_DATE,
                 "PARTITION_ARG": JSONATA_PARTITION,
             },
@@ -1659,6 +1669,8 @@ def generate_step_function_json(
     errors = f"$states.input[$exists({BRANCH_ERROR})].{BRANCH_ERROR}"
     states["Run_All_Tasks"] = {
         "Type": "Parallel",
+        # Here, not in a state of its own: Step Functions bills every transition.
+        **({"Arguments": JSONATA_RUN_VARIABLES} if dag.variables else {}),
         "Branches": branches,
         "Next": "Check_Branches",
         "Catch": [{"ErrorEquals": ["States.DataLimitExceeded"], "Next": "Pipeline_Failed"},
