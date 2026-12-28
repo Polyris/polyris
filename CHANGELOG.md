@@ -1,5 +1,7 @@
 ## Unreleased
 
+## v1.4.2 - 2026-12-28
+
 ### Added
 
 - **An Athena query can use its run's date.** Write `dt = '{{ date_iso }}'` in the `query_string` of `@task.athena_query` or `AthenaTask`, and each run queries its own date; until now every run sent the text of the last deploy. Other forms are `previous_date`, `year`, `month` and [more](docs/features/DSL.md#taskathena_query-amazon-athena). `polyris-validate` refuses a name it does not know, and `{ date_iso }` in single braces, which is what an f-string makes of two. That holds for every date name, so a query that has text such as `{day}` in it, and passed before, is refused now: write `'{' || 'day}'`. To use it, update the platform to this version first, then deploy the pipeline: `polyris-deploy` refuses such a query on an older platform. A pipeline whose queries name no date needs no redeploy.
