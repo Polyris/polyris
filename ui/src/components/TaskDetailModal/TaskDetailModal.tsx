@@ -231,6 +231,15 @@ export function TaskDetailModal({
 // Tab Components
 // =============================================================================
 
+/** How the task that keeps an asset from being written failed (`FailedProducer.status`). */
+const PRODUCER_FAILURE: Record<string, string> = {
+    waiting_decision: 'failed and waits for a decision',
+    failed: 'failed',
+    upstream_failed: 'did not run: a task before it failed',
+    stopped: 'was stopped',
+    aborted: 'was aborted',
+};
+
 interface DetailsTabProps {
     task: Task;
     tasks: Task[];
@@ -288,6 +297,31 @@ function DetailsTab({ task, tasks, dag, childPipeline, serverOffsetMs, onTaskSel
                     {task.reasons && task.reasons.length > 0 && (
                         <ul className="td-why-waits-reasons">
                             {task.reasons.map(reason => <li key={reason}>{reason}</li>)}
+                        </ul>
+                    )}
+                    {task.failed_producers === null && (
+                        <p className="text-sm text-secondary">
+                            <span>Could not check whether a task that writes this data failed.</span>
+                        </p>
+                    )}
+                    {task.failed_producers && task.failed_producers.length > 0 && (
+                        <ul className="td-why-waits-reasons">
+                            {task.failed_producers.map(p => (
+                                <li key={`${p.asset} ${p.pipeline_name} ${p.task_name}`}>
+                                    {p.failed_task} of{' '}
+                                    <button
+                                        onClick={() => onOpenPipeline(p.pipeline_name, task.date || null)}
+                                        className="td-inline-link"
+                                        title={`Open ${p.pipeline_name} pipeline`}
+                                    >
+                                        {p.pipeline_name}
+                                    </button>
+                                    {` ${PRODUCER_FAILURE[p.status] ?? p.status}. `}
+                                    {p.failed_task === p.task_name
+                                        ? `It writes ${p.asset}.`
+                                        : `${p.task_name}, which writes ${p.asset}, needs it.`}
+                                </li>
+                            ))}
                         </ul>
                     )}
                     {task.dependency_verdict && (

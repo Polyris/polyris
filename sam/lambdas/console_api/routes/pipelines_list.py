@@ -16,6 +16,7 @@ from botocore.exceptions import ClientError, BotoCoreError
 from polyris.constants import ACCESS_DENIED_CODES, TaskConfigKey, TaskSpecKey
 from polyris.coordination import attention, deadlines, dispatch, run_row, task_row, trigger_rules
 
+import failed_producers
 from dal import executions_repo, pipelines_repo, specs_repo
 from dal.specs_repo import SpecsMissing, needs_redeploy
 from polyris.coordination.task_spec import SpecError
@@ -275,6 +276,11 @@ def get_pipeline_status(pipeline_name: str, event: Dict) -> Dict:
     run_item = executions_repo.get(run_row.key(selected_execution)) if selected_execution else None
     retries = _spec_retries(run_item)
 
+    missing = {name: failed_producers.missing_assets(item) for name, item in task_map.items()}
+    # A run's rows have one date.
+    failures = failed_producers.of_tasks(str(next((i.get('date') for i in task_map.values()), date)),
+                                         {name: assets for name, assets in missing.items() if assets})
+
     # Now build the final task list
     tasks = []
     for task_name, item in task_map.items():
@@ -308,6 +314,7 @@ def get_pipeline_status(pipeline_name: str, event: Dict) -> Dict:
             'retry_attempt': safe_int(item.get('retry_attempt'), 0),
             'max_retries': retries[task_name] if task_name in retries else resolve_max_retries(item),
             **_why_it_waits(item, readiness, task_map),
+            **({'failed_producers': failures[task_name]} if task_name in failures else {}),
         })
     
     # Calculate stats

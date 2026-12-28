@@ -414,8 +414,14 @@ def latest_run_of_date(pipeline: str, date: str) -> Optional[str]:
     query where a scan of the table stood, ADR #137 §5); a run starts with its first
     task row, so the run whose earliest row started last is the latest.
     """
+    starts = run_starts(executions_repo.rows_of_pipeline_date(pipeline, date))
+    return max(starts, key=lambda run: (starts[run], run)) if starts else None
+
+
+def run_starts(rows: Sequence[Mapping[str, Any]]) -> Dict[str, str]:
+    """Each run of ``rows`` with its earliest ``started_at``, by which the runs of a date are ordered."""
     starts: Dict[str, str] = {}
-    for row in executions_repo.rows_of_pipeline_date(pipeline, date):
+    for row in rows:
         pipeline_execution = row.get('pipeline_execution')
         if not pipeline_execution:
             continue
@@ -423,4 +429,4 @@ def latest_run_of_date(pipeline: str, date: str) -> Optional[str]:
         if pipeline_execution not in starts or (started and (not starts[pipeline_execution]
                                                              or started < starts[pipeline_execution])):
             starts[pipeline_execution] = started
-    return max(starts, key=lambda run: (starts[run], run)) if starts else None
+    return starts

@@ -87,6 +87,7 @@ A task that waits (`waiting`, `waiting_paused`, `waiting_decision`) also says wh
 - `reasons`, and `reasons_at`, since when;
 - `countdown_end`, when its `wait_before` countdown ends and it starts;
 - `deadline`, when its wait or its decision fails; `null` while a pause holds it or it counts down;
+- while it waits for assets, `failed_producers`: the tasks that write them and failed for the same date, each with its `asset`, `pipeline_name`, `task_name`, the `failed_task` (itself or a task before it) and that task's `status`. `[]` when none is known to have failed, `null` when the console could not check;
 - while it waits for its upstream tasks, `dependency_verdict`: what its trigger rule makes of them (`verdict`, `reason`, and per upstream task its `name`, `status` and what it `counts_as`).
 
 ### Pipeline runs

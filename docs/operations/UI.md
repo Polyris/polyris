@@ -81,7 +81,7 @@ Click a task to open it.
 
 **Details**
 - **Duration**, **Status**, **Dependencies** (how many upstream tasks), and **Attempt**: ↻ N counts your Restarts, ⭮ N/M which automatic retry this is, of how many. Attempt is hidden when the task was never restarted or retried.
-- **Why it waits**: for a waiting task, the reasons polyris recorded and since when, the deadline of its wait or decision, when its `wait_before` countdown ends, and what its trigger rule makes of its upstream tasks.
+- **Why it waits**: for a waiting task, the reasons polyris recorded and since when, the deadline of its wait or decision, when its `wait_before` countdown ends, and what its trigger rule makes of its upstream tasks. When it waits for an asset whose producer failed for the same date, it names the task that failed and links to its pipeline.
 - **Error**: why the task failed.
 - **Execution Name**, **Pipeline Execution**: the task's and the run's names, as the API takes them.
 - **Child Pipeline**: for a task that runs another pipeline, a link to it.

@@ -97,6 +97,17 @@ class TestPipelineStatus:
         assert resp["status"] == 200
         assert resp["body"]["selected_execution"] is None and resp["body"]["tasks"] == []
 
+    def test_a_task_that_waits_for_an_asset_names_the_producers_that_failed(self, api):
+        """``failed_producers`` (API.md, *Pipeline status*): a list, or null when the console could not check."""
+        waiting = api.get("/api/tasks", params={"status": "waiting"})["body"]["tasks"]
+        shown = [task for run in {(t["pipeline_name"], t["pipeline_execution"]) for t in waiting}
+                 for task in api.get("/api/pipeline-status", params={
+                     "name": run[0], "pipeline_execution": run[1]})["body"]["tasks"] if "failed_producers" in task]
+        if not shown:
+            pytest.skip("No task waits for an asset in deployment")
+        for producer in [p for task in shown for p in task["failed_producers"] or []]:
+            assert set(producer) == {"asset", "pipeline_name", "task_name", "failed_task", "status"}
+
     def test_valid_pipeline_returns_200(self, api, registered_pipelines):
         if not registered_pipelines:
             pytest.skip("No pipelines registered")
