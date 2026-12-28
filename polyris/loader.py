@@ -130,7 +130,8 @@ def _is_project_folder(folder: Path) -> bool:
     if folder.name.startswith(".") or folder.name in _NOT_PROJECT_FOLDERS:
         return False
     # The SDK's own source, in a checkout of it: its dag.py is no pipeline. A user's folder named polyris is one.
-    return not (folder.name == "polyris" and (folder / "folder_process.py").is_file())
+    # os.path.isfile answers False for a folder it may not enter; Path.is_file raises on Python 3.12.
+    return not (folder.name == "polyris" and os.path.isfile(folder / "folder_process.py"))
 
 
 def pipeline_folders(run_dir: Union[str, Path]) -> List[Path]:

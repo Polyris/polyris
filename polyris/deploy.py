@@ -1359,7 +1359,7 @@ def main(force_destroy: bool = False) -> None:
     bulk_group.add_argument(
         "--all",
         action="store_true",
-        help="Bulk mode: deploy/destroy every folder in the current directory (hidden ones and caches aside)",
+        help="Bulk mode: deploy/destroy every folder in the current directory (hidden ones, caches and the source of polyris itself aside)",
     )
     bulk_group.add_argument(
         "--only", nargs="+", metavar="DIR", help="Bulk mode: deploy/destroy only the listed subdirectories"

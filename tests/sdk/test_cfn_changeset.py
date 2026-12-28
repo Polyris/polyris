@@ -8,11 +8,11 @@ from __future__ import annotations
 
 import threading
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 import boto3
 import pytest
-from botocore.exceptions import ClientError, WaiterError
+from botocore.exceptions import BotoCoreError, ClientError, EndpointConnectionError, TokenRetrievalError, WaiterError
 from botocore.stub import Stubber
 
 from polyris import cfn_changeset as C
@@ -189,12 +189,17 @@ def test_execute_failure_raises():
 
 
 class _Answers:
-    """boto3's own CloudFormation waiters over one describe_stacks answer: a stack's status, or an error code."""
+    """boto3's own CloudFormation waiters over one describe_stacks answer: a stack's status, an error code, or an
+    error of the call itself."""
 
-    def __init__(self, answer: str):
+    def __init__(self, answer: Union[str, BotoCoreError]):
         self._cfn = boto3.client("cloudformation", region_name="us-east-1", aws_access_key_id="x",
                                  aws_secret_access_key="x")
         self.get_waiter = self._cfn.get_waiter
+        if isinstance(answer, BotoCoreError):
+            self._cfn.meta.events.register("before-call.cloudformation.DescribeStacks", self._raise)
+            self._error = answer
+            return
         stub = Stubber(self._cfn)
         if answer.isupper():
             stub.add_response("describe_stacks", {"Stacks": [
@@ -203,11 +208,14 @@ class _Answers:
             stub.add_client_error("describe_stacks", answer, "the reason")
         stub.activate()
 
+    def _raise(self, **kw):
+        raise self._error
+
     def execute_change_set(self, **kw):
         pass
 
 
-def _outcome(monkeypatch, answer: str, change_set_type: str) -> C.ChangeSetError:
+def _outcome(monkeypatch, answer: Union[str, BotoCoreError], change_set_type: str) -> C.ChangeSetError:
     """How ``execute_change_set`` ends when the last poll of its wait gets ``answer``."""
     monkeypatch.setattr(C, "STACK_WAIT_MAX_ATTEMPTS", 1)
     with pytest.raises(C.ChangeSetError) as caught:
@@ -221,9 +229,13 @@ def _outcome(monkeypatch, answer: str, change_set_type: str) -> C.ChangeSetError
     ("UPDATE_COMPLETE_CLEANUP_IN_PROGRESS", "UPDATE", "still UPDATE_COMPLETE_CLEANUP_IN_PROGRESS after an hour"),
     ("CREATE_IN_PROGRESS", "CREATE", "still CREATE_IN_PROGRESS after an hour"),
     ("ExpiredToken", "UPDATE", "its status can no longer be read (ExpiredToken: the reason)"),
+    # Never a WaiterError: the call did not reach CloudFormation.
+    (TokenRetrievalError(provider="sso", error_msg="Token has expired and refresh failed"), "UPDATE",
+     "can no longer be read (Error when retrieving token from sso: Token has expired and refresh failed)"),
+    (EndpointConnectionError(endpoint_url="https://cloudformation"), "CREATE", "Could not connect to the endpoint"),
 ])
 def test_a_wait_that_ends_before_its_stack_blames_no_resource(monkeypatch, answer, cs_type, said):
-    """After an hour, or once the caller's session expired, nothing is known to have failed."""
+    """After an hour, or once the status can no longer be read, nothing is known to have failed."""
     error = _outcome(monkeypatch, answer, cs_type)
     assert isinstance(error, C.StackStillRunning) and said in str(error)
     assert "run the same command again" in str(error) and "failing resource" not in str(error)

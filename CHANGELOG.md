@@ -10,7 +10,7 @@
 
 ### Fixed
 
-- **`polyris-up` and `polyris-deploy` no longer report a failure when only their wait ended.** They wait an hour for CloudFormation. When the stack was still updating after it, or the AWS session had expired meanwhile, they said that the events name the failing resource, though nothing had failed. They now say that the update goes on, and to run the same command again once it ends. The exit code stays 1.
+- **`polyris-up` and `polyris-deploy` no longer report a failure when only their wait ended.** They wait an hour for CloudFormation. When the stack was still updating after it, or they could no longer read its status (an expired AWS session or SSO login, a lost network), they reported a failed deploy, though nothing was known to have failed. They now say that CloudFormation goes on, and to run the same command again once it ends. The exit code stays 1.
 - **`polyris-deploy --all` and `polyris-validate --all` skip the source of polyris itself.** Run from the root of a checkout, they took `polyris/dag.py` for a pipeline and failed on it. A pipeline folder of yours named `polyris` is loaded as before.
 
 ## v1.4.2 - 2026-12-28

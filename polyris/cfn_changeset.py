@@ -13,7 +13,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
-from botocore.exceptions import ClientError, WaiterError
+from botocore.exceptions import BotoCoreError, ClientError, WaiterError
 
 from ._ansi import CYAN, GREEN, RED, RESET, YELLOW
 
@@ -243,36 +243,38 @@ def execute_change_set(
     waiter_name = "stack_create_complete" if created else "stack_update_complete"
     try:
         wait_for_stack(cfn, stack_name=stack_name, waiter=waiter_name)
-    except WaiterError as e:
+    except BotoCoreError as e:      # a WaiterError, or an error that never reached AWS: see _still_running
         unseen = _still_running(e)
         if unseen:
             raise StackStillRunning(
                 f"Stack {stack_name}: {unseen}. CloudFormation goes on without this command. Once the stack's status "
                 f"no longer ends in _IN_PROGRESS (see the CloudFormation console), run the same command again: it "
-                f"finishes what is left, or says what failed.") from e
+                f"finishes what is left, or tries the change again if it was rolled back.") from e
         raise ChangeSetError(
             f"Stack {stack_name} did not finish: {e}. The events above (or the CloudFormation console) "
             f"name the failing resource."
         )
 
 
-def _still_running(error: WaiterError) -> Optional[str]:
-    """Why a wait ended before its stack did, from the waiter's last answer; None when the change failed.
+def _still_running(error: BotoCoreError) -> Optional[str]:
+    """Why a wait ended before its stack did; None when the change failed.
 
-    Either the hour of the wait is over, or CloudFormation no longer answers this caller, as when a role's
-    session expires during the wait. A rollback in progress is a failure, and a stack that does not exist
-    (``ValidationError``) is one too.
+    Either the hour of the wait is over, or the status can no longer be read: AWS refuses the caller, as when a
+    role's session expires during the wait, or the call never reaches AWS (an expired SSO login, a lost network),
+    which botocore raises as it is, not as a WaiterError. A rollback in progress is a failure, and a stack that
+    does not exist (``ValidationError``) is one too.
     """
-    answer: Dict[str, Any] = dict(error.last_response)      # botocore's stubs type its values as object
-    refused = answer.get("Error") or {}
-    if refused and refused.get("Code") != "ValidationError":
-        return (f"its status can no longer be read ({refused.get('Code')}: {refused.get('Message')}). "
-                f"If your AWS credentials expired, renew them")
-    stacks = answer.get("Stacks") or [{}]
-    status = str(stacks[0].get("StackStatus", ""))
-    if status.endswith("_IN_PROGRESS") and "ROLLBACK" not in status:
-        return f"still {status} after an hour, and it has not failed"
-    return None
+    unread: Any = error
+    if isinstance(error, WaiterError):
+        answer: Dict[str, Any] = dict(error.last_response)      # botocore's stubs type its values as object
+        refused = answer.get("Error") or {}
+        if not refused or refused.get("Code") == "ValidationError":
+            stacks = answer.get("Stacks") or [{}]
+            status = str(stacks[0].get("StackStatus", ""))
+            running = status.endswith("_IN_PROGRESS") and "ROLLBACK" not in status
+            return f"still {status} after an hour" if running else None
+        unread = f"{refused.get('Code')}: {refused.get('Message')}"
+    return f"its status can no longer be read ({unread}). If your AWS credentials expired, renew them"
 
 
 def start_event_watcher(cfn, stack_name: str) -> Callable[[], None]:

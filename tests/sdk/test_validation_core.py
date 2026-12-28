@@ -19,6 +19,7 @@ written into ``tmp_path``.
 """
 from __future__ import annotations
 
+import os
 import textwrap
 from pathlib import Path
 
@@ -307,7 +308,6 @@ class TestDiscoverPipelineFiles:
     def test_all_takes_a_users_folder_named_polyris_and_never_the_sdks_own(self, tmp_path):
         """From the root of a checkout --all ran polyris/dag.py, which failed and refused the whole run."""
         import shutil
-        from pathlib import Path
         import polyris
         from polyris.loader import pipeline_folders, pipelines_out_of_reach
 
@@ -321,6 +321,22 @@ class TestDiscoverPipelineFiles:
             shutil.copy(Path(polyris.__file__).parent / name, checkout / "polyris")
         assert pipeline_folders(checkout) == []
         assert pipelines_out_of_reach(tmp_path) == []       # from the folder above it: no warning either
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root may enter every folder")
+    def test_all_passes_over_a_folder_named_polyris_it_may_not_enter(self, tmp_path):
+        """Such as a volume a container made as root: Path.is_file raised there and ended the whole run."""
+        from polyris.loader import pipeline_folders, pipelines_out_of_reach
+        _write(tmp_path, "orders/dag.py", "from polyris import DAG\n")
+        closed = [tmp_path / "polyris", tmp_path / "data" / "polyris"]
+        for folder in closed:
+            folder.mkdir(parents=True)
+            folder.chmod(0)
+        try:
+            assert tmp_path / "orders" in pipeline_folders(tmp_path)
+            assert pipelines_out_of_reach(tmp_path) == []
+        finally:
+            for folder in closed:
+                folder.chmod(0o755)
 
     def test_result_is_sorted_and_deduped(self, tmp_path):
         _write(tmp_path, "b/dag.py", "x = 1\n")

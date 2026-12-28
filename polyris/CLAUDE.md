@@ -160,7 +160,8 @@ Returning `None` silently on failure causes the caller to treat failure as succe
 ## A wait that ends is not a failure of what it waited for
 
 A command names a cause only when it saw one. `execute_change_set` blamed "the failing resource" when its hour
-was over or the caller's session had expired, while the stack was still updating. It now raises
+was over or the caller's session had expired, while the stack was still updating. botocore raises an expired SSO
+login and a lost network as they are, never as a `WaiterError`: a wait catches `BotoCoreError`. It now raises
 `StackStillRunning` for those, and a caller of it says so apart from its failures
 (`test_a_wait_that_ends_before_its_stack_blames_no_resource`).
 

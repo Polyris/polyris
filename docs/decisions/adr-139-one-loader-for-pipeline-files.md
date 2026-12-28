@@ -1,6 +1,7 @@
 ---
 area: sdk
 accepted: by 2026-11-18
+revised: 2026-12-28
 ---
 # ADR #139 — One loader runs a pipeline file for every command
 
