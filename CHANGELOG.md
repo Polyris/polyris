@@ -6,7 +6,7 @@
 
 ### Changed
 
-- **Why a task waits for data is said in words.** The task window and the error of a task that waited past its limit showed an internal code. They now say `no data yet` (was `no_fact`), `only older data` (`stale`) or `some dates are missing` (`missing_dates`). The `reasons` of `/api/pipeline-status` say the same: a script that looks for the old codes there needs the new words.
+- **Why a task waits for data is said in words.** The task window and the error of a task that waited past its limit showed an internal code. They now say `no data for this date yet` (was `no_fact`), `the data is too old` (`stale`) or `some dates are missing` (`missing_dates`). The `reasons` of `/api/pipeline-status` say the same: a script that looks for the old codes there needs the new words.
 
 ## v1.4.2 - 2026-12-28
 

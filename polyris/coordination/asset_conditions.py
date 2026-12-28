@@ -35,7 +35,7 @@ MISSING_DATES = "missing_dates"
 
 #: What each code of an unmet condition says to a person. A row keeps the code; ``in_words`` translates it where a
 #: person reads it: the console and the error of a wait that passed its limit.
-_WORDS = {NO_FACT: "no data yet", STALE: "only older data", MISSING_DATES: "some dates are missing"}
+_WORDS = {NO_FACT: "no data for this date yet", STALE: "the data is too old", MISSING_DATES: "some dates are missing"}
 
 
 def reason(asset_name: str, code: str) -> str:

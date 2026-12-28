@@ -175,11 +175,14 @@ def test_a_dependency_wait_that_times_out_fails_the_task_once(world):
     """D41: a wait for facts ends at its limit, 7 days by default (ADR #137 §5): the task fails once, with the
     cause, and its run ends; it stayed RUNNING in 1.2 when the answer was skipped (F16, live)."""
     run = world.start_run(world.deploy(waits_for("p", [A])), DATE)
+    world.deliver_task_hints()
+    # The row keeps the code, which failed_producers.missing_assets reads; the error says it in words.
+    assert world.row(run, "consumer")["reasons"] == [f"{A.name}: no_fact"]
     world.clock.advance(days=7, minutes=1)
     world.sweep()
     assert world.status(run, "consumer") == "failed"
     error = str(world.row(run, "consumer")["error"])
-    assert "waited past its limit" in error and error.endswith(f"{A.name}: no data yet")
+    assert "waited past its limit" in error and error.endswith(f"{A.name}: no data for this date yet")
     assert world.pipeline_status(run) == "FAILED"
     world.write_event(A, DATE)
     world.deliver_hints()

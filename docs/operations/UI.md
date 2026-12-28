@@ -81,7 +81,7 @@ Click a task to open it.
 
 **Details**
 - **Duration**, **Status**, **Dependencies** (how many upstream tasks), and **Attempt**: ↻ N counts your Restarts, ⭮ N/M which automatic retry this is, of how many. Attempt is hidden when the task was never restarted or retried.
-- **Why it waits**: for a waiting task, the reasons polyris recorded and since when, the deadline of its wait or decision, when its `wait_before` countdown ends, and what its trigger rule makes of its upstream tasks. For an asset the reason is "no data yet", "only older data" or "some dates are missing". When it waits for an asset whose producer failed for the same date, it names the task that failed and links to its pipeline.
+- **Why it waits**: for a waiting task, the reasons polyris recorded and since when, the deadline of its wait or decision, when its `wait_before` countdown ends, and what its trigger rule makes of its upstream tasks. For an asset the reason is "no data for this date yet", "the data is too old" or "some dates are missing". When it waits for an asset whose producer failed for the same date, it names the task that failed and links to its pipeline.
   - It names nobody while the data may still come: another run of that pipeline for the date is in progress, or the producer's trigger rule can still start it.
   - It does not find a producer that never started for the date, that its latest run skipped, that failed on an earlier date a `.consecutive()` wait misses, or whose run has a date of another form (`2026-11-18T05`).
   - A producer that itself waits for the asset of a third pipeline is not named either: open it to see its own reason.

@@ -84,7 +84,7 @@ GET /api/pipeline-status?name={pipeline_name}&date={YYYY-MM-DD}&pipeline_executi
 One run's tasks: the run named by `pipeline_execution`, or else the latest run of `date` (today by default). `selected_execution` names the run, `null` when the date has none or no pipeline has that name. `run` holds `paused` (a pause holds the run) and `stopping` (a Stop of it is in progress). Each task names its latest work execution in `run_task_arn`.
 
 A task that waits (`waiting`, `waiting_paused`, `waiting_decision`) also says why:
-- `reasons`, for people to read, and `reasons_at`, since when. For an asset: `orders/daily: no data yet`, `only older data` or `some dates are missing`;
+- `reasons`, for people to read, and `reasons_at`, since when. For an asset: `orders/daily: no data for this date yet`, `the data is too old` or `some dates are missing`;
 - `countdown_end`, when its `wait_before` countdown ends and it starts;
 - `deadline`, when its wait or its decision fails; `null` while a pause holds it or it counts down;
 - while it waits for assets, `failed_producers`: the tasks that write them and failed for the same date, each with its `asset`, `pipeline_name`, `task_name`, the `failed_task` (itself or a task before it) and that task's `status`. `[]` when it found none, which does not prove that none failed (*Why it waits* in [the console guide](UI.md) lists what it does not find). `null` when it could not check, as when so many pipelines failed on the date that the check stops after 5 seconds;

@@ -18,25 +18,6 @@ def fact(name, pd, *, granularity="daily", at=None):
     return ac.Fact(name, pd, at or datetime.combine(pd, datetime.min.time(), UTC) + timedelta(hours=6), granularity)
 
 
-def test_a_reason_reads_back_as_its_asset_and_code_and_says_it_in_words():
-    said = {code: ac.in_words(ac.reason("lake: eu/prices", code)) for code in (ac.NO_FACT, ac.STALE, ac.MISSING_DATES)}
-    assert said == {ac.NO_FACT: "lake: eu/prices: no data yet", ac.STALE: "lake: eu/prices: only older data",
-                    ac.MISSING_DATES: "lake: eu/prices: some dates are missing"}
-    assert ac.parse_reason(ac.reason("lake: eu/prices", ac.STALE)) == ("lake: eu/prices", ac.STALE)
-
-
-def test_a_reason_of_another_kind_stays_as_it_is():
-    for text in ("waiting for its upstreams", "unknown trigger_rule 'x'; known rules: []"):
-        assert ac.parse_reason(text) is None and ac.in_words(text) == text
-
-
-def test_every_code_of_an_unmet_condition_has_words():
-    """A new code without words would reach a person as it is (``_evaluate_leaf`` gives every one of them)."""
-    codes = {value for name, value in vars(ac).items() if name.isupper() and not name.startswith("_")
-             and isinstance(value, str) and name not in ("OK", "AND")}
-    assert codes == set(ac._WORDS)
-
-
 class Reader:
     """In-memory FactReader with the ordering contract of the real DAL."""
 
@@ -58,6 +39,26 @@ def spec(*items):
 
 
 a, b, c = Asset("ns/a"), Asset("ns/b"), Asset("ns/c")
+
+
+def test_every_unmet_condition_is_said_in_words_and_reads_back_as_its_asset_and_code():
+    """The words hold in each case that gives the code: older data may exist for another date, and the date's own
+    data may be older than ``within`` allows."""
+    old, own = fact("ns/a", D - timedelta(days=1)), fact("ns/a", D)
+    said = []
+    for item, facts in ((a, ()), (a, (old,)), (a.within(hours=1), ()), (a.within(hours=1), (own,)),
+                        (a.consecutive(days=2), (own,))):
+        [unmet] = ac.evaluate(spec(item), target=D, now=NOW, reader=Reader(*facts)).assets
+        text = ac.reason(unmet.asset_name, unmet.reason)
+        assert not unmet.ready and ac.parse_reason(text) == ("ns/a", unmet.reason)
+        said.append(ac.in_words(text))
+    assert said == ["ns/a: no data for this date yet", "ns/a: the data is too old", "ns/a: no data for this date yet",
+                    "ns/a: the data is too old", "ns/a: some dates are missing"]
+
+
+def test_a_reason_of_another_kind_stays_as_it_is():
+    for text in ("waiting for its upstreams", "unknown trigger_rule 'x'; known rules: []"):
+        assert ac.parse_reason(text) is None and ac.in_words(text) == text
 
 
 def run(s, reader, *, target=D, now=NOW, known=()):
