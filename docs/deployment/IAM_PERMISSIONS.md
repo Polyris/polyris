@@ -79,6 +79,8 @@ Some resources fall outside that prefix:
 - the log groups, `/aws/states/${Namespace}-${Stage}-polyris-*` and `/aws/lambda/${Namespace}-${Stage}-polyris-*`;
 - the CloudFront resources (except the function), the HTTP API and the Cognito user pool, whose ARNs carry an ID instead of a name.
 
+A *Drift aware* change set, which repairs a trigger left on an old stream ([steps](../operations/TROUBLESHOOTING.md#the-system-pill-says-needs-attention)), reads every property of every resource in the stack. The list above does not cover that. Attach the AWS-managed `arn:aws:iam::aws:policy/ReadOnlyAccess` to the installer role for the repair, and detach it afterwards: it can also read the data in your buckets and tables. The two managed policies above need nothing more.
+
 ### The checks before any change
 
 `polyris-up` updates a platform from 1.3 or newer; a platform on 1.2 upgrades to 1.3 first with the `polyris-up` of 1.3 (the guide of polyris 1.3, `docs/how-to/upgrade-1.2-to-1.3.md` at tag `v1.3.2`). Before it uploads or changes anything, it checks the account ([what the checks may refuse](../how-to/upgrade-to-1.4.md#what-the-checks-may-refuse)). It reads each deployed pipeline's current task specs, for the roles its tasks name in `role=`, and calls no IAM action. The two managed policies above cover these reads; a least-privilege installer role needs these actions beside the ones listed above:

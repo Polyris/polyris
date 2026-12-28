@@ -170,11 +170,11 @@ The **System** pill in the console's header turns amber when task coordination o
 
 Each problem in the panel says what still works and what to do. Until it clears, each task may start up to 40 minutes after the ones before it, and pipelines scheduled on assets up to an hour late. "No check has run yet" is normal for the first 5 minutes after an install or upgrade.
 
-**A stream is off, or its trigger is not set up.** Two DynamoDB streams tell polyris that a task has ended or that data has arrived. A stream that was turned off and on again is a new stream, and AWS leaves the Lambda trigger on the old one, where nothing arrives. Turning that trigger on again in the Lambda console does not help: AWS turns it off within a minute. Let CloudFormation move it. You need the permissions you install the platform with:
+**A stream is off, or its trigger is not set up.** Two DynamoDB streams tell polyris that a task has ended or that data has arrived. A stream that was turned off and on again is a new stream, and AWS leaves the Lambda trigger on the old one, where nothing arrives. Turning that trigger on again in the Lambda console does not help: AWS turns it off within a minute. Let CloudFormation move it. You need the permissions you install the platform with; a role with the least-privilege list also needs `ReadOnlyAccess` for this ([IAM_PERMISSIONS.md](../deployment/IAM_PERMISSIONS.md#least-privilege-alternative)):
 
 1. If the panel says that the stream is off, turn it on in the DynamoDB console, under the table's **Exports and streams**. The view type is **New and old images** for the table that ends in `-pipeline-tokens`, and **New image** for the one that ends in `-asset-events`.
 2. In the CloudFormation console, open the platform's stack and choose **Stack actions → Create change set for current stack**.
-3. For **Change set type**, choose **Drift aware change set**. Leave the template and the parameters as they are.
+3. For **Change set type**, choose **Drift aware change set**. Leave the template and the parameters as they are. Choose **Create change set**.
 4. Read the list of changes. `ConsoleApi` (its tags) and `ExecutionEndRule` (its event pattern) can be in it although nobody changed them; they are harmless. The trigger's name ends in `Mapping`. Anything else is a change someone made by hand to the stack's resources, and this undoes it.
 5. Choose **Execute change set**. This problem clears within 5 minutes after the update ends. "Runs missed their wake-ups" can stay for an hour or so more; there is nothing left to repair.
 
