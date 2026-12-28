@@ -40,6 +40,15 @@ export {
 
 // --- Core Models ---
 
+/** A task that writes `asset` and could not: `failed_task` failed, itself or a task before it. */
+export interface FailedProducer {
+  asset: string;
+  pipeline_name: string;
+  task_name: string;
+  failed_task: string;
+  status: TaskStatus;
+}
+
 export interface Task {
   task_name: string;
   status: TaskStatus;
@@ -57,6 +66,8 @@ export interface Task {
     /** Each upstream's status and what every rule counts it as (the server's trigger_rules.counts_as). */
     upstreams?: { name: string; status: string; counts_as: string }[];
   };
+  /** For a task that waits for assets: the tasks that write them and failed for its date; null when not checked. */
+  failed_producers?: FailedProducer[] | null;
   pipeline_name: string;
   execution_name: string;
   pipeline_execution_short?: string;

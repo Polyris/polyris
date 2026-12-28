@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Callable, Dict, Optional, Sequence
+from typing import Callable, Dict, Optional, Sequence, Set, TypeVar
 
 from ..constants import SkipOrigin, TaskStatus, TriggerRule
 from .statuses import SUCCESS_ONLY
@@ -52,6 +52,7 @@ UPSTREAM_FAILED = "upstream_failed"
 FAIL = "fail"
 
 _SKIPPED = TaskStatus.SKIPPED.value
+_T = TypeVar("_T")
 
 
 @dataclass(frozen=True)
@@ -151,6 +152,31 @@ def evaluate(rule: str, statuses: Sequence[str],
     return DepEvaluation(SKIP, _UNMET[rule](counts), rule, counts)
 
 
+def held_by(rule: str, statuses: Sequence[str], failed: Sequence[bool],
+            skip_origins: Optional[Sequence[Optional[str]]] = None) -> Optional[int]:
+    """Which upstream's failure keeps ``rule`` from running its task, by its position; None when none does.
+
+    ``failed`` marks the upstreams that failed, wait for the decision on a failure, or are held by one themselves:
+    they are taken as they stand. Any other unfinished upstream may still end in any way, so a task that one of
+    its outcomes would run is not held. The console asks it why an asset has no fact; the engine decides
+    with ``evaluate`` alone.
+    """
+    _aligned(statuses, failed, "failed")
+    origins = _aligned(statuses, skip_origins, "skip_origins")
+
+    def may_run(open_: Set[int]) -> bool:
+        # One outcome for all of them is enough: every rule asks for upstreams of one kind, or for none of a kind.
+        return any(evaluate(rule, [outcome if i in open_ else s for i, s in enumerate(statuses)],
+                            [None if i in open_ else o for i, o in enumerate(origins)]).verdict == READY
+                   for outcome in (TaskStatus.SUCCESS.value, TaskStatus.FAILED.value, _SKIPPED))
+
+    marked = [i for i, is_failed in enumerate(failed) if is_failed]
+    unfinished = {i for i, s in enumerate(statuses) if s not in FINAL} - set(marked)
+    if not marked or may_run(unfinished) or not may_run(unfinished | set(marked)):
+        return None
+    return next((i for i in marked if may_run(unfinished | {i})), marked[0])
+
+
 def enabled_at(rule: str, statuses: Sequence[str], finished_at: Sequence[Optional[datetime]],
                skip_origins: Optional[Sequence[Optional[str]]] = None) -> Optional[datetime]:
     """When the upstreams first allowed the outcome ``evaluate`` gives (ADR #130 §9, ADR #138 §2).
@@ -170,7 +196,7 @@ def enabled_at(rule: str, statuses: Sequence[str], finished_at: Sequence[Optiona
     return max((t for t in finished_at if t is not None), default=None)
 
 
-def _aligned(statuses: Sequence[str], values: Optional[Sequence[object]], name: str) -> Sequence[object]:
+def _aligned(statuses: Sequence[str], values: Optional[Sequence[_T]], name: str) -> Sequence[Optional[_T]]:
     if values is None:
         return [None] * len(statuses)
     if len(values) != len(statuses):

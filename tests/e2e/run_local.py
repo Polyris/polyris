@@ -13,6 +13,7 @@ Cognito are not here, and the `write` and `smoke` tests need real runs.
 import os
 import sys
 import threading
+import zlib
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -27,7 +28,8 @@ CONSOLE = REPO_ROOT / "sam" / "lambdas" / "console_api"
 
 
 def seed(resource) -> None:
-    """Two pipelines: `orders` ran on three days, and `billing` has one failed run and one that waits for a decision."""
+    """`orders` ran on three days; `billing` has one failed run and one that waits for a decision; `finance` waits
+    for the asset that `billing` writes."""
     from polyris.coordination import row_write, run_row
     from tests.runs_kit import put_run, put_task
     from tests.specs_kit import deploy_specs, spec
@@ -35,22 +37,29 @@ def seed(resource) -> None:
     tokens, registry = (resource.Table(os.environ[name]) for name in ("DYNAMODB_TABLE", "PIPELINES_TABLE"))
     now = datetime.now(timezone.utc)
     names = ("extract", "load", "report")
+    more = {"billing": {"report": {"outlets": [{"name": "billing/daily", "uri": ""}]}},
+            "finance": {"report": {"wait_for": [{"asset_name": "billing/daily"}]}}}
     fields = {}
-    for pipeline in ("orders", "billing"):
-        fields[pipeline] = deploy_specs(resource, pipeline, [spec(name) for name in names])
+    for pipeline in ("orders", "billing", "finance"):
+        fields[pipeline] = deploy_specs(resource, pipeline, [
+            spec(name, **more.get(pipeline, {}).get(name, {})) for name in names])
         arn = f"arn:aws:states:us-east-1:123456789012:stateMachine:{pipeline}"
         registry.put_item(Item={"pipeline_name": pipeline, "sfn_arn": arn, **fields[pipeline]})
     for pipeline, age, status in (("orders", 0, "success"), ("orders", 1, "success"), ("orders", 2, "success"),
-                                  ("billing", 0, "waiting_decision"), ("billing", 1, "failed")):
+                                  ("billing", 0, "waiting_decision"), ("billing", 1, "failed"),
+                                  ("finance", 0, "waiting")):
         started = now - timedelta(days=age, minutes=5 if pipeline == "orders" else 9)
         date = started.strftime("%Y-%m-%d")
-        ended = None if status == "waiting_decision" else started + timedelta(minutes=1)
+        ended = None if status.startswith("waiting") else started + timedelta(minutes=1)
         summary = {"success": 3} if status == "success" else {"success": 2, status: 1}
-        run = put_run(tokens, pipeline, date, started, suffix=f"abcd123{age}", summary=summary, finished=ended,
+        # A row's key holds the end of its run's name, so two runs with one end would share their rows.
+        suffix = f"{zlib.crc32(f'{pipeline}{age}'.encode()):08x}"
+        run = put_run(tokens, pipeline, date, started, suffix=suffix, summary=summary, finished=ended,
                       **{run_row.SPEC_ID: fields[pipeline]["spec_id"]})
         for name in names:
             its = status if name == "report" else "success"
-            key = put_task(tokens, run, name, date, its, started=started, finished=ended, attempt=1)
+            waits = {"reasons": ["billing/daily: no_fact"]} if its == "waiting" else {}
+            key = put_task(tokens, run, name, date, its, started=started, finished=ended, attempt=1, **waits)
             entry = row_write.entry_after(its, now + timedelta(hours=4), started, key)
             if entry is not None:
                 tokens.update_item(Key={"execution_name": key}, UpdateExpression="SET attention = :a, attention_at = :t",
@@ -103,7 +112,7 @@ def main_local(argv) -> int:
         seed(resource)
         console = server()
         threading.Thread(target=console.serve_forever, daemon=True).start()
-        os.environ["POLYRIS_API_URL"] = f"http://127.0.0.1:{console.server_port}"
+        os.environ.update(POLYRIS_API_URL=f"http://127.0.0.1:{console.server_port}", POLYRIS_E2E_SEEDED="1")
         try:
             return int(pytest.main([str(HERE), "-m", "not write and not smoke", "-p", "no:cacheprovider", *argv]))
         finally:
