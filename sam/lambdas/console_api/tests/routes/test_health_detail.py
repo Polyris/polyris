@@ -116,12 +116,13 @@ def _pat(*, revoked: bool = False) -> str:
 
 
 def _engine(**fields) -> None:
-    """A sweeper report that names every resource: silent for 30 minutes, both mappings and both streams off."""
+    """A sweeper report that names every resource: silent for 30 minutes, one stream's trigger off, the other stream
+    off."""
     from dal import executions_repo
 
     executions_repo.put({"execution_name": sweep.HEALTH_KEY,
                          "checked_at": format_utc(datetime.now(timezone.utc) - timedelta(minutes=30)),
-                         "fanout_mapping": "Disabled", "fanout_result": "OK", "stream": "DISABLED",
+                         "fanout_mapping": "Disabled", "fanout_result": "OK", "stream": "ENABLED",
                          "dispatch_mapping": "Disabled", "tasks_stream": "DISABLED", "oldest_overdue": "", "failed_steps": [], **NAMES, **fields})
 
 
@@ -156,7 +157,7 @@ def _logged_errors(capsys, fn: str) -> list:
 # ── (a) the minimal body ────────────────────────────────────────────────────
 
 def test_without_a_token_the_body_holds_exactly_each_checks_status_word(aws):
-    _engine()
+    _engine(tasks_stream="ENABLED")
     anonymous, signed_in = _get(), _get(token=_pat())
     minimal, full = json.loads(anonymous["body"]), json.loads(signed_in["body"])
 
@@ -167,9 +168,13 @@ def test_without_a_token_the_body_holds_exactly_each_checks_status_word(aws):
         assert check == {"status": full["checks"][name]["status"]}, name
         assert check["status"] in WORDS, name
     assert (anonymous["statusCode"], minimal["status"]) == (signed_in["statusCode"], full["status"])
-    # The report's names are in the details, never in the minimal body.
+    # The report's names are in the details, never in the minimal body. No one report shows them all: a stream's
+    # findings name its trigger or its table.
+    _engine(stream="DISABLED")
+    details = signed_in["body"] + _get(token=_pat())["body"]
+    minimal_bodies = anonymous["body"] + _get()["body"]
     for name in NAMES.values():
-        assert name in signed_in["body"] and name not in anonymous["body"], name
+        assert name in details and name not in minimal_bodies, name
 
 
 # ── (b) the canary: AWS error text ──────────────────────────────────────────
@@ -229,7 +234,6 @@ def test_a_valid_pat_gets_the_details_and_the_findings(aws):
     assert (resp["statusCode"], body["status"], body["detail"]) == (200, "degraded", "full")
     assert [f["title"] for f in body["findings"]] == [
         "The periodic re-check is not running", "Asset event delivery is off",
-        "Asset events are not recorded for delivery", "Task delivery is off",
         "Task changes are not recorded for delivery"]
     assert body["findings"][1]["command"] == (
         "aws lambda update-event-source-mapping --uuid 48529b7b-abda-4306-8550-8d3bbc1391c3 --enabled "
@@ -241,7 +245,7 @@ def test_a_valid_pat_gets_the_details_and_the_findings(aws):
 def test_a_valid_cognito_token_gets_the_details(aws, jwks):
     _engine()
     body = json.loads(_get(token=_jwt(expires_in=3600))["body"])
-    assert body["detail"] == "full" and len(body["findings"]) == 5
+    assert body["detail"] == "full" and len(body["findings"]) == 3
     assert jwks.call_count == 1                                     # verified against the pool's key
 
 

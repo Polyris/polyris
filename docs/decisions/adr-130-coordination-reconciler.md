@@ -1,7 +1,7 @@
 ---
 area: engine
 accepted: 2026-11-12
-revised: 2026-11-26
+revised: 2026-12-28
 supersedes: "#122, #128"
 amends: "#57"
 ---
@@ -184,7 +184,7 @@ An EventBridge Scheduler runs it at `rate(5 minutes)` with no scheduler retry; t
 1. **Due rows.** One full pass of the dispatcher over each run with due entries, earliest due first (ADR #137 §7), within the `DescribeExecution` budget (`sweep.DESCRIBES`, ADR #137 §1).
 2. **Push retries.** Due `retry#` rows are retried with backoff (5 min → 1 h).
 3. **Push catch-up,** hourly. For every subscribed asset, read the facts of the last 48 hours (consistent base-table query) and replay AssetFanout's push branch for each: same date, same rule, same `cascade` handling, same deterministic names, the same `subscribed_at` rule (§6.1). A fact the replay cannot read is skipped with a log line (the stream warned about it when it was recorded). A run that reaches its budget keeps its place, down to the last fact it replayed, and the next run goes on from there (`catchup_within`).
-4. **Engine self-check,** last: the event source mappings `Enabled` and their last calls not failed (`LastProcessingResult`), the streams enabled, the oldest overdue `waiting` row, the push retry backlog, the steps of this run that failed. The results go to `_engine_health` (§9). A failing step stops neither the later steps nor the self-check, and the next run tries it again.
+4. **Engine self-check,** last: the mappings on the tables' current streams `Enabled` and their last calls not failed (`LastProcessingResult`), the streams enabled, the oldest overdue `waiting` row, the push retry backlog, the steps of this run that failed. The results go to `_engine_health` (§9). A failing step stops neither the later steps nor the self-check, and the next run tries it again.
 
 Amended by ADR #137: the pause-release step and the adoption scans are gone, and lost hints are judged per run after a grace (ADR #137 §7).
 
@@ -199,7 +199,7 @@ Amended by ADR #137: the pause-release step and the adoption scans are gone, and
    - `/api/health` adds a `coordination` section and judges staleness itself: no sweeper run for 15 minutes means the engine is unhealthy.
    - One pure function, `sweep.engine_findings`, turns the report into findings, each with a title, the resource it concerns, its impact, its fix and, when every name is known, a command. `/api/health` returns them to a verified caller; anyone else gets the status words only (ADR #65, API tokens, *Health details for verified callers*).
    - The console shows a **System** pill in its header: green, amber "needs attention" with one toast per new problem, or grey "status unknown" when it cannot read the answer. Its panel lists the findings.
-   - The rules that keep it honest: the core writes the final English and the UI never branches on the kind of finding; the pill takes its level from the status words, never from the length of a list the short answer leaves out; DynamoDB latency (`degraded`) and task failures do not colour it, because task failures belong to the bell; a mapping that a deploy is creating or updating counts only after 15 minutes in that state; the anonymous answer is built from an allowlist. "Since when" is shown only where AWS keeps the time (the mapping's `LastModified`); no state is kept across runs for it. A banner on every page was rejected: it alarmed without saying what it concerned or what to do.
+   - The rules that keep it honest: the core writes the final English and the UI never branches on the kind of finding; the pill takes its level from the status words, never from the length of a list the short answer leaves out; DynamoDB latency (`degraded`) and task failures do not colour it, because task failures belong to the bell; a mapping that a deploy is creating or updating counts only after 15 minutes in that state; the anonymous answer is built from an allowlist. "Since when" is shown only where AWS keeps the time (the mapping's `LastModified`); only the lost-hint count keeps its own, for 40 minutes. A banner on every page was rejected: it alarmed without saying what it concerned or what to do.
 
 **Warnings.** One helper, `records.warning_item(*, kind, execution_name, task_name, pipeline_name, pipeline_execution, task_date, error, now)`, builds the row `_notify_warn_{kind}_{execution_name}`; SFN templates and generated ASL write the same shape, pinned by contract tests. `kind ∈ WarningKind` (`coordination`, `push`, `sweeper`, `manual` for a manual action that kept a task's real output, `step`, ADR #137 §9); `attention = warn#{h}`, `attention_at = now`; TTL 8 days. The bell reads warnings from `attention-index` by write time, deduplicated per execution and kind.
 

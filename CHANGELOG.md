@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Upgrading
+
+- The two Lambda functions that read the platform's DynamoDB streams may now read any stream of their own table, not only the one that existed at install. `polyris-up` makes the change; you have nothing to do.
+
 ### Added
 
 - **The console says when a task waits because the producer of its data failed.** A task with `wait_for` showed only that the data was not there (`orders/daily: no_fact`), and it was up to you to find out why. **Why it waits** now names the task that failed, also when it is a task before the producer, and links to its pipeline. It covers a producer that failed for the same date, not one that never started. `/api/pipeline-status` returns it as `failed_producers`.
@@ -11,6 +15,9 @@
 ### Fixed
 
 - **`polyris-up` and `polyris-deploy` no longer report a failure when only their wait ended.** They wait an hour for CloudFormation. When the stack was still updating after it, or they could no longer read its status (an expired AWS session or SSO login, a lost network), they reported a failed deploy, though nothing was known to have failed. They now say that CloudFormation goes on, and to run the same command again once it ends. The exit code stays 1.
+- **System status says what is wrong when a DynamoDB stream was turned off and on again, and how to fix it.** That makes a new stream, and AWS leaves the Lambda trigger on the old one. The panel showed up to three problems for this one cause, and the fix it gave first, turning the old trigger on, does not work. It now shows one, with a fix that works: a CloudFormation change set of the type *Drift aware*. The steps also cover a stream that is off and a trigger that was deleted ([steps](docs/operations/TROUBLESHOOTING.md#the-system-pill-says-needs-attention)). It also says that nothing is lost and how late tasks start: up to 40 minutes at each step of a run.
+- **"Runs missed their wake-ups" stays in System status for 40 minutes** after the last run it concerns. The next check, five minutes later, removed it while the problem went on.
+- **System status offers a command to copy only when every name in it has the form of an AWS name.** Otherwise it shows the problem and the fix without a command.
 - **`polyris-deploy --all` and `polyris-validate --all` skip the source of polyris itself.** Run from the root of a checkout, they took `polyris/dag.py` for a pipeline and failed on it. A pipeline folder of yours named `polyris` is loaded as before.
 
 ## v1.4.2 - 2026-12-28

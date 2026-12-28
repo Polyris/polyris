@@ -339,10 +339,10 @@ With a valid token you get `"detail": "full"`, each check's details, and `findin
 
 ```json
 "findings": [{"title": "Asset event delivery is off",
-              "resource": "The stream mapping of polyris-dev-polyris-asset-fanout is Disabled.",
+              "resource": "The trigger of polyris-dev-polyris-asset-fanout is Disabled.",
               "changed_at": "2026-11-14T17:18:00.000Z",
-              "impact": "Tasks that wait for an asset start up to 40 minutes late, and pipelines scheduled on an asset up to an hour late.",
-              "fix": "Re-enable the mapping: in the Lambda console, open polyris-dev-polyris-asset-fanout, then Configuration → Triggers.",
+              "impact": "Nothing is lost. Tasks that wait for an asset start up to 40 minutes late, and pipelines scheduled on an asset up to an hour late.",
+              "fix": "Turn the trigger on: in the Lambda console, open polyris-dev-polyris-asset-fanout, then Configuration → Triggers.",
               "command": "aws lambda update-event-source-mapping --uuid 48529b7b-abda-4306-8550-8d3bbc1391c3 --enabled --region us-east-1"}]
 ```
 

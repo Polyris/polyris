@@ -41,8 +41,12 @@ class _LambdaClient:
         self.stack = stack
 
     def list_event_source_mappings(self, *, FunctionName: str) -> Dict[str, Any]:
-        """The stack's mappings are always enabled: StreamAdapter delivers their records."""
-        return {"EventSourceMappings": [{"FunctionName": FunctionName, "State": "Enabled"}]}
+        """The stack's mappings, on their tables' current streams, are always enabled: StreamAdapter delivers their
+        records."""
+        table = {self.stack.functions["AssetFanoutFunction"]: "AssetEventsTable",
+                 self.stack.functions["ReconcileFunction"]: "PipelineTokensTable"}[FunctionName]
+        stream = self.stack.ddb.describe_table(TableName=self.stack.tables[table])["Table"]["LatestStreamArn"]
+        return {"EventSourceMappings": [{"FunctionName": FunctionName, "State": "Enabled", "EventSourceArn": stream}]}
 
     def invoke(self, *, FunctionName: str, Payload: Any = b"{}", InvocationType: str = "RequestResponse") -> Dict[str, Any]:
         handler = self.stack.runtime.lambdas[FunctionName.rsplit(":", 1)[-1]]
