@@ -155,7 +155,7 @@ renders each hop as one row with a green stripe.
 ## This is a smoke test — not a production pattern
 
 The ECS / Batch containers in this example use a **runtime install** pattern:
-`python:3.12` base image → `pip install 'polyris @ git+https://github.com/Polyris/polyris@v1.4.2'`
+`python:3.12` base image → `pip install 'polyris @ git+https://github.com/Polyris/polyris@v1.4.3'`
 at container start → run inline `xcom.get()` / `xcom.push()` code. This is
 fine for smoke-testing that `run_task` injects `POLYRIS_*` env vars and
 `xcom.push()` reaches DDB end-to-end, but it has multiple runtime failure
@@ -179,7 +179,7 @@ Sketch:
 
 ```dockerfile
 FROM python:3.12-slim
-RUN pip install --no-cache-dir 'polyris @ git+https://github.com/Polyris/polyris@v1.4.2'
+RUN pip install --no-cache-dir 'polyris @ git+https://github.com/Polyris/polyris@v1.4.3'
 COPY compute.py /app/compute.py
 CMD ["python", "/app/compute.py"]
 ```

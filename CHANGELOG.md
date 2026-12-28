@@ -1,5 +1,7 @@
 ## Unreleased
 
+## v1.4.3 - 2026-12-28
+
 ### Upgrading
 
 - The two Lambda functions that read the platform's DynamoDB streams may now read any stream of their own table, not only the one that existed at install. `polyris-up` makes the change; you have nothing to do.

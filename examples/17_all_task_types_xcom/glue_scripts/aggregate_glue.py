@@ -11,7 +11,7 @@ Install the polyris SDK as ``transform_spark`` does, with ``--extra-py-files``
 pointing at an S3 wheel::
 
     DefaultArguments:
-      "--extra-py-files": "s3://<bucket>/polyris-1.4.2-py3-none-any.whl"
+      "--extra-py-files": "s3://<bucket>/polyris-1.4.3-py3-none-any.whl"
 
 IAM (identical to transform_spark):
     - AWSGlueServiceRole
