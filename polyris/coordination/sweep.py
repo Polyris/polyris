@@ -9,6 +9,7 @@ self-check; the Lambda in sam/lambdas/coordination applies them.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
@@ -40,7 +41,8 @@ DESCRIBES = 200
 EXECUTION_VISIBLE_AFTER = timedelta(minutes=2)
 #: The console calls the engine unhealthy when the sweeper has not reported for this long,
 STALE_AFTER = timedelta(minutes=15)
-#: or when a waiting task has been due for longer than the sweeper's 40-minute target.
+#: or when a waiting task has been due for longer than the sweeper's 40-minute target. A lost wake-up shows as long:
+#: a run's checks are up to 35 minutes apart.
 BEHIND_AFTER = timedelta(minutes=40)
 #: The event source mapping and stream states that deliver facts and task changes.
 MAPPING_ENABLED = "Enabled"
@@ -194,9 +196,14 @@ def _finding(title: str, *, impact: str, fix: str, resource: str = "", changed_a
     return {key: value for key, value in fields.items() if value}
 
 
+#: The form of every name a command uses: a function, a schedule, a mapping's UUID, a region.
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+
+
 def _command(*lines: str, needs: Sequence[str]) -> str:
-    """The shell lines, only when every name they use, the region included, is known."""
-    return "\n".join(lines) if all(needs) else ""
+    """The shell lines, only when every name they use, the region included, is known and has a name's form: pipelines
+    can write the row the names come from, and a person pastes the command into a shell."""
+    return "\n".join(lines) if all(_NAME.fullmatch(name) for name in needs) else ""
 
 
 def _logs(function: str, region: str) -> str:
@@ -208,6 +215,70 @@ def _settling(mapping: str, changed: Any, now: datetime) -> bool:
     from .times import parse_utc
 
     return mapping in MAPPING_SETTLING and bool(changed) and now - parse_utc(str(changed)) <= STALE_AFTER
+
+
+#: How to move a trigger to its table's current stream: CloudFormation makes it anew as the template has it, and still
+#: owns it. A trigger made by hand would not be CloudFormation's, and would lack the template's settings.
+REPAIR = ("In the CloudFormation console, open the platform's stack and choose Stack actions → Create change set for "
+          "current stack, with the type Drift aware change set and the template and parameters unchanged. Read its "
+          "list of changes, since it also undoes any other change made by hand to the stack, then execute it. Running "
+          "polyris-up again for the same version does not restore this.")
+
+
+def _turn_stream_on(table: str, view: str) -> str:
+    """The repair of a stream that is off. By hand first: a change set that turns the stream on leaves the trigger on
+    the old one, since the stream changes only while it runs (measured on AWS)."""
+    return (f"Turn on the stream of {table} in the DynamoDB console, with the view type {view}. That makes a new "
+            f"stream, which has no trigger yet. Then, {REPAIR[0].lower()}{REPAIR[1:]}")
+
+
+def _recreate(table: str, view: str) -> str:
+    """The repair of a trigger that is not on the current stream. CloudFormation does not see that a trigger was
+    deleted, only that its stream changed (measured on AWS), so a new stream comes first then."""
+    return (f"{REPAIR} If no name in the list ends in Mapping, the trigger itself was deleted: turn the stream of "
+            f"{table} off and on again in the DynamoDB console, with the view type {view}, then create the change set "
+            "again.")
+
+
+def _lost_hints(report: Mapping[str, Any], now: datetime) -> Tuple[int, timedelta]:
+    """How many runs with lost wake-ups the last check that found any found, and how long ago; (0, 0) once that is
+    BEHIND_AFTER ago. No check overwrites the two fields with "none", so a value no sweeper writes reads as none too:
+    it would otherwise stay, and hide every other finding. So does a count without its time, an older sweeper's."""
+    from .times import parse_utc
+
+    none = 0, timedelta(0)
+    try:
+        lost, found = int(report["lost_hint_runs"]), now - parse_utc(str(report["lost_hints_at"]))
+    except (KeyError, TypeError, ValueError, ArithmeticError):
+        return none
+    # A minute: the console's clock may be behind the sweeper's.
+    return (lost, max(found, timedelta(0))) if timedelta(minutes=-1) <= found <= BEHIND_AFTER else none
+
+
+def _problem(result: Any) -> str:
+    """A mapping's last result when it names a problem, else nothing."""
+    text = str(result or "")
+    return text if text.startswith(MAPPING_PROBLEM) else ""
+
+
+def _no_trigger(function: str, table: str) -> str:
+    return (f"There is no trigger from the current stream of {table} to {function}. "
+            "A trigger on an older stream of that table delivers nothing.")
+
+
+def _trigger_off(function: str, state: str, problem: str) -> str:
+    return f"The trigger of {function} is {state}." + (f" Its last result: {problem}." if problem else "")
+
+
+def _turn_on(function: str, problem: str) -> str:
+    return (f"Turn the trigger on: in the Lambda console, open {function}, then Configuration → Triggers."
+            + (f" First remove the cause of its last result: when the function call failed, the logs of {function} "
+               "name it." if problem else ""))
+
+
+def _read_logs(function: str) -> str:
+    return (f"If it says that the function call failed, read the logs of {function}: the error there names the cause. "
+            "Any other result names the cause itself, such as the role's access to the stream.")
 
 
 def engine_findings(report: Optional[Mapping[str, Any]], now: datetime) -> List[Dict[str, str]]:
@@ -253,19 +324,29 @@ def engine_findings(report: Optional[Mapping[str, Any]], now: datetime) -> List[
 
     late = ("Tasks that wait for an asset, and pipelines scheduled on an asset, do not start while the "
             "periodic re-check is also not running." if stale else
-            "Tasks that wait for an asset start up to 40 minutes late, and pipelines scheduled on an asset "
-            "up to an hour late.")
-    # An empty mapping state reads as no mapping, as an empty stream state reads `missing` below.
+            "Nothing is lost. Tasks that wait for an asset start up to 40 minutes late, and pipelines scheduled on an "
+            "asset up to an hour late.")
+    # AWS turns off the trigger of a stream that is off, so that stream's own problem is the one to name. An empty
+    # state reads `missing`, the stream's and the mapping's.
+    stream = str(report.get("stream") or "")
+    stream_unread = _unknown_detail(stream)
     mapping = str(report.get("fanout_mapping") or MAPPING_MISSING)
+    # Without the stream, a trigger that is off may be one on an older stream, which AWS turns off again.
+    can_enable = mapping == MAPPING_DISABLED and stream_unread is None
     unread = _unknown_detail(mapping)
-    if mapping == MAPPING_MISSING:
+    result = _problem(report.get("fanout_result"))
+    if stream_unread is None and stream != STREAM_ENABLED:
+        findings.append(_finding(
+            "Asset events are not recorded for delivery",
+            resource=f"The stream of {the_table} is {stream or 'missing'}.",
+            impact=late,
+            fix=_turn_stream_on(the_table, "New image")))
+    elif mapping == MAPPING_MISSING:
         findings.append(_finding(
             "Asset event delivery is not set up",
-            resource=f"There is no stream mapping for {the_fanout}.",
+            resource=_no_trigger(the_fanout, the_table),
             impact=late,
-            fix=f"Recreate the trigger as the platform template defines it: in the Lambda console, open {the_fanout}, "
-                f"then Add trigger → DynamoDB → the stream of {the_table}, starting position Trim horizon, batch size "
-                '10, filter {"eventName": ["INSERT"]}. Deploying the same version again does not restore it.'))
+            fix=_recreate(the_table, "New image")))
     elif unread is not None:
         findings.append(_finding(
             "Asset event delivery could not be checked",
@@ -276,40 +357,29 @@ def engine_findings(report: Optional[Mapping[str, Any]], now: datetime) -> List[
     elif mapping != MAPPING_ENABLED and not _settling(mapping, report.get("fanout_mapping_changed_at"), now):
         findings.append(_finding(
             "Asset event delivery is off",
-            resource=f"The stream mapping of {the_fanout} is {mapping}.",
+            resource=_trigger_off(the_fanout, mapping, result),
             changed_at=str(report.get("fanout_mapping_changed_at") or ""),
             impact=late,
-            fix=f"Re-enable the mapping: in the Lambda console, open {the_fanout}, then Configuration → Triggers.",
+            fix=_turn_on(the_fanout, result),
             # AWS refuses to enable a mapping that is still changing, so only a disabled one gets the command.
             command=_command(f"aws lambda update-event-source-mapping --uuid {uuid} --enabled --region {region}",
-                             needs=(uuid, region)) if mapping == MAPPING_DISABLED else ""))
-
-    result = str(report.get("fanout_result") or "")
-    if result.startswith(MAPPING_PROBLEM):
+                             needs=(uuid, region)) if can_enable else ""))
+    elif result:
         findings.append(_finding(
             "Asset event delivery is failing",
-            resource=f"The last call of the stream mapping of {the_fanout} failed: {result}.",
+            resource=f"The trigger of {the_fanout} reports: {result}.",
             impact="Tasks that wait for an asset start up to 40 minutes late. The failed records are retried "
                    "until they succeed or expire after 24 hours.",
-            fix=f"Read the logs of {the_fanout}: the error there names the cause.",
+            fix=_read_logs(the_fanout),
             command=_command(_logs(fanout, region), needs=(fanout, region))))
 
-    stream = str(report.get("stream") or "")
-    unread = _unknown_detail(stream)
-    if unread is not None:
+    if stream_unread is not None:
         findings.append(_finding(
             "Asset event recording could not be checked",
-            resource=f"Reading the stream of {the_table} failed ({unread}).",
+            resource=f"Reading the stream of {the_table} failed ({stream_unread}).",
             impact="If the stream is off, tasks that wait for an asset start late.",
             fix="Check that the sweeper's role may call dynamodb:DescribeTable, then read the re-check's logs.",
             command=sweeper_logs))
-    elif stream != STREAM_ENABLED:
-        findings.append(_finding(
-            "Asset events are not recorded for delivery",
-            resource=f"The stream of {the_table} is {stream or 'missing'}.",
-            impact="New facts wake no waiting task. The periodic re-check still starts them, up to 40 minutes late.",
-            fix=f"Turn the stream on again (view type NEW_IMAGE). That makes a new stream: add a trigger on it to "
-                f"{the_fanout}, then delete the trigger on the old one."))
 
     findings += _task_delivery(report, now, stale=stale, sweeper_logs=sweeper_logs)
 
@@ -324,16 +394,19 @@ def engine_findings(report: Optional[Mapping[str, Any]], now: datetime) -> List[
                 fix="Read the re-check's logs: it cannot keep up, or it fails on some rows.",
                 command=sweeper_logs))
 
-    lost = int(report.get("lost_hint_runs") or 0)
+    lost, found = _lost_hints(report, now)
     if lost > 0:
         dispatcher = str(report.get("dispatcher_function") or "")
         findings.append(_finding(
             "Runs missed their wake-ups",
-            resource=f"The last check found {lost} {'run' if lost == 1 else 'runs'} with tasks whose wake-up was lost.",
-            impact="Those tasks started or finished at their run's periodic check, up to 30 minutes late. A record "
+            resource=f"A check {ago(found)} found {lost} {'run' if lost == 1 else 'runs'} with tasks whose wake-up was "
+                     "lost.",
+            impact="Those tasks started or finished at their run's periodic check, up to 40 minutes late. A record "
                    "that keeps failing in the tasks stream holds back the runs of its shard for up to 24 hours.",
-            fix=f"Read the logs of {dispatcher or 'the dispatcher function'}, which the tasks stream calls: a record "
-                "that keeps failing names its cause there. The bell names the runs.",
+            fix="If another problem here names a stream or a trigger, fix that one. If you have just fixed one, wait: "
+                "runs it held back are still checked for a while, and this clears 40 minutes after the last of them. "
+                f"Otherwise read the logs of {dispatcher or 'the dispatcher function'}, which the tasks stream calls: a "
+                "record that keeps failing names its cause there. The bell names the runs.",
             command=_command(_logs(dispatcher, region), needs=(dispatcher, region))))
 
     for failure in report.get("failed_steps") or []:
@@ -357,20 +430,27 @@ def _task_delivery(report: Mapping[str, Any], now: datetime, *, stale: bool,
     the_table = table or "the tasks table"
     late = ("Finished tasks do not start their dependants, and runs do not end, while the periodic check is also "
             "not running." if stale else
-            "Finished tasks start their dependants, and runs end, only at their run's periodic check, up to 30 "
-            "minutes late.")
+            "Nothing is lost, but every step of a run waits for a periodic check: each task starts up to 40 minutes "
+            "after the ones before it, and the run ends as late.")
     findings: List[Dict[str, str]] = []
+    stream = str(report.get("tasks_stream") or "")
+    stream_unread = _unknown_detail(stream)
     mapping = str(report.get("dispatch_mapping") or MAPPING_MISSING)
+    can_enable = mapping == MAPPING_DISABLED and stream_unread is None      # as for the asset events
     unread = _unknown_detail(mapping)
-    if mapping == MAPPING_MISSING:
+    result = _problem(report.get("dispatch_result"))
+    if stream_unread is None and stream != STREAM_ENABLED:
+        findings.append(_finding(
+            "Task changes are not recorded for delivery",
+            resource=f"The stream of {the_table} is {stream or 'missing'}.",
+            impact=late,
+            fix=_turn_stream_on(the_table, "New and old images")))
+    elif mapping == MAPPING_MISSING:
         findings.append(_finding(
             "Task delivery is not set up",
-            resource=f"There is no stream mapping for {the_dispatcher}.",
+            resource=_no_trigger(the_dispatcher, the_table),
             impact=late,
-            fix=f"Recreate the trigger as the platform template defines it (TasksDispatchMapping): in the Lambda "
-                f"console, open {the_dispatcher}, then Add trigger → DynamoDB → the stream of {the_table}, starting "
-                "position Trim horizon, batch size 10, with the template's four filters. Deploying the same version "
-                "again does not restore it."))
+            fix=_recreate(the_table, "New and old images")))
     elif unread is not None:
         findings.append(_finding(
             "Task delivery could not be checked",
@@ -381,37 +461,26 @@ def _task_delivery(report: Mapping[str, Any], now: datetime, *, stale: bool,
     elif mapping != MAPPING_ENABLED and not _settling(mapping, report.get("dispatch_mapping_changed_at"), now):
         findings.append(_finding(
             "Task delivery is off",
-            resource=f"The stream mapping of {the_dispatcher} is {mapping}.",
+            resource=_trigger_off(the_dispatcher, mapping, result),
             changed_at=str(report.get("dispatch_mapping_changed_at") or ""),
             impact=late,
-            fix=f"Re-enable the mapping: in the Lambda console, open {the_dispatcher}, then Configuration → Triggers.",
+            fix=_turn_on(the_dispatcher, result),
             command=_command(f"aws lambda update-event-source-mapping --uuid {uuid} --enabled --region {region}",
-                             needs=(uuid, region)) if mapping == MAPPING_DISABLED else ""))
-
-    result = str(report.get("dispatch_result") or "")
-    if result.startswith(MAPPING_PROBLEM):
+                             needs=(uuid, region)) if can_enable else ""))
+    elif result:
         findings.append(_finding(
             "Task delivery is failing",
-            resource=f"The last call of the stream mapping of {the_dispatcher} failed: {result}.",
+            resource=f"The trigger of {the_dispatcher} reports: {result}.",
             impact="Tasks of the runs in the failing records start late, at their run's periodic check. The failed "
                    "records are retried until they succeed or expire after 24 hours.",
-            fix=f"Read the logs of {the_dispatcher}: the error there names the cause.",
+            fix=_read_logs(the_dispatcher),
             command=_command(_logs(dispatcher, region), needs=(dispatcher, region))))
 
-    stream = str(report.get("tasks_stream") or "")
-    unread = _unknown_detail(stream)
-    if unread is not None:
+    if stream_unread is not None:
         findings.append(_finding(
             "Task changes could not be checked",
-            resource=f"Reading the stream of {the_table} failed ({unread}).",
+            resource=f"Reading the stream of {the_table} failed ({stream_unread}).",
             impact="If the stream is off, tasks start late.",
             fix="Check that the sweeper's role may call dynamodb:DescribeTable, then read the re-check's logs.",
             command=sweeper_logs))
-    elif stream != STREAM_ENABLED:
-        findings.append(_finding(
-            "Task changes are not recorded for delivery",
-            resource=f"The stream of {the_table} is {stream or 'missing'}.",
-            impact="Finished tasks wake no dependant. The periodic check still decides them, up to 30 minutes late.",
-            fix=f"Turn the stream on again (view type NEW_AND_OLD_IMAGES). That makes a new stream: add a trigger on "
-                f"it to {the_dispatcher} as the template defines it, then delete the trigger on the old one."))
     return findings

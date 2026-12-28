@@ -45,17 +45,25 @@ MAPPING_CHANGED = datetime(2026, 11, 12, 5, 40, tzinfo=timezone.utc)
 
 
 class FakeLambda:
-    """The Lambda call of the self-check: each function's event source mappings, by name."""
+    """The Lambda call of the self-check: each function's event source mappings, by name. ``streams`` holds the
+    stream each one reads, as AWS answers it (`EventSourceArn`); ``older`` names functions whose trigger is on an
+    older stream of the table, and ``extra`` puts such a trigger before the current one."""
 
-    def __init__(self, state: Any = "Enabled", result: str = "OK", *, tasks: Any = "Enabled", tasks_result: str = "OK"):
+    def __init__(self, state: Any = "Enabled", result: str = "OK", *, tasks: Any = "Enabled", tasks_result: str = "OK",
+                 extra: bool = False):
         self.by_function = {"asset-fanout": (state, result, MAPPING_UUID), "reconcile": (tasks, tasks_result, DISPATCH_UUID)}
+        self.streams: Dict[str, str] = {}
+        self.extra = extra
 
     def list_event_source_mappings(self, *, FunctionName: str) -> Dict[str, Any]:
         state, result, uuid = self.by_function[FunctionName]
         if state == "error":
             raise client_error("AccessDeniedException", "ListEventSourceMappings")
-        mapping = {"State": state, "LastProcessingResult": result, "UUID": uuid, "LastModified": MAPPING_CHANGED}
-        return {"EventSourceMappings": [] if state == "missing" else [mapping]}
+        mapping = {"State": state, "LastProcessingResult": result, "UUID": uuid, "LastModified": MAPPING_CHANGED,
+                   "EventSourceArn": self.streams[FunctionName]}
+        old = {**mapping, "State": "Disabled", "LastProcessingResult": "PROBLEM: Stream is closed", "UUID": "old",
+               "EventSourceArn": OLD_STREAM}
+        return {"EventSourceMappings": ([old] if self.extra else []) + ([] if state == "missing" else [mapping])}
 
 
 @pytest.fixture
@@ -71,8 +79,18 @@ def make(ddb, sfn, clock, rows):
         kwargs.setdefault("lambda_client", FakeLambda())
         kwargs.setdefault("fanout_function", "asset-fanout")
         kwargs.setdefault("dispatcher_function", "reconcile")
+        for function, table in (("asset-fanout", "ASSET_EVENTS_TABLE"), ("reconcile", "TOKENS_TABLE")):
+            kwargs["lambda_client"].streams.setdefault(function, _stream_arn(rows.client, table))
         return sweeper.Sweeper(dispatcher, owner="me", **kwargs)
     return build
+
+
+def _stream_arn(client: Any, table: str) -> str:
+    return client.describe_table(TableName=TABLES[table][1])["Table"]["LatestStreamArn"]
+
+
+#: A stream of the table from before it was turned off and on again.
+OLD_STREAM = "arn:aws:dynamodb:eu-west-1:123456789012:table/t/stream/2026-01-01T00:00:00.000"
 
 
 @pytest.fixture
@@ -211,6 +229,22 @@ def test_a_rows_wait_ended_on_a_lost_hint_writes_one_warning_for_its_run(make, r
     health = _row(tokens, sweep.HEALTH_KEY)
     assert health["lost_hint_runs"] == 1
     assert [f["title"] for f in sweep.engine_findings(health, clock.now)] == ["Runs missed their wake-ups"]
+
+
+def test_a_lost_wake_up_stays_in_the_system_status_until_40_minutes_after_the_last_one(make, run, tokens, clock,
+                                                                                       lambda_env):
+    """The sweeper checks a held run every 10 to 30 minutes and itself every 5: a check that finds nothing says little."""
+    run()
+    make().run()
+    _set(tokens, _key("extract"), status="success", finished_at=format_utc(clock.now - timedelta(minutes=20)))
+    _set(tokens, RUN_KEY, **{att.DUE: format_utc(clock.now)})
+    assert make().run()["healthy"] is False
+    for minutes, healthy in ((5, False), (35, False), (5, True)):
+        clock.now += timedelta(minutes=minutes)
+        tokens.update_item(Key={"execution_name": RUN_KEY}, UpdateExpression="REMOVE #d",
+                           ExpressionAttributeNames={"#d": att.DUE})       # not due: the check finds nothing
+        assert make().run()["healthy"] is healthy, minutes
+        assert (sweep.engine_findings(_row(tokens, sweep.HEALTH_KEY), clock.now) == []) is healthy
 
 
 def test_a_finished_run_is_closed_and_the_move_does_not_make_it_due_again(make, run, tokens, sfn, clock):
@@ -428,6 +462,15 @@ def test_a_move_that_fails_leaves_the_run_due_for_the_next_sweep(make, run, toke
     mocker.patch.object(sweeper_run.dispatcher.client, "update_item", side_effect=update)
     sweeper_run.due_runs(deadline=1e9)
     assert _row(tokens, RUN_KEY)[att.DUE] == format_utc(NOW)
+
+
+@pytest.mark.parametrize("planted", [{"lost_hints_at": "junk"}, {"lost_hint_runs": "abc"}, {"lost_hint_runs": None},
+                                     {"lost_hints_at": "0001-01-01T00:00:00+23:59"},
+                                     {"lost_hints_at": "2099-01-01T00:00:00.000Z"}])
+def test_a_lost_hint_value_no_sweeper_writes_hides_nothing_and_shows_nothing(make, tokens, planted, lambda_env):
+    """A pipeline can write this row, and a check that finds no lost hint leaves the two fields as they are."""
+    _set(tokens, sweep.HEALTH_KEY, **{"lost_hint_runs": 1, "lost_hints_at": format_utc(NOW), **planted})
+    assert make().run()["healthy"] is True
 
 
 def test_a_lost_hint_warning_that_cannot_be_written_is_logged(make, run, tokens, clock, mocker):
@@ -714,7 +757,7 @@ def test_the_self_check_reports_what_the_console_reads(make, tokens, clock, lamb
     health = _row(tokens, sweep.HEALTH_KEY)
     assert (health["checked_at"], health["fanout_mapping"], health["stream"]) == (format_utc(clock.now), "Enabled", "ENABLED")
     assert (health["dispatch_mapping"], health["dispatch_result"], health["tasks_stream"]) == ("Enabled", "OK", "ENABLED")
-    assert (health["fanout_result"], health["failed_steps"], health["lost_hint_runs"]) == ("OK", [], 0)
+    assert (health["fanout_result"], health["failed_steps"], "lost_hint_runs" in health) == ("OK", [], False)
     assert (health["oldest_overdue"], health["push_retry_backlog"]) == ("", 1)
     assert sweep.engine_findings(health, clock.now) == []
     # The names the console's findings put in their text and commands, and when AWS last changed each mapping:
@@ -735,7 +778,7 @@ def test_an_unhealthy_engine_logs_the_titles_of_its_findings(make, tokens, clock
     [finding] = sweep.engine_findings(_row(tokens, sweep.HEALTH_KEY), clock.now)
     assert (finding["title"], finding["resource"]) == (
         "Asset event delivery is failing",
-        "The last call of the stream mapping of asset-fanout failed: PROBLEM: Function call failed.")
+        "The trigger of asset-fanout reports: PROBLEM: Function call failed.")
     assert finding["command"] == "aws logs tail /aws/lambda/asset-fanout --region eu-west-1 --since 1h"
     lines = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
     [logged] = [line for line in lines if line["msg"] == "the coordination engine is unhealthy"]
@@ -818,8 +861,37 @@ def test_a_stream_that_cannot_be_read_is_reported(make, tokens, clock, mocker, t
     assert [f["title"] for f in sweep.engine_findings(health, clock.now)] == [title]
 
 
+@pytest.mark.parametrize("state,result", [("Enabled", "No records processed"),        # the first minutes
+                                          ("Disabled", "PROBLEM: Stream is closed")])   # once AWS turned it off
+@pytest.mark.parametrize("function,title", [("asset-fanout", "Asset event delivery is not set up"),
+                                            ("reconcile", "Task delivery is not set up")])
+def test_a_trigger_left_on_an_older_stream_counts_as_none(make, tokens, clock, state, result, function, title):
+    client = FakeLambda(state, result) if function == "asset-fanout" else FakeLambda(tasks=state, tasks_result=result)
+    client.streams[function] = OLD_STREAM
+    assert make(lambda_client=client).run()["healthy"] is False
+    assert [f["title"] for f in sweep.engine_findings(_row(tokens, sweep.HEALTH_KEY), clock.now)] == [title]
+
+
+def test_the_trigger_on_the_current_stream_is_the_one_checked_whatever_its_place(make, tokens, clock):
+    assert make(lambda_client=FakeLambda(extra=True)).run()["healthy"] is True
+    health = _row(tokens, sweep.HEALTH_KEY)
+    assert (health["fanout_mapping_uuid"], health["dispatch_mapping_uuid"]) == (MAPPING_UUID, DISPATCH_UUID)
+
+
+def test_a_stream_that_cannot_be_read_accuses_no_trigger(make, rows, tokens, clock, mocker):
+    client = FakeLambda()
+    sweeper_run = make(lambda_client=client)
+    client.streams["reconcile"] = OLD_STREAM
+    mocker.patch.object(sweeper_run.dispatcher.client, "describe_table",
+                        side_effect=client_error("AccessDeniedException", "DescribeTable"))
+    sweeper_run.run()
+    assert [f["title"] for f in sweep.engine_findings(_row(tokens, sweep.HEALTH_KEY), clock.now)] == [
+        "Asset event recording could not be checked", "Task changes could not be checked"]
+
+
 def test_a_disabled_stream_is_reported(make, tokens, clock, mocker):
-    sweeper_run = make()
+    closed = "PROBLEM: Stream is closed"
+    sweeper_run = make(lambda_client=FakeLambda("Disabled", closed, tasks="Disabled", tasks_result=closed))
     mocker.patch.object(sweeper_run.dispatcher.client, "describe_table",
                         return_value={"Table": {"StreamSpecification": {"StreamEnabled": False}}})
     sweeper_run.run()

@@ -166,9 +166,23 @@ A skip by a trigger rule passes on through `all_success`; a skip by an operator,
 
 ## The System pill says "needs attention"
 
-The **System** pill in the console's header turns amber when task coordination or the console's own checks need attention, and a toast names each new problem once. Click the pill: the **System status** panel lists each problem with the resource it concerns, what still works, the fix and a command you can copy. After a fix, the next check clears it within 5 minutes. `GET /api/health` with a token returns the same list in `findings` ([API.md → Health](API.md#health)).
+The **System** pill in the console's header turns amber when task coordination or the console's own checks need attention, and a toast names each new problem once. Click the pill: the **System status** panel lists each problem with the resource it concerns, what still works, the fix and a command you can copy. After a fix, the next check clears the problem within 5 minutes; "Runs missed their wake-ups" takes longer (below). `GET /api/health` with a token returns the same list in `findings` ([API.md → Health](API.md#health)).
 
-Each problem in the panel says what still works and what to do. Until it clears, tasks may start up to 40 minutes late, and pipelines scheduled on assets up to an hour late. "No check has run yet" is normal for the first 5 minutes after an install or upgrade.
+Each problem in the panel says what still works and what to do. Until it clears, each task may start up to 40 minutes after the ones before it, and pipelines scheduled on assets up to an hour late. "No check has run yet" is normal for the first 5 minutes after an install or upgrade.
+
+**A stream is off, or its trigger is not set up.** Two DynamoDB streams tell polyris that a task has ended or that data has arrived. A stream that was turned off and on again is a new stream, and AWS leaves the Lambda trigger on the old one, where nothing arrives. Turning that trigger on again in the Lambda console does not help: AWS turns it off within a minute. Let CloudFormation move it. You need the permissions you install the platform with; a role with the least-privilege list also needs `ReadOnlyAccess` for this ([IAM_PERMISSIONS.md](../deployment/IAM_PERMISSIONS.md#least-privilege-alternative)):
+
+1. If the panel says that the stream is off, turn it on in the DynamoDB console, under the table's **Exports and streams**. The view type is **New and old images** for the table that ends in `-pipeline-tokens`, and **New image** for the one that ends in `-asset-events`.
+2. In the CloudFormation console, open the platform's stack and choose **Stack actions → Create change set for current stack**.
+3. For **Change set type**, choose **Drift aware change set**. Leave the template and the parameters as they are. Choose **Create change set**.
+4. Read the list of changes. `ConsoleApi` (its tags) and `ExecutionEndRule` (its event pattern) can be in it although nobody changed them; they are harmless. The trigger's name ends in `Mapping`. Anything else is a change someone made by hand to the stack's resources, and this undoes it.
+5. Choose **Execute change set**. This problem clears within 5 minutes after the update ends. "Runs missed their wake-ups" can stay for an hour or so more; there is nothing left to repair.
+
+If the list has no `Mapping`, the trigger itself was deleted, which CloudFormation does not see. Turn the table's stream off and on again with the view type of step 1, then create the change set again.
+
+Running `polyris-up` again for the same version does not move the trigger: it sees no change in the template.
+
+**"Runs missed their wake-ups"** stays for 40 minutes after the last run found with a late task, since polyris checks each run every 10 to 30 minutes.
 
 A grey **System · status unknown** means the console could not read `/api/health`. An amber **System · no connection** means the console cannot reach its API: check your connection, and see [Console shows "Loading..." forever](#console-shows-loading-forever). An amber **System · API error** means the API answers with an error, such as an expired sign-in or a 500: the panel says which. The console retries on its own; **Retry now** retries at once.
 

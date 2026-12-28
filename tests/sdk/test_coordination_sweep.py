@@ -1,6 +1,7 @@
 """The sweeper's pure rules (ADR #130 §8, §9; ADR #137 §6, §7)."""
 
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 
 import pytest
 
@@ -32,12 +33,44 @@ NAMES = {"sweeper_function": "acme-dev-polyris-sweeper", "fanout_function": "acm
 SWEEPER_LOGS = "aws logs tail /aws/lambda/acme-dev-polyris-sweeper --region eu-west-1 --since 1h"
 FANOUT_LOGS = "aws logs tail /aws/lambda/acme-dev-polyris-asset-fanout --region eu-west-1 --since 1h"
 DISPATCHER_LOGS = "aws logs tail /aws/lambda/acme-dev-polyris-reconcile --region eu-west-1 --since 1h"
-LATE = ("Tasks that wait for an asset start up to 40 minutes late, and pipelines scheduled on an asset "
-        "up to an hour late.")
+LATE = ("Nothing is lost. Tasks that wait for an asset start up to 40 minutes late, and pipelines scheduled on an "
+        "asset up to an hour late.")
 NOT_STARTING = ("Tasks that wait for an asset, and pipelines scheduled on an asset, do not start while the "
                 "periodic re-check is also not running.")
+NO_FANOUT_TRIGGER = ("There is no trigger from the current stream of acme-dev-polyris-asset-events to "
+                     "acme-dev-polyris-asset-fanout. A trigger on an older stream of that table delivers nothing.")
+NO_DISPATCHER_TRIGGER = ("There is no trigger from the current stream of acme-dev-polyris-pipeline-tokens to "
+                         "acme-dev-polyris-reconcile. A trigger on an older stream of that table delivers nothing.")
 SILENT = "2026-11-12T04:40:00.000Z"          # 20 minutes before STARTED: past STALE_AFTER
 BEHIND = "2026-11-12T03:00:00.000Z"          # 2 hours before STARTED: past BEHIND_AFTER
+
+
+def _turn_on(function):
+    return f"Turn the trigger on: in the Lambda console, open {function}, then Configuration → Triggers."
+
+
+def _turn_stream_on(table, view):
+    return (f"Turn on the stream of acme-dev-polyris-{table} in the DynamoDB console, with the view type {view}. That "
+            "makes a new stream, which has no trigger yet. Then, in the CloudFormation console, "
+            + sweep.REPAIR.removeprefix("In the CloudFormation console, "))
+
+
+def _recreate(table, view):
+    return (f"{sweep.REPAIR} If no name in the list ends in Mapping, the trigger itself was deleted: turn the stream of "
+            f"acme-dev-polyris-{table} off and on again in the DynamoDB console, with the view type {view}, then create "
+            "the change set again.")
+
+
+def _lost_fix(dispatcher):
+    return ("If another problem here names a stream or a trigger, fix that one. If you have just fixed one, wait: runs it "
+            "held back are still checked for a while, and this clears 40 minutes after the last of them. Otherwise read "
+            f"the logs of {dispatcher}, which the tasks stream calls: a record that keeps failing names its cause there. "
+            "The bell names the runs.")
+
+
+def _read_logs(function):
+    return (f"If it says that the function call failed, read the logs of {function}: the error there names the cause. "
+            "Any other result names the cause itself, such as the role's access to the stream.")
 
 
 def _report(**fields):
@@ -46,6 +79,11 @@ def _report(**fields):
             "stream": "ENABLED", "dispatch_mapping": "Enabled", "dispatch_result": "OK", "tasks_stream": "ENABLED",
             "lost_hint_runs": 0, "oldest_overdue": "", "failed_steps": [], **NAMES}
     return {**base, **fields}
+
+
+def _lost(runs, at="2026-11-12T04:58:00.000Z"):
+    """The report fields of runs whose wake-up was lost, found at the time given."""
+    return {"lost_hint_runs": runs, "lost_hints_at": at}
 
 
 def _without(report, *fields):
@@ -104,11 +142,10 @@ def test_3_a_mapping_that_is_off_names_its_state_when_it_changed_and_the_command
     report = _report(fanout_mapping="Disabled", fanout_mapping_changed_at="2026-11-12T04:22:00.000Z")
     assert sweep.engine_findings(report, STARTED) == [{
         "title": "Asset event delivery is off",
-        "resource": "The stream mapping of acme-dev-polyris-asset-fanout is Disabled.",
+        "resource": "The trigger of acme-dev-polyris-asset-fanout is Disabled.",
         "changed_at": "2026-11-12T04:22:00.000Z",
         "impact": LATE,
-        "fix": "Re-enable the mapping: in the Lambda console, open acme-dev-polyris-asset-fanout, "
-               "then Configuration → Triggers.",
+        "fix": _turn_on("acme-dev-polyris-asset-fanout"),
         "command": "aws lambda update-event-source-mapping --uuid 48529b7b-abda-4306-8550-8d3bbc1391c3 --enabled "
                    "--region eu-west-1",
     }]
@@ -118,7 +155,7 @@ def test_3_a_mapping_that_is_off_names_its_state_when_it_changed_and_the_command
 def test_3_any_mapping_state_but_enabled_missing_or_unknown_with_a_detail_is_off(state):
     [finding] = sweep.engine_findings(_report(fanout_mapping=state), STARTED)
     assert finding["title"] == "Asset event delivery is off"
-    assert finding["resource"] == f"The stream mapping of acme-dev-polyris-asset-fanout is {state}."
+    assert finding["resource"] == f"The trigger of acme-dev-polyris-asset-fanout is {state}."
     assert "changed_at" not in finding                      # a report without the time AWS changed it
     assert "command" not in finding                         # AWS enables only a mapping that is Disabled
 
@@ -140,12 +177,9 @@ def test_3_a_mapping_a_deploy_is_changing_is_not_off_until_it_stays_so(state):
 def test_3b_a_missing_mapping_is_not_set_up_and_has_no_command(report):
     assert sweep.engine_findings(report, STARTED) == [{
         "title": "Asset event delivery is not set up",
-        "resource": "There is no stream mapping for acme-dev-polyris-asset-fanout.",
+        "resource": NO_FANOUT_TRIGGER,
         "impact": LATE,
-        "fix": "Recreate the trigger as the platform template defines it: in the Lambda console, open "
-               "acme-dev-polyris-asset-fanout, then Add trigger → DynamoDB → the stream of acme-dev-polyris-asset-events, "
-               "starting position Trim horizon, batch size 10, filter {\"eventName\": [\"INSERT\"]}. Deploying the same "
-               "version again does not restore it.",
+        "fix": _recreate("asset-events", "New image"),
     }]
 
 
@@ -174,11 +208,10 @@ def test_3c_a_mapping_that_could_not_be_read_does_not_claim_that_delivery_is_off
 def test_4_a_mapping_whose_last_call_failed_names_the_result_and_the_fanout_logs():
     assert sweep.engine_findings(_report(fanout_result="PROBLEM: Function call failed"), STARTED) == [{
         "title": "Asset event delivery is failing",
-        "resource": "The last call of the stream mapping of acme-dev-polyris-asset-fanout failed: "
-                    "PROBLEM: Function call failed.",
+        "resource": "The trigger of acme-dev-polyris-asset-fanout reports: PROBLEM: Function call failed.",
         "impact": "Tasks that wait for an asset start up to 40 minutes late. The failed records are retried "
                   "until they succeed or expire after 24 hours.",
-        "fix": "Read the logs of acme-dev-polyris-asset-fanout: the error there names the cause.",
+        "fix": _read_logs("acme-dev-polyris-asset-fanout"),
         "command": FANOUT_LOGS,
     }]
 
@@ -188,9 +221,8 @@ def test_5_a_stream_that_is_off_is_named_without_a_command(stream, shown):
     assert sweep.engine_findings(_report(stream=stream), STARTED) == [{
         "title": "Asset events are not recorded for delivery",
         "resource": f"The stream of acme-dev-polyris-asset-events is {shown}.",
-        "impact": "New facts wake no waiting task. The periodic re-check still starts them, up to 40 minutes late.",
-        "fix": "Turn the stream on again (view type NEW_IMAGE). That makes a new stream: add a trigger on it to "
-               "acme-dev-polyris-asset-fanout, then delete the trigger on the old one.",
+        "impact": LATE,
+        "fix": _turn_stream_on("asset-events", "New image"),
     }]
 
 
@@ -232,21 +264,53 @@ def test_7_each_failed_step_is_one_finding_named_in_words():
 
 
 def test_findings_come_in_the_order_of_the_clauses():
-    report = _report(checked_at=SILENT, fanout_mapping="Disabled", fanout_result="PROBLEM: x", stream="DISABLED",
-                     dispatch_mapping="Disabled", dispatch_result="PROBLEM: y", tasks_stream="DISABLED",
-                     oldest_overdue=BEHIND, lost_hint_runs=3, failed_steps=["due_runs: 3 of 4 passes over runs failed"])
+    report = _report(checked_at=SILENT, fanout_mapping="Disabled", dispatch_result="PROBLEM: y",
+                     oldest_overdue=BEHIND, **_lost(3), failed_steps=["due_runs: 3 of 4 passes over runs failed"])
     assert [f["title"] for f in sweep.engine_findings(report, STARTED)] == [
         "The periodic re-check is not running",
         "Asset event delivery is off",
-        "Asset event delivery is failing",
-        "Asset events are not recorded for delivery",
-        "Task delivery is off",
         "Task delivery is failing",
-        "Task changes are not recorded for delivery",
         "Waiting tasks are behind their checks",
         "Runs missed their wake-ups",
         "The periodic re-check could not finish checking the runs that are due",
     ]
+
+
+@pytest.mark.parametrize("fields,title", [
+    ({"stream": "DISABLED", "fanout_mapping": "Disabled", "fanout_result": "PROBLEM: x"},
+     "Asset events are not recorded for delivery"),
+    ({"fanout_mapping": "missing", "fanout_result": "PROBLEM: x"}, "Asset event delivery is not set up"),
+    ({"fanout_mapping": "Disabled", "fanout_result": "PROBLEM: x"}, "Asset event delivery is off"),
+    ({"tasks_stream": "DISABLED", "dispatch_mapping": "Disabled", "dispatch_result": "PROBLEM: x"},
+     "Task changes are not recorded for delivery"),
+    ({"dispatch_mapping": "missing", "dispatch_result": "PROBLEM: x"}, "Task delivery is not set up"),
+    ({"dispatch_mapping": "Disabled", "dispatch_result": "PROBLEM: x"}, "Task delivery is off"),
+])
+def test_one_cause_makes_one_finding(fields, title):
+    """AWS turns off the trigger of a stream that is off, and keeps its last problem: three states, one thing to fix."""
+    assert [f["title"] for f in sweep.engine_findings(_report(**fields), STARTED)] == [title]
+
+
+def test_a_trigger_that_is_off_says_the_problem_aws_recorded():
+    [finding] = sweep.engine_findings(_report(dispatch_mapping="Disabled", dispatch_result="PROBLEM: no access"), STARTED)
+    assert finding["resource"] == "The trigger of acme-dev-polyris-reconcile is Disabled. Its last result: PROBLEM: no access."
+    assert finding["fix"] == (_turn_on("acme-dev-polyris-reconcile") + " First remove the cause of its last result: when "
+                              "the function call failed, the logs of acme-dev-polyris-reconcile name it.")
+
+
+@pytest.mark.parametrize("fields", [{"fanout_mapping": "Disabled", "stream": "unknown (Throttling)"},
+                                    {"dispatch_mapping": "Disabled", "tasks_stream": "unknown (Throttling)"}])
+def test_a_trigger_that_is_off_has_no_command_while_its_stream_is_not_known(fields):
+    """It may be a trigger on an older stream: AWS accepts the command and turns it off again within seconds."""
+    off, unread = sweep.engine_findings(_report(**fields), STARTED)
+    assert off["title"].endswith("delivery is off") and "command" not in off
+    assert unread["title"].endswith("could not be checked")
+
+
+@pytest.mark.parametrize("fields", [{"stream": "DISABLED"}, {"tasks_stream": "DISABLED"}])
+def test_a_stream_that_is_off_promises_no_check_while_the_check_is_silent(fields):
+    impact = sweep.engine_findings(_report(checked_at=SILENT, **fields), STARTED)[1]["impact"]
+    assert impact.endswith("is also not running.") and "minutes late" not in impact
 
 
 def test_without_the_sweeper_name_it_reads_the_sweeper_function():
@@ -255,18 +319,15 @@ def test_without_the_sweeper_name_it_reads_the_sweeper_function():
 
 
 @pytest.mark.parametrize("fields,field,text", [
-    ({"fanout_mapping": "Disabled"}, "resource", "The stream mapping of the asset-fanout function is Disabled."),
+    ({"fanout_mapping": "Disabled"}, "resource", "The trigger of the asset-fanout function is Disabled."),
     ({"fanout_mapping": "Disabled"}, "fix",
-     "Re-enable the mapping: in the Lambda console, open the asset-fanout function, then Configuration → Triggers."),
-    ({"fanout_mapping": "missing"}, "resource", "There is no stream mapping for the asset-fanout function."),
+     _turn_on("the asset-fanout function")),
+    ({"fanout_mapping": "missing"}, "resource", "There is no trigger from the current stream of "
+     "acme-dev-polyris-asset-events to the asset-fanout function. A trigger on an older stream of that table delivers nothing."),
     ({"fanout_mapping": "unknown (Throttling)"}, "resource",
      "Reading the stream mapping of the asset-fanout function failed (Throttling)."),
-    ({"fanout_result": "PROBLEM: x"}, "resource", "The last call of the stream mapping of the asset-fanout function "
-                                                  "failed: PROBLEM: x."),
-    ({"fanout_result": "PROBLEM: x"}, "fix", "Read the logs of the asset-fanout function: the error there names "
-                                             "the cause."),
-    ({"stream": "DISABLED"}, "fix", "Turn the stream on again (view type NEW_IMAGE). That makes a new stream: add a "
-                                    "trigger on it to the asset-fanout function, then delete the trigger on the old one."),
+    ({"fanout_result": "PROBLEM: x"}, "resource", "The trigger of the asset-fanout function reports: PROBLEM: x."),
+    ({"fanout_result": "PROBLEM: x"}, "fix", _read_logs("the asset-fanout function")),
 ])
 def test_without_the_fanout_name_it_reads_the_asset_fanout_function(fields, field, text):
     [finding] = sweep.engine_findings(_without(_report(**fields), "fanout_function"), STARTED)
@@ -295,7 +356,7 @@ COMMANDS = [
     ({"dispatch_mapping": "unknown (Throttling)"}, {"sweeper_function", "region"}),
     ({"dispatch_result": "PROBLEM: x"}, {"dispatcher_function", "region"}),
     ({"tasks_stream": "unknown (Throttling)"}, {"sweeper_function", "region"}),
-    ({"lost_hint_runs": 2}, {"dispatcher_function", "region"}),
+    (_lost(2), {"dispatcher_function", "region"}),
 ]
 
 
@@ -309,6 +370,19 @@ def test_a_command_is_there_only_when_every_name_it_uses_is_known(fields, names)
             assert ("command" in shown) is (name not in names), name
             if name not in names:
                 assert shown["command"] == finding["command"]
+
+
+#: What a pipeline could write into the row in place of a name: each would add something to the command.
+PLANTED = ["x; echo planted", "x$(echo planted)", "x`echo planted`", "x | sh", "x\necho planted", "x\n", "--no-verify-ssl", "x y"]
+
+
+@pytest.mark.parametrize("planted", PLANTED)
+@pytest.mark.parametrize("fields,names", COMMANDS)
+def test_a_name_that_is_not_one_leaves_the_finding_without_its_command(fields, names, planted):
+    """Pipelines can write the row the names come from, and a person pastes the command into a shell."""
+    for name in names:
+        [finding] = sweep.engine_findings(_report(**fields, **{name: planted}), STARTED)
+        assert "command" not in finding, name
 
 
 def test_the_lease_outlives_a_run_but_not_the_schedule():
@@ -365,19 +439,16 @@ def test_a_runs_lost_hint_warning_counts_its_tasks_and_names_a_few():
 
 # ── ADR #137 §6: the tasks table's stream and its mapping, and the runs with lost hints ──
 
-TASKS_LATE = ("Finished tasks start their dependants, and runs end, only at their run's periodic check, up to 30 "
-              "minutes late.")
+TASKS_LATE = ("Nothing is lost, but every step of a run waits for a periodic check: each task starts up to 40 minutes "
+              "after the ones before it, and the run ends as late.")
 
 
 def test_8_a_missing_task_mapping_says_how_to_recreate_it():
     assert sweep.engine_findings(_report(dispatch_mapping=sweep.MAPPING_MISSING), STARTED) == [{
         "title": "Task delivery is not set up",
-        "resource": "There is no stream mapping for acme-dev-polyris-reconcile.",
+        "resource": NO_DISPATCHER_TRIGGER,
         "impact": TASKS_LATE,
-        "fix": "Recreate the trigger as the platform template defines it (TasksDispatchMapping): in the Lambda "
-               "console, open acme-dev-polyris-reconcile, then Add trigger → DynamoDB → the stream of "
-               "acme-dev-polyris-pipeline-tokens, starting position Trim horizon, batch size 10, with the template's "
-               "four filters. Deploying the same version again does not restore it.",
+        "fix": _recreate("pipeline-tokens", "New and old images"),
     }]
     # A report written before 1.3 has no reading of it, which reads as no mapping.
     [finding] = sweep.engine_findings(_without(_report(), "dispatch_mapping"), STARTED)
@@ -388,11 +459,10 @@ def test_8b_a_disabled_task_mapping_names_when_it_changed_and_how_to_enable_it()
     report = _report(dispatch_mapping="Disabled", dispatch_mapping_changed_at="2026-11-12T04:22:00.000Z")
     assert sweep.engine_findings(report, STARTED) == [{
         "title": "Task delivery is off",
-        "resource": "The stream mapping of acme-dev-polyris-reconcile is Disabled.",
+        "resource": "The trigger of acme-dev-polyris-reconcile is Disabled.",
         "changed_at": "2026-11-12T04:22:00.000Z",
         "impact": TASKS_LATE,
-        "fix": "Re-enable the mapping: in the Lambda console, open acme-dev-polyris-reconcile, then "
-               "Configuration → Triggers.",
+        "fix": _turn_on("acme-dev-polyris-reconcile"),
         "command": "aws lambda update-event-source-mapping --uuid 7d0c1f52-2e5a-4bb1-9d5e-0b9f0e3c6a10 --enabled "
                    "--region eu-west-1",
     }]
@@ -418,11 +488,10 @@ def test_8d_a_task_mapping_that_could_not_be_read_or_failed_its_last_call():
     failing = sweep.engine_findings(_report(dispatch_result="PROBLEM: Function call failed"), STARTED)
     assert failing == [{
         "title": "Task delivery is failing",
-        "resource": "The last call of the stream mapping of acme-dev-polyris-reconcile failed: "
-                    "PROBLEM: Function call failed.",
+        "resource": "The trigger of acme-dev-polyris-reconcile reports: PROBLEM: Function call failed.",
         "impact": "Tasks of the runs in the failing records start late, at their run's periodic check. The failed "
                   "records are retried until they succeed or expire after 24 hours.",
-        "fix": "Read the logs of acme-dev-polyris-reconcile: the error there names the cause.",
+        "fix": _read_logs("acme-dev-polyris-reconcile"),
         "command": DISPATCHER_LOGS,
     }]
 
@@ -438,9 +507,8 @@ def test_9_a_tasks_stream_that_is_off_is_named(stream, shown):
     assert sweep.engine_findings(_report(tasks_stream=stream), STARTED) == [{
         "title": "Task changes are not recorded for delivery",
         "resource": f"The stream of acme-dev-polyris-pipeline-tokens is {shown}.",
-        "impact": "Finished tasks wake no dependant. The periodic check still decides them, up to 30 minutes late.",
-        "fix": "Turn the stream on again (view type NEW_AND_OLD_IMAGES). That makes a new stream: add a trigger on "
-               "it to acme-dev-polyris-reconcile as the template defines it, then delete the trigger on the old one.",
+        "impact": TASKS_LATE,
+        "fix": _turn_stream_on("pipeline-tokens", "New and old images"),
     }]
 
 
@@ -458,22 +526,42 @@ def test_9b_a_tasks_stream_that_could_not_be_read_is_named_as_not_checked():
 @pytest.mark.parametrize("runs,said", [(1, "1 run"), (4, "4 runs")])
 def test_10_runs_with_lost_hints_show_in_the_system_status(runs, said):
     """A shard held by a record that keeps failing shows here, though LastProcessingResult may read OK (TR-0)."""
-    assert sweep.engine_findings(_report(lost_hint_runs=runs), STARTED) == [{
+    assert sweep.engine_findings(_report(**_lost(runs)), STARTED) == [{
         "title": "Runs missed their wake-ups",
-        "resource": f"The last check found {said} with tasks whose wake-up was lost.",
-        "impact": "Those tasks started or finished at their run's periodic check, up to 30 minutes late. A record "
+        "resource": f"A check 2 min ago found {said} with tasks whose wake-up was lost.",
+        "impact": "Those tasks started or finished at their run's periodic check, up to 40 minutes late. A record "
                   "that keeps failing in the tasks stream holds back the runs of its shard for up to 24 hours.",
-        "fix": "Read the logs of acme-dev-polyris-reconcile, which the tasks stream calls: a record that keeps "
-               "failing names its cause there. The bell names the runs.",
+        "fix": _lost_fix("acme-dev-polyris-reconcile"),
         "command": DISPATCHER_LOGS,
     }]
 
 
+def test_a_console_whose_clock_is_behind_the_sweepers_shows_no_negative_time():
+    [finding] = sweep.engine_findings(_report(**_lost(1, at="2026-11-12T05:00:30.000Z")), STARTED)
+    assert finding["resource"] == "A check 0 min ago found 1 run with tasks whose wake-up was lost."
+
+
+@pytest.mark.parametrize("fields,shown", [
+    (_lost(2, at="2026-11-12T04:20:00.000Z"), True),        # 40 minutes before
+    (_lost(2, at="2026-11-12T04:19:59.000Z"), False),
+    ({"lost_hint_runs": 2}, False),                         # an older sweeper's count, which nothing clears
+    (_lost(0), False),
+    (_lost(2, at="2026-11-12T05:01:00.000Z"), True),        # the console's clock is a minute behind
+    (_lost(2, at="2099-01-01T00:00:00.000Z"), False),       # values no sweeper writes: none may stay, or hide the rest
+    (_lost(2, at="0001-01-01T00:00:00+23:59"), False),
+    (_lost(2, at="junk"), False),
+    (_lost("abc"), False),
+    (_lost(Decimal("Infinity")), False),
+    (_lost(None), False),
+])
+def test_10b_lost_wake_ups_show_until_a_held_run_would_have_been_checked_again(fields, shown):
+    assert bool(sweep.engine_findings(_report(**fields), STARTED)) is shown
+
+
 @pytest.mark.parametrize("fields,field,text", [
-    ({"dispatch_mapping": "Disabled"}, "resource", "The stream mapping of the dispatcher function is Disabled."),
+    ({"dispatch_mapping": "Disabled"}, "resource", "The trigger of the dispatcher function is Disabled."),
     ({"tasks_stream": "DISABLED"}, "resource", "The stream of the tasks table is DISABLED."),
-    ({"lost_hint_runs": 1}, "fix", "Read the logs of the dispatcher function, which the tasks stream calls: a record "
-                                   "that keeps failing names its cause there. The bell names the runs."),
+    (_lost(1), "fix", _lost_fix("the dispatcher function")),
 ])
 def test_without_the_task_names_it_reads_them_in_words(fields, field, text):
     report = _without(_report(**fields), "dispatcher_function", "tasks_table")

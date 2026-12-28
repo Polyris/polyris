@@ -236,7 +236,8 @@ def test_reconcile_role_allows_exactly_the_calls_the_code_makes(resources, ddb, 
     own = {p["PolicyName"]: p["PolicyDocument"]["Statement"] for p in resources["ReconcileRole"]["Properties"]["Policies"]}
     assert set(own) == {"DispatcherStreamPolicy", "DispatcherExecutionEndPolicy"}
     [stream] = own["DispatcherStreamPolicy"]
-    assert set(stream["Action"]) == STREAM_ACTIONS and stream["Resource"] == [{"!GetAtt": "PipelineTokensTable.StreamArn"}]
+    assert set(stream["Action"]) == STREAM_ACTIONS and stream["Resource"] == [
+        {"!Sub": "${PipelineTokensTable.Arn}/stream/*"}]
     # The end of an execution: its pass judges the run's execution or a row's run_task (ADR #137 §1, §7). In the
     # role's own policy: AssetFanout attaches the managed one, and its narrow passes judge no execution.
     [describe] = own["DispatcherExecutionEndPolicy"]
@@ -374,11 +375,14 @@ def test_sweeper_role_allows_every_call_and_its_own_grants_are_all_used(
 
     class Mappings:
         def list_event_source_mappings(self, *, FunctionName: str) -> Dict[str, Any]:
-            return {"EventSourceMappings": [{"State": "Enabled", "LastProcessingResult": "OK", "UUID": "u"}]}
+            table = TABLES["ASSET_EVENTS_TABLE" if FunctionName == "asset-fanout" else "TOKENS_TABLE"][1]
+            stream = rows.client.describe_table(TableName=table)["Table"]["LatestStreamArn"]
+            return {"EventSourceMappings": [{"State": "Enabled", "LastProcessingResult": "OK", "UUID": "u",
+                                             "EventSourceArn": stream}]}
 
     def sweep_once() -> None:
-        sweeper.Sweeper(dispatcher, owner="me", lambda_client=Mappings(),
-                        consumers_table=TABLES["ASSET_SUBSCRIPTIONS_TABLE"][1]).run()
+        sweeper.Sweeper(dispatcher, owner="me", lambda_client=Mappings(), fanout_function="asset-fanout",
+                        dispatcher_function="reconcile", consumers_table=TABLES["ASSET_SUBSCRIPTIONS_TABLE"][1]).run()
 
     # A run whose activation's pass was lost, whose execution ended: its check starts extract, finds the lost hint,
     # then the engine stops the run, stops its rows, answers it and closes its run row.
@@ -531,10 +535,27 @@ def _serialize(value):
     return TypeSerializer().serialize(value)
 
 
-def test_asset_fanout_reads_only_the_asset_events_stream(resources):
+def test_asset_fanout_reads_only_the_asset_events_streams(resources):
+    """Any stream of the table: with the ARN of one, CloudFormation cannot move the mapping to a later one."""
     [stream] = [s for s in _statements(resources, "AssetFanoutRole", managed=False)
                 if set(s["Action"]) == STREAM_ACTIONS]
-    assert stream["Resource"] == [{"!GetAtt": "AssetEventsTable.StreamArn"}]
+    assert stream["Resource"] == [{"!Sub": "${AssetEventsTable.Arn}/stream/*"}]
+
+
+@pytest.mark.parametrize("table,field,state", [
+    ("AssetEventsTable", "fanout_mapping", "missing"), ("AssetEventsTable", "stream", "DISABLED"),
+    ("PipelineTokensTable", "dispatch_mapping", "missing"), ("PipelineTokensTable", "tasks_stream", "DISABLED"),
+])
+def test_the_repair_in_system_status_names_the_streams_view_type(resources, table, field, state):
+    """A person who turns the stream off and on by hand picks its view type in the DynamoDB console."""
+    from polyris.coordination import sweep
+    from polyris.coordination.times import format_utc
+
+    report = {"checked_at": format_utc(NOW), "stream": "ENABLED", "tasks_stream": "ENABLED",
+              "fanout_mapping": "Enabled", "dispatch_mapping": "Enabled", field: state}
+    [finding] = sweep.engine_findings(report, NOW)
+    view = resources[table]["Properties"]["StreamSpecification"]["StreamViewType"].replace("_", " ").capitalize()
+    assert re.findall(r"with the view type ([\w ]+)", finding["fix"]) == [view]
 
 
 def test_the_stream_mapping_follows_adr_130(resources):

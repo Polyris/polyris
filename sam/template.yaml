@@ -1712,7 +1712,8 @@ Resources:
         - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
         - !Ref CoordinationReconcilePolicy
       Policies:
-        # The dispatcher reads the tasks table's stream (ADR #137 §7).
+        # The dispatcher reads the tasks table's stream (ADR #137 §7). Any stream of the table: one turned off and on
+        # again has a new ARN, and CloudFormation could not move the mapping to it while the role named the old one.
         - PolicyName: DispatcherStreamPolicy
           PolicyDocument:
             Version: "2012-10-17"
@@ -1724,7 +1725,7 @@ Resources:
                   - dynamodb:GetShardIterator
                   - dynamodb:ListStreams
                 Resource:
-                  - !GetAtt PipelineTokensTable.StreamArn
+                  - !Sub "${PipelineTokensTable.Arn}/stream/*"
         # The end of an execution (ExecutionEndRule): its pass judges the run's execution, or a row's run_task,
         # as the sweeper's check does (ADR #137 §1, §7). Its own policy: AssetFanout attaches the managed one.
         - PolicyName: DispatcherExecutionEndPolicy
@@ -1822,7 +1823,7 @@ Resources:
                   - dynamodb:GetShardIterator
                   - dynamodb:ListStreams
                 Resource:
-                  - !GetAtt AssetEventsTable.StreamArn
+                  - !Sub "${AssetEventsTable.Arn}/stream/*"      # any stream of the table, as for the dispatcher
               # Tasks waiting on the fact's asset, and pipelines scheduled on it
               # (consistent reads).
               - Effect: Allow

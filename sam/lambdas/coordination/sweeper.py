@@ -461,8 +461,10 @@ class Sweeper:
         """Write what the console's health check reads into `_engine_health` (ADR #130 §9, ADR #137 §6)."""
         now = self.clock()
         failed = list(failed_steps)
-        fanout = self._mapping(self.fanout_function)
-        tasks = self._mapping(self.dispatcher_function)
+        stream, facts = self._stream(self.dispatcher.asset_events_table)
+        tasks_stream, changes = self._stream(self.dispatcher.tokens_table)
+        fanout = self._mapping(self.fanout_function, facts)
+        tasks = self._mapping(self.dispatcher_function, changes)
         report = {
             "checked_at": format_utc(now),
             "fanout_mapping": fanout["state"],
@@ -482,16 +484,16 @@ class Sweeper:
             "tasks_table": self.dispatcher.tokens_table,
             # The region the console's commands pass as --region; the Lambda runtime sets it.
             "region": os.environ.get("AWS_REGION", ""),
-            "stream": self._stream_state(self.dispatcher.asset_events_table),
-            "tasks_stream": self._stream_state(self.dispatcher.tokens_table),
-            # A shard held by a record that keeps failing shows here, where LastProcessingResult may not (§6).
-            "lost_hint_runs": lost_hint_runs,
+            "stream": stream,
+            "tasks_stream": tasks_stream,
+            # A shard held by a record that keeps failing shows here, where LastProcessingResult may not (§6). Kept
+            # until a check finds any: a run is checked every 10 to 30 minutes, the self-check runs every 5.
+            **({"lost_hint_runs": lost_hint_runs, "lost_hints_at": format_utc(now)} if lost_hint_runs else {}),
             "oldest_overdue": self._reading("the oldest overdue task", lambda: self._oldest_due(now), "", failed),
             "push_retry_backlog": self._reading("the push retry backlog", self._backlog, 0, failed),
             "failed_steps": failed,
         }
-        self._save_health(report)
-        findings = sweep.engine_findings(report, now)
+        findings = sweep.engine_findings(self._save_health(report), now)
         if findings:
             log.error("sweeper", "the coordination engine is unhealthy", findings=[f["title"] for f in findings])
         return {"healthy": not findings}
@@ -507,29 +509,33 @@ class Sweeper:
             log.error("sweeper", "a self-check reading failed", reading=name, error=str(exc))
             return neutral
 
-    def _mapping(self, function: str) -> Dict[str, str]:
-        """A function's stream mapping: its State, LastProcessingResult, UUID, and when it last changed
-        (LastModified, which AWS moves when the mapping is disabled or enabled)."""
+    def _mapping(self, function: str, stream: str) -> Dict[str, str]:
+        """A function's mapping on its table's current stream (its first, when that stream is not known): its State,
+        LastProcessingResult, UUID, and when it last changed (LastModified, which AWS moves when the mapping is
+        disabled or enabled). A mapping on an older stream delivers nothing, so it counts as none."""
         client = self.lambda_client or env.lambda_()
         found = {"state": sweep.MAPPING_MISSING, "result": "", "uuid": "", "changed_at": ""}
         try:
             mappings = client.list_event_source_mappings(FunctionName=function)["EventSourceMappings"]
         except (ClientError, BotoCoreError) as exc:
             return {**found, "state": sweep.unknown_state(error_code(exc) or type(exc).__name__)}
-        if not mappings:
+        mapping = next((m for m in mappings if not stream or m.get("EventSourceArn") == stream), None)
+        if mapping is None:
             return found
-        mapping = mappings[0]
         changed = mapping.get("LastModified")
         return {"state": str(mapping.get("State") or sweep.unknown_state("no State")),
                 "result": str(mapping.get("LastProcessingResult", "")), "uuid": str(mapping.get("UUID", "")),
                 "changed_at": format_utc(changed) if isinstance(changed, datetime) else ""}
 
-    def _stream_state(self, table: str) -> str:
+    def _stream(self, table: str) -> Tuple[str, str]:
+        """The state of a table's stream, and its ARN while it is on: a stream turned off and on again is a new one."""
         try:
             described = self.dispatcher.client.describe_table(TableName=table)["Table"]
         except (ClientError, BotoCoreError) as exc:
-            return sweep.unknown_state(error_code(exc) or type(exc).__name__)
-        return sweep.STREAM_ENABLED if described.get("StreamSpecification", {}).get("StreamEnabled") else "DISABLED"
+            return sweep.unknown_state(error_code(exc) or type(exc).__name__), ""
+        if not described.get("StreamSpecification", {}).get("StreamEnabled"):
+            return "DISABLED", ""
+        return sweep.STREAM_ENABLED, str(described.get("LatestStreamArn") or "")
 
     def _oldest_due(self, now: datetime) -> str:
         """The earliest due time among the entries the sweeper checks, run rows included, still due after this run."""
@@ -556,18 +562,21 @@ class Sweeper:
                 kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
         return total
 
-    def _save_health(self, fields: Dict[str, Any]) -> None:
+    def _save_health(self, fields: Dict[str, Any]) -> Dict[str, Any]:
+        """Write the fields into the health row; returns the row as the console reads it, or the fields when that
+        failed."""
         names = {f"#f{i}": k for i, k in enumerate(fields)}
         values = {f":v{i}": v for i, v in enumerate(fields.values())}
         try:
-            self.tasks.update_item(
+            return dict(self.tasks.update_item(
                 Key={"execution_name": sweep.HEALTH_KEY},
                 UpdateExpression="SET " + ", ".join(f"#f{i} = :v{i}" for i in range(len(fields))),
-                ExpressionAttributeNames=names, ExpressionAttributeValues=values,
-            )
+                ExpressionAttributeNames=names, ExpressionAttributeValues=values, ReturnValues="ALL_NEW",
+            )["Attributes"])
         except (ClientError, BotoCoreError) as exc:
             # The console then sees a stale report and shows the engine as unhealthy.
             log.error("sweeper", "could not write the engine health row", error=str(exc))
+            return fields
 
 
 _SWEEPER: Optional[Sweeper] = None
